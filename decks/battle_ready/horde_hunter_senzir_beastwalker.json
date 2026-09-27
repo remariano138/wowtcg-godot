@@ -24,24 +24,24 @@
       "_card_name": "Chasing A-Me 01"
     },
     {
-      "card_def_id": "azeroth_288",
-      "count": 1,
-      "_card_name": "Eye of Rend"
-    },
-    {
-      "card_def_id": "azeroth_333",
+      "card_def_id": "azeroth_39",
       "count": 2,
-      "_card_name": "Scarlet Kris"
+      "_card_name": "Marked for Death"
     },
     {
-      "card_def_id": "azeroth_311",
+      "card_def_id": "dark_portal_38",
       "count": 2,
-      "_card_name": "Ancient Bone Bow"
+      "_card_name": "Protect the Master"
     },
     {
-      "card_def_id": "azeroth_284",
-      "count": 1,
-      "_card_name": "Devilsaur Leggings"
+      "card_def_id": "azeroth_331",
+      "count": 3,
+      "_card_name": "Krol Blade"
+    },
+    {
+      "card_def_id": "dark_portal_32",
+      "count": 3,
+      "_card_name": "Chops"
     },
     {
       "card_def_id": "azeroth_35",
@@ -49,24 +49,14 @@
       "_card_name": "Bestial Wrath"
     },
     {
-      "card_def_id": "dark_portal_39",
-      "count": 1,
-      "_card_name": "Spirit Bond"
-    },
-    {
       "card_def_id": "azeroth_40",
       "count": 2,
       "_card_name": "Master of the Hunt"
     },
     {
-      "card_def_id": "dark_portal_134",
+      "card_def_id": "azeroth_154",
       "count": 1,
-      "_card_name": "Berserking"
-    },
-    {
-      "card_def_id": "dark_portal_41",
-      "count": 1,
-      "_card_name": "Venomstrike"
+      "_card_name": "Lust for Battle"
     },
     {
       "card_def_id": "azeroth_259",
@@ -107,15 +97,10 @@
       "card_def_id": "azeroth_44",
       "count": 2,
       "_card_name": "Ravenous Bite"
-    },
-    {
-      "card_def_id": "azeroth_232",
-      "count": 3,
-      "_card_name": "Confessor Mildred"
-    },
+    }, 
     {
       "card_def_id": "azeroth_260",
-      "count": 3,
+      "count": 4,
       "_card_name": "Taz'dingo"
     },
     {

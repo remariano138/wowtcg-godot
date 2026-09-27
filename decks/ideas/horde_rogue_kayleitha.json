@@ -26,7 +26,7 @@
     { "card_def_id": "azeroth_251", "count": 2, "_card_name": "Mias the Putrid" },
     { "card_def_id": "azeroth_226", "count": 4, "_card_name": "Bala Silentblade" },
     { "card_def_id": "dark_portal_224", "count": 2, "_card_name": "Morik" },
-    { "card_def_id": "dark_portal_210", "count": 2, "_card_name": "Ghank" },
+    { "card_def_id": "dark_portal_226", "count": 2, "_card_name": "Nyn'jah" },
     { "card_def_id": "dark_portal_233", "count": 2, "_card_name": "Sister Rot" }
   ],
   "recommended_ai_id": "ai_generic",

@@ -773,29 +773,30 @@ func _animate_move(card_id: String, from_zone: String, to_zone: String) -> void:
 		if card_node is CardNode:
 			(card_node as CardNode).is_attachment = false
 
-	# Flip face based on destination zone and perspective.
-	# resource_placed handles face-down resources separately; here we only
-	# care about hand visibility (opponent hands hidden in real game).
+	# Flip face based on destination zone and perspective: a hand is private to
+	# its owner (opponent hands are hidden in a real game), everything else but
+	# the deck is public. resource_placed handles face-down resources separately.
 	var cn := card_nodes.get(card_id) as CardNode
 	if cn and to_zone.ends_with("_hand"):
 		if _should_show_front(to_zone):
 			cn.show_card_front()
 		else:
 			cn.show_card_back()
-	# The graveyard and the "attached" zone are public: cards there are always
-	# face up, even when arriving straight from a hand that was face-down (e.g. an
-	# opponent's instant going hand → graveyard, or an opponent attaching Mark of
-	# the Wild during our turn).
-	elif cn and (to_zone.ends_with("_graveyard") or to_zone == "attached"):
-		cn.show_card_front()
-	# A resource placement goes on the chain ALREADY face down (412.1a — the
-	# engine sets it on chain entry), and the chain is a shared, visible zone. Its
-	# owner's own card would otherwise travel face-up across the table and hand
-	# the other player its identity before it is ever placed.
-	elif cn and to_zone == "chain" and _stack_state != null:
-		var moving = _stack_state.get_card(card_id)
+	# Every other zone is public information, so a card arriving from a hand that
+	# was face-down shows its face: an opponent's instant resolving to a
+	# graveyard, their ally entering their ally_row, their ongoing ability or
+	# equipment entering their hero_row (Bash), an attachment.
+	# The exception is a card the ENGINE itself has face down (412.1b) — a
+	# resource, or a resource placement travelling across the shared chain zone,
+	# whose owner's card would otherwise hand the other player its identity
+	# before it is ever placed. The deck is excluded: its nodes are backs by
+	# construction and a card put on the bottom must not flash its face.
+	elif cn and not to_zone.ends_with("_deck"):
+		var moving = _stack_state.get_card(card_id) if _stack_state != null else null
 		if moving != null and moving.face_down:
 			cn.show_card_back()
+		else:
+			cn.show_card_front()
 	# Re-face the card if it changed sides (e.g. control change moves it to the
 	# other player's row). Moving cards are ready in practice; the reconcile
 	# tick reasserts the exhausted angle if not.
@@ -1254,6 +1255,26 @@ func hand_fan_order(instance_id: String) -> int:
 # Public so the scene can call it for initial placement before events start.
 func relayout_zone(zone_id: String) -> void:
 	_relayout_zone(zone_id)
+
+
+# Fly a card to a NON-spread zone's anchor (graveyard, deck, hero_card).
+# `_relayout_zone` is a no-op for those zones, so a node the scene spawned late
+# — after `_animate_move` had already bailed for want of a node — has nothing to
+# move it and would otherwise be stranded wherever it was spawned. Mirrors the
+# anchor tween in `_animate_move`, tracked in `_pos_tweens` so reconcile leaves
+# it alone while it is in flight.
+func fly_to_zone_anchor(card_id: String, zone_id: String) -> void:
+	if zone_id in SPREAD_ZONES:
+		return
+	var node := card_nodes.get(card_id) as Node2D
+	var anchor := zone_anchors.get(zone_id) as Node2D
+	if not node or not anchor:
+		return
+	_kill_pos_tween(card_id)
+	var tween := create_tween()
+	tween.set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
+	tween.tween_property(node, "global_position", anchor.global_position, GameTiming.anim(0.3))
+	_pos_tweens[card_id] = tween
 
 
 # Self-healing layout: reconcile the renderer's private zone bookkeeping with

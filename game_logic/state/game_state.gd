@@ -93,6 +93,15 @@ var hero_damage_watch_index: int = 0
 # play, so one board-global cursor serves every copy. Reset with turn_events.
 var ally_destroy_watch_index: int = 0
 
+# Corruption: "When attached character is destroyed, its controller discards a
+# card." A third reader of the same `ally_destroyed` entries, so a third cursor
+# beside the two above (Recombobulation's is per-player, Circle of Life's is
+# board-global; this is board-global too — a static power on whatever is in
+# play). It cannot be Shadow Bolt's consumable mark list next to it: that is
+# scoped to a turn and to characters named by a spell, while this lasts exactly
+# as long as the attachment sits on the host. Reset with turn_events.
+var attach_destroy_watch_index: int = 0
+
 # Shadow Bolt: "When that character is destroyed this turn, its controller
 # discards a card." One entry per marked character — a CARD, not a player, since
 # the discard follows whoever controlled it when it died. Marks are consumed as
@@ -161,6 +170,13 @@ var combat_attacker: String = ""   # instance_id of attacker; "" = no combat
 var combat_defender: String = ""   # instance_id of proposed/actual defender
 var in_protect_point: bool  = false # true while waiting for protect decision
 var combat_protector: String = ""  # who exhausted to protect this combat; "" = nobody
+# Rule 602.3: the protect point has passed, so combat_defender is the SETTLED
+# defender rather than the merely proposed one. Set as the defend window is
+# reached (protector chosen or declined) and cleared with the rest of the combat
+# state at the conclusion. Read by Barman Shanker's errata'd "only after the
+# protect point" bonus — combat_defend_window can't serve, since it is turned
+# off before _do_combat_conclusion computes the damage.
+var combat_defender_settled: bool = false
 # Rule 602.1 / 602.3: priority windows within a combat step.
 var combat_attack_window: bool  = false  # true during the Attack Window
 var combat_defend_window: bool  = false  # true during the Defend Window
@@ -250,6 +266,19 @@ var pending_weapon_break_ids: Array = []        # candidate weapon ids for the c
 var pending_gy_return_player: String = ""
 var pending_gy_return_card_id: String = ""
 var pending_gy_return_cost: int = 0
+# Forbidden Knowledge (azeroth_124): "Ongoing: If you would draw a card, choose
+# a card you removed and put it into your hand instead." The replacement fires
+# inside GameLogic.draw_one — the ONE required-draw primitive — so every draw in
+# the game is covered by construction, and WHICH card is a choice, so the draw
+# opens a direct-call point instead (StackResolver.choose_forbidden_pick();
+# can_submit and pass_priority hard-block while it is pending).
+# `_ids` is the pool snapshot for the UI, re-checked live at the answer.
+# `_remaining` absorbs the rest of a multi-card draw (a "draw two" is two
+# draw_one calls, and the second lands while the first is still unanswered) —
+# each is its own replaced draw and so its own pick, drained one at a time.
+var pending_fk_pick_player: String = ""
+var pending_fk_pick_ids: Array = []
+var pending_fk_pick_remaining: int = 0
 # Track Humanoids: "At the start of your turn, look at the top card of your deck.
 # You may put it on the bottom of your deck." Non-empty while the controller is
 # deciding. The looked-at card is NOT drawn and never leaves the deck — keeping
@@ -554,6 +583,27 @@ var pending_quest_shuffle_player: String = ""
 var pending_quest_shuffle_source: String = ""   # quest instance id (UI)
 # A New Plague "each player destroys an ally in his party": each player with an
 # ally picks their own sacrifice; completer first, drained front-first.
+# ── Shield Bash (azeroth_147) ─────────────────────────────────────────────────
+# "If you targeted a hero, you may interrupt an ability card played by its
+# controller." A CHOICE, not a target (the card says "an ability card", where
+# Counterspell says "target ability card"), so it is made at RESOLUTION and the
+# pool is read live. Optional — "" declines. Direct-call point, NOT the chain.
+var pending_shield_interrupt_player: String = ""
+var pending_shield_interrupt_source: String = ""   # the spell's instance id (UI)
+var pending_shield_interrupt_ids: Array[String] = []
+
+# ── Psychic Scream (azeroth_85) ───────────────────────────────────────────────
+# "Each opponent puts three allies from HIS party into their owners' hands." The
+# choice belongs to each OPPONENT (their party, their pick), so this is a queue
+# of players, each answering `pending_scream_remaining` picks in turn. A player
+# whose party runs out mid-way simply stops — "three" is a maximum, not a
+# requirement. Direct-call point, NOT the chain.
+var pending_scream_player: String = ""
+var pending_scream_queue: Array[String] = []
+var pending_scream_remaining: int = 0
+var pending_scream_source: String = ""   # the spell's instance id (UI)
+var pending_scream_count_per_player: int = 0
+
 var pending_plague_destroy_player: String = ""
 var pending_plague_destroy_queue: Array[String] = []
 var pending_plague_destroy_source: String = ""  # quest instance id (UI)
@@ -939,6 +989,11 @@ func get_atk(instance_id: String, db, assume_attacking: bool = false, clamp_floo
 	# (1b) Attachments on this card (rule 400): Ongoing "Attached ally has
 	# +A ATK" (Mark of the Wild). Live read — never cached.
 	atk += _attachment_stat_mods(inst, db, 1)
+	# (1c) Blessing of Might: "Attached character has +1 ATK while attacking."
+	# Keyed on is_attacking alone (defender-independent), so it is safe in
+	# assume_attacking forecasts and the 0-ATK hero attacker gate, like Cat Form.
+	if is_attacking:
+		atk += _attachment_segment_sum(inst, db, "attached_atk_while_attacking")
 	# (2) This card's own printed continuous self-modifiers. Read off the
 	# EFFECTIVE def (700.3): a self-modifier is a power, so a card that has lost
 	# its powers drops to its printed ATK — which stays, being on the card face
@@ -985,6 +1040,34 @@ func get_atk(instance_id: String, db, assume_attacking: bool = false, clamp_floo
 				var dfd := get_card(combat_defender)
 				if dfd and dfd.is_exhausted:
 					atk += int(parts[1]) if parts.size() > 1 else 0
+		elif parts[0] == "weapon_atk_vs_exhausted_defender":
+			# ── Barman Shanker (azeroth_315) ─────────────────────────────────
+			# "Barman Shanker has +N ATK while your hero is attacking an
+			# exhausted hero or ally." Bala Silentblade's
+			# `atk_vs_exhausted_defender` moved onto a WEAPON, so the bonus
+			# rides the weapon itself (303.2b then sums it into the hero's
+			# conclusion packet, exactly like Eye of Rend's aura) while the
+			# CONDITION is about the wielder: the weapon's controller's HERO
+			# must be the combat attacker.
+			#
+			# The card's ERRATA is the one real difference from Bala: "+N ATK
+			# only AFTER THE PROTECT POINT while your hero is attacking an
+			# exhausted hero or ally." Per 602.1 a proposed defender is not the
+			# defender yet, and a protector can replace it at 602.2 — so during
+			# the ATTACK window the bonus is off however exhausted the proposed
+			# defender is, and it switches on at 602.3 against whoever actually
+			# ended up defending. `combat_defender_settled` is that gate;
+			# `combat_defend_window` cannot be, since pass_priority clears it
+			# before _do_combat_conclusion reads get_atk.
+			#
+			# Live otherwise, like Bala: a defender readied or exhausted inside
+			# the defend window flips the bonus immediately.
+			if combat_defender_settled and combat_defender != "":
+				var bs_ps := players.get(inst.controller) as PlayerState
+				if bs_ps and bs_ps.hero_instance_id == combat_attacker 						and combat_attacker != "":
+					var bs_dfd := get_card(combat_defender)
+					if bs_dfd and bs_dfd.is_exhausted:
+						atk += int(parts[1]) if parts.size() > 1 else 0
 		elif parts[0] == "strike_cost":
 			is_weapon = true
 	# (2b) Elendril's flip: "Your Ranged weapons have +3 ATK this turn."
@@ -1524,6 +1607,23 @@ func _attachment_stat_mods(inst: CardInstance, db, field: int) -> int:
 				bonus += int(p[field])
 	return bonus
 
+# Sum of the first numeric field of every `KEY:N` segment on this card's
+# in-play attachments (Blessing of Might's attached_atk_while_attacking).
+func _attachment_segment_sum(inst: CardInstance, db, key: String) -> int:
+	var bonus := 0
+	for att_id in inst.attachments:
+		var att := get_card(att_id)
+		if not att or att.zone_id != "attached":
+			continue
+		var att_def: CardDef = effective_def(att_id, db)
+		if not att_def:
+			continue
+		for seg in att_def.effects.split("|"):
+			var p := seg.split(":")
+			if p[0] == key and p.size() > 1:
+				bonus += int(p[1])
+	return bonus
+
 # Sum of max-health bonuses this card receives from static "aura" sources in
 # its controller's party — continuous modifiers that live on another card in
 # play and affect a dynamic set. New party health auras add a match arm here.
@@ -1552,6 +1652,22 @@ func _aura_health_mods(inst: CardInstance, db) -> int:
 				var hp_parts := seg.strip_edges().split(":")
 				if hp_parts[0] == "hero_health_bonus" and hp_parts.size() > 1:
 					bonus += int(hp_parts[1])
+				elif hp_parts[0] == "hero_health_bonus_in_form" and hp_parts.size() > 2:
+					# Heart of the Wild: "Your hero has +10 health while in bear
+					# form." The bonus above with a FORM gate — field 1 is a
+					# `+`-joined list of qualifying form names (Predatory
+					# Strikes' convention), field 2 the amount. The form is read
+					# LIVE through hero_form_states, so it is the form's NAME
+					# that matters and not the grants that form happens to
+					# carry: shapeshifting switches the bonus on and BREAKING
+					# the form drops it with no bookkeeping — which, on an
+					# already-damaged hero, is the state-based death described
+					# above with nothing destroyed and no damage dealt.
+					var live := hero_form_states(inst.controller, db)
+					for want in hp_parts[1].split("+"):
+						if want.strip_edges().to_lower() in live:
+							bonus += int(hp_parts[2])
+							break
 		return bonus
 	for source in cards_in_zone(inst.controller + "_ally_row"):
 		if source.instance_id == inst.instance_id:
@@ -1809,6 +1925,7 @@ func to_dict() -> Dictionary:
 		"damage_watch_index": damage_watch_index,
 		"hero_damage_watch_index": hero_damage_watch_index,
 		"ally_destroy_watch_index": ally_destroy_watch_index,
+		"attach_destroy_watch_index": attach_destroy_watch_index,
 		"destroy_discard_marks": destroy_discard_marks,
 		"draws_locked_this_turn": draws_locked_this_turn,
 		"pending_actions":   _serialize_pending_actions(),
@@ -1832,6 +1949,7 @@ static func from_dict(d: Dictionary) -> GameState:
 	gs.damage_watch_index = d.get("damage_watch_index", 0)
 	gs.hero_damage_watch_index = d.get("hero_damage_watch_index", 0)
 	gs.ally_destroy_watch_index = d.get("ally_destroy_watch_index", 0)
+	gs.attach_destroy_watch_index = d.get("attach_destroy_watch_index", 0)
 	for mark in d.get("destroy_discard_marks", []):
 		gs.destroy_discard_marks.append(str(mark))
 	gs.draws_locked_this_turn = d.get("draws_locked_this_turn", false)
@@ -1846,3 +1964,42 @@ func _serialize_pending_actions() -> Array:
 	for a in pending_actions:
 		result.append((a as PendingAction).to_dict())
 	return result
+
+
+# ── Dramla Lifebender (dark_portal_207) ───────────────────────────────────────
+# "You can play ally cards from your graveyard. If an ally would be put into
+# your graveyard from play, remove it from the game instead."
+#
+# Both halves are powers of an IN-PLAY card, so they are read live through
+# effective_def (a Polymorphed Dramla has neither). "Your graveyard" is the
+# graveyard of Dramla's CONTROLLER, and a card only ever goes to its OWNER's
+# graveyard (415.9d) — so the replacement keys on the dying ally's owner
+# controlling a Dramla, whoever controls the ally itself.
+const DRAMLA_RFG_FLAG := "ally_graveyard_to_rfg"
+const DRAMLA_PLAY_FLAG := "play_allies_from_graveyard"
+
+func player_has_power_flag(player_id: String, flag: String, db) -> bool:
+	if player_id == "" or not db:
+		return false
+	for c in cards_in_play(player_id):
+		var d := effective_def(c.instance_id, db)
+		if not d:
+			continue
+		for seg in d.effects.split("|"):
+			if seg.strip_edges() == flag:
+				return true
+	return false
+
+
+# True when an ally leaving play for its owner's graveyard would instead be
+# removed from the game (716 replacement). Only ALLIES (the ally_row — totems
+# included, 305.3a), never tokens (they go to RFG anyway). Checked with the
+# ally still in play, so Dramla replaces her OWN death too (FAQ).
+func graveyard_move_replaced(card_id: String, db) -> bool:
+	var card := get_card(card_id)
+	if not card or card.is_token:
+		return false
+	var zone := zones.get(card.zone_id) as Zone
+	if not zone or zone.zone_type != "ally_row":
+		return false
+	return player_has_power_flag(card.owner, DRAMLA_RFG_FLAG, db)

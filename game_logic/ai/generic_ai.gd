@@ -92,6 +92,9 @@ func decide_action(state: GameState, db, player_id: String) -> PendingAction:
 	var warrax := warrax_protector_action(state, db, player_id)
 	if warrax != null:
 		return warrax
+	var kayleitha := kayleitha_shield_action(state, db, player_id)
+	if kayleitha != null:
+		return kayleitha
 	# Escape Artist (BaseAI) — interrupt an ability aimed at our hero, or dodge.
 	var escape := escape_artist_action(state, db, player_id)
 	if escape != null:
@@ -149,6 +152,9 @@ func decide_action(state: GameState, db, player_id: String) -> PendingAction:
 	var katsin := katsin_shield_action(state, db, player_id)
 	if katsin != null:
 		return katsin
+	var blessing_prot := blessing_protection_action(state, db, player_id)
+	if blessing_prot != null:
+		return blessing_prot
 	# Soul Link (BaseAI) — move incoming hero damage onto the party.
 	var soul_link := soul_link_action(state, db, player_id)
 	if soul_link != null:

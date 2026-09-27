@@ -81,6 +81,17 @@ static func move_card(state: GameState, card_id: String, to_zone_id: String) -> 
 		if was_in_play and not goes_to_play:
 			to_zone_id = card.owner + "_rfg"
 
+	# Forbidden Knowledge's rfg_by link ties a removed card to the copy that
+	# removed it. A card LEAVING the RFG zone (the replaced draw putting it into a
+	# hand) is no longer one of that copy's removed cards, so it drops the link on
+	# the way out.
+	if card.rfg_by != "":
+		var leaving := state.zones.get(from_zone_id) as Zone
+		var arriving := state.zones.get(to_zone_id) as Zone
+		if leaving != null and leaving.zone_type == "rfg" \
+				and (arriving == null or arriving.zone_type != "rfg"):
+			card.rfg_by = ""
+
 	# If leaving an attachment relationship, clean up the host's list.
 	if card.attached_to != "" and to_zone_id != "attached":
 		var host := state.get_card(card.attached_to)
@@ -416,7 +427,13 @@ static func prevent(state: GameState, db, source_id: String, target_id: String,
 	# every source, combat or not, attacker or not, until the end-of-turn buff
 	# sweep clears it. Like every shield it is skipped entirely for
 	# unpreventable damage, which returned above without consuming anything.
-	if _has_prevent_all_shield(target):
+	# Blessing of Protection: "Prevent all damage that would be dealt TO and dealt
+	# BY attached character." Bestial Wrath's all-sources shield widened to both
+	# ends of the packet like Katsin's, but not combat-only — so the SOURCE's
+	# attachments are checked as well as the target's.
+	if _has_prevent_all_shield(target) \
+			or has_attached_total_shield(state, db, target) \
+			or has_attached_total_shield(state, db, state.get_card(source_id)):
 		events.append(GameEvent.damage_prevented(target_id, amount, 0, target.controller))
 		return {"amount": 0, "events": events}
 
@@ -431,6 +448,30 @@ static func prevent(state: GameState, db, source_id: String, target_id: String,
 	if bool(opts.get("combat", false)) \
 			and (_has_prevent_combat_shield(target)
 				or _has_prevent_combat_shield(state.get_card(source_id))):
+		events.append(GameEvent.damage_prevented(target_id, amount, 0, target.controller))
+		return {"amount": 0, "events": events}
+
+	# (a3a) Kayleitha: "While Kayleitha is stealthed, prevent all combat damage
+	# that would be dealt to HER this turn." Katsin's grant above narrowed on one
+	# axis and CONDITIONED on another.
+	#
+	# Narrowed: the SOURCE is deliberately not checked, because the card says
+	# "dealt to her" and says nothing about what she deals — so unlike a Katsin
+	# target she still RETALIATES in full, which is most of the difference between
+	# the two cards in play.
+	#
+	# Conditioned: "while ... stealthed" is a LIVE condition, asked per packet
+	# rather than at announcement, so breaking stealth (connecting with the hero —
+	# destroy_self_on_hero_damage) silences the shield mid-turn, and regaining it
+	# switches the shield back on. The answer rides in on `opts` because stealth is
+	# read through StackResolver._has_keyword — the ONE funnel covering a printed
+	# keyword, a `hero_keyword` aura, a timed grant, a form grant and an attachment
+	# grant alike — which the primitives must not call. A caller handing the answer
+	# down is the same route `unpreventable` already takes, and it is asked at the
+	# moment the packet is dealt, which is the moment the condition is about. A
+	# caller that omits it simply has no such shield in play.
+	if bool(opts.get("combat", false)) and bool(opts.get("target_stealthed", false)) \
+			and _has_prevent_combat_stealth_shield(target):
 		events.append(GameEvent.damage_prevented(target_id, amount, 0, target.controller))
 		return {"amount": 0, "events": events}
 
@@ -463,7 +504,12 @@ static func prevent(state: GameState, db, source_id: String, target_id: String,
 	# whelp bounce, discard_per_damage, Thysta's "if no damage was dealt this
 	# turn") correctly sees nothing. Unpreventable damage returned long ago and is
 	# untouched by this.
-	var reduction := party_damage_reduction(state, db, target_id)
+	# Defensive Stance's two reductions are netted in here for the same reasons and
+	# at the same point: free, non-depleting, and spent before the counted shields
+	# and the armor pool. Both halves are asked in one call — a hero attacking
+	# another hero under two Stances gets each player's own half.
+	var reduction := party_damage_reduction(state, db, target_id) \
+		+ hero_damage_reduction(state, db, source_id, target_id)
 	if reduction > 0:
 		var trimmed: int = min(reduction, amount)
 		amount -= trimmed
@@ -619,6 +665,18 @@ static func consume_granted_shield(target: CardInstance, amount: int,
 # and same automatic expiry as the shield above; it is checked against BOTH ends
 # of a combat packet, since the clause covers damage the character deals as well
 # as damage dealt to it.
+# Kayleitha's stealth-gated combat shield. The STEALTH half is deliberately not
+# asked here — only whether the grant is present; see branch (a3a) for why the
+# condition itself arrives through `opts`.
+static func _has_prevent_combat_stealth_shield(card: CardInstance) -> bool:
+	if card == null:
+		return false
+	for buff in card.active_buffs:
+		if (buff as Buff).stat == "prevent_combat_damage_if_stealthed":
+			return true
+	return false
+
+
 static func _has_prevent_combat_shield(card: CardInstance) -> bool:
 	if card == null:
 		return false
@@ -685,6 +743,74 @@ static func party_damage_reduction(state: GameState, db, target_id: String) -> i
 			if parts[0].strip_edges() == "party_damage_reduction" and parts.size() > 1:
 				total += int(parts[1])
 	return total
+
+
+# Defensive Stance: "If your hero would DEAL damage, prevent 1 of that damage.
+# If your hero would BE DEALT damage, prevent 1 of that damage."
+#
+# Both halves in one call, because a packet can be covered by both at once — a
+# hero attacking another hero under two Stances gets each player's own half,
+# one preventing what it deals and the other what it receives.
+#
+# These are PREVENTION, not Berserker Stance's replacement bonuses with the sign
+# flipped, and two things follow: unpreventable damage bypasses them entirely
+# (prevent short-circuits above), and a packet trimmed to 0 ceases to exist
+# (717.2b), blinding every damage watcher to chip damage in that direction.
+#
+# DEALT is keyed on the SOURCE being that player's hero (Lionheart Helm's read),
+# RECEIVED on the TARGET being that player's hero (Devotion Aura's read,
+# narrowed from the whole party to the hero alone) — so an ally of theirs and
+# the opponent's hero both contribute 0. Read live off each player's hero_row;
+# copies sum.
+static func hero_damage_reduction(state: GameState, db, source_id: String,
+		target_id: String) -> int:
+	if not db:
+		return 0
+	var total := 0
+	for pid in state.players:
+		var ps := state.players.get(pid) as PlayerState
+		if not ps:
+			continue
+		var deals: bool = ps.hero_instance_id != "" and ps.hero_instance_id == source_id
+		var takes: bool = ps.hero_instance_id != "" and ps.hero_instance_id == target_id
+		if not deals and not takes:
+			continue
+		for card in state.cards_in_zone(str(pid) + "_hero_row"):
+			var def := state.effective_def(card.instance_id, db) as CardDef
+			if not def:
+				continue
+			for seg in def.effects.split("|"):
+				var parts := seg.strip_edges().split(":")
+				if parts.size() < 2:
+					continue
+				var key := parts[0].strip_edges()
+				if deals and key == "hero_damage_dealt_reduction":
+					total += int(parts[1])
+				elif takes and key == "hero_damage_received_reduction":
+					total += int(parts[1])
+	return total
+
+
+# Blessing of Protection: "Prevent all damage that would be dealt TO and dealt
+# BY attached character." Bestial Wrath's all-sources shield widened to both ends
+# of the packet like Katsin's, but NOT combat-only — so it is read off the
+# card's own attachments rather than off a Buff, and lifts the instant the
+# attachment leaves play (400.5 does that for free when the host does).
+static func has_attached_total_shield(state: GameState, db, card: CardInstance) -> bool:
+	if card == null or not db:
+		return false
+	for aid in card.attachments:
+		var att := state.get_card(aid)
+		if not att:
+			continue
+		var def := db.get_def(att.card_def_id) as CardDef
+		if not def:
+			continue
+		for seg in def.effects.split("|"):
+			if seg.strip_edges().split(":")[0].strip_edges() \
+					== "attached_prevent_all_damage_both_ways":
+				return true
+	return false
 
 
 # "Damage dealt by your hero can't be prevented" (Lionheart Helm) and its
@@ -811,6 +937,12 @@ static func _record_ally_destroyed(state: GameState, card_id: String) -> void:
 		"owner": card.owner,
 		"is_ally": zone != null and zone.zone_type == "ally_row",
 		"is_token": card.is_token,
+		# Corruption ("When attached character is destroyed, its controller
+		# discards a card"). Rule 400.5 destroys a host's attachments inside the
+		# very move_card that follows this entry, so a live board scan at sweep
+		# time would find nothing — the ids are frozen HERE, while they are still
+		# attached. Ids only: the primitives have no db to resolve them with.
+		"attachments": card.attachments.duplicate(),
 	})
 
 
@@ -838,6 +970,11 @@ static func check_destroyed(state: GameState, card_id: String,
 	# packet. Such cards are removed by destroy effects, not by damage.
 	if not zone or zone.zone_type != "ally_row":
 		return []
+	# Dramla Lifebender (716). Fatal DAMAGE (410.6a) is a destruction like any
+	# other, so it is replaced too — see destroy_card for the by_game exception,
+	# which cannot arise here (the game never kills by damage).
+	if db != null and state.graveyard_move_replaced(card_id, db):
+		return replace_destroy_with_rfg(state, card_id, source_id)
 	var events: Array[GameEvent] = []
 	_record_ally_destroyed(state, card_id)
 	events.append(GameEvent.card_destroyed(card_id, source_id))
@@ -962,11 +1099,36 @@ static func ready_card(state: GameState, card_id: String) -> Array[GameEvent]:
 # Rule 415.9d: move a card from play to its owner's graveyard. No damage dealt.
 # Only cards in play can be destroyed. Does NOT fire damage events.
 # Use this for effects that say "destroy target ally/equipment/ability".
-static func destroy_card(state: GameState, card_id: String,
+# Dramla Lifebender's rule 716 replacement. The card is removed from the game
+# instead of being destroyed — so NO `card_destroyed` event and NO
+# `ally_destroyed` turn-log entry: nothing was destroyed, which is why
+# `on_destroyed` triggers never fire and every 709.2f "if you do" rider (Grunt
+# Baranka, Fire Nova Totem) fails. It still reaches its OWNER's zone (415.7a).
+static func replace_destroy_with_rfg(state: GameState, card_id: String,
 		source_id: String = "") -> Array[GameEvent]:
+	var card := state.get_card(card_id)
+	if not card:
+		return []
+	var events: Array[GameEvent] = [
+		GameEvent.make("destroy_replaced",
+			{"card_id": card_id, "source": source_id})]
+	events.append_array(move_card(state, card_id, card.owner + "_rfg"))
+	events.append(GameEvent.make("card_removed_from_game",
+		{"card_id": card_id, "player": card.owner, "source": source_id}))
+	return events
+
+
+static func destroy_card(state: GameState, card_id: String,
+		source_id: String = "", db = null, by_game: bool = false) -> Array[GameEvent]:
 	var card := state.get_card(card_id)
 	if not card or not state.is_in_play(card_id):
 		return []
+	# Dramla Lifebender (rule 716): "If an ally would be put into your graveyard
+	# from play, remove it from the game instead." Destruction BY THE GAME (103.3
+	# — the pet and Unique uniqueness sacrifices) is NOT replaced, which is what
+	# `by_game` carries.
+	if not by_game and db != null and state.graveyard_move_replaced(card_id, db):
+		return replace_destroy_with_rfg(state, card_id, source_id)
 	var events: Array[GameEvent] = []
 	_record_ally_destroyed(state, card_id)
 	events.append(GameEvent.card_destroyed(card_id, source_id))
@@ -990,9 +1152,37 @@ static func destroy_card(state: GameState, card_id: String,
 # "required to draw a card from an empty deck" and does NOT become decked.
 # Brain Freeze can therefore never win the game on its own; see
 # data/rules_deviations.md "Brain Freeze".
-static func draw_one(state: GameState, player_id: String) -> Array[GameEvent]:
+static func draw_one(state: GameState, player_id: String, db = null) -> Array[GameEvent]:
+	# Brain Freeze wins over everything below: a PROHIBITION means the draw event
+	# never happens at all, so there is nothing left to replace and nobody can be
+	# decked by it.
 	if state.draws_locked_this_turn:
 		return [GameEvent.make("draw_blocked", {"player": player_id})]
+	# Forbidden Knowledge (rule 717): "If you would draw a card, choose a card you
+	# removed and put it into your hand instead." Asked BEFORE the deck is looked
+	# at, which is the whole of the FAQ's "you don't lose the game if you run out
+	# of cards you removed": with an empty pool the draw is still REPLACED,
+	# nothing happens, and nobody is decked. The copy leaving play ends that,
+	# because this read is live.
+	if db != null and _has_draw_replacer_in_play(state, player_id, db):
+		# A pick already open? A multi-card draw is several replaced draws, so
+		# queue this one and let choose_forbidden_pick drain them one at a time.
+		if state.pending_fk_pick_player != "":
+			state.pending_fk_pick_remaining += 1
+			return []
+		var fk_events: Array[GameEvent] = [
+			GameEvent.make("draw_replaced", {"player": player_id})]
+		var cands := forbidden_pick_candidates(state, player_id, db)
+		if cands.is_empty():
+			# Replaced into nothing. NOT a decking: the draw event never happened,
+			# so 410.6b never runs — the FAQ's "you don't lose the game if you run
+			# out of cards you removed".
+			return fk_events
+		state.pending_fk_pick_player = player_id
+		state.pending_fk_pick_ids = cands.duplicate()
+		fk_events.append(GameEvent.make("forbidden_pick_opened",
+			{"player": player_id, "card_ids": cands.duplicate()}))
+		return fk_events
 	var deck := state.zones.get(player_id + "_deck") as Zone
 	if not deck or deck.card_ids.is_empty():
 		var events: Array[GameEvent] = [
@@ -1000,6 +1190,75 @@ static func draw_one(state: GameState, player_id: String) -> Array[GameEvent]:
 		events.append_array(mark_decked(state, player_id))
 		return events
 	return move_card(state, deck.card_ids[0], player_id + "_hand")
+
+
+# True when `def` carries Forbidden Knowledge's draw replacement. Public because
+# test_deck_manager pins the recipe through it — the key fails silently.
+static func has_draw_replacer(def: CardDef) -> bool:
+	if def == null:
+		return false
+	for seg in def.effects.split("|"):
+		if seg.strip_edges().split(":")[0].strip_edges() == "draw_replace_from_rfg":
+			return true
+	return false
+
+
+# Does this player control an in-play Forbidden Knowledge? Read LIVE (and
+# through effective_def, so a blanked copy replaces nothing), which is what
+# makes the replacement lift the instant the copy leaves play — and the next
+# required draw then decks its player normally, as the FAQ says.
+static func _has_draw_replacer_in_play(state: GameState, player_id: String, db) -> bool:
+	if not db:
+		return false
+	for zone_suffix in ["_hero_row", "_ally_row"]:
+		for card in state.cards_in_zone(player_id + zone_suffix):
+			if has_draw_replacer(state.effective_def(card.instance_id, db)):
+				return true
+	return false
+
+
+# The cards THIS player may pick from instead of drawing: cards in their own RFG
+# zone that were removed by a Forbidden Knowledge copy still in play under their
+# control. `rfg_by` is what ties a removed card to the copy that removed it, so
+# the FAQ's "only the cards you removed with THAT copy" holds — and with two
+# copies out the pools are simply offered as a UNION.
+static func forbidden_pick_candidates(state: GameState, player_id: String,
+		db) -> Array[String]:
+	var out: Array[String] = []
+	if not db:
+		return out
+	var live: Array[String] = []
+	for zone_suffix in ["_hero_row", "_ally_row"]:
+		for card in state.cards_in_zone(player_id + zone_suffix):
+			if has_draw_replacer(state.effective_def(card.instance_id, db)):
+				live.append(card.instance_id)
+	if live.is_empty():
+		return out
+	for card in state.cards_in_zone(player_id + "_rfg"):
+		if card.rfg_by in live:
+			out.append(card.instance_id)
+	return out
+
+
+# "Remove your deck from the game." Every card goes to its OWNER's RFG zone
+# (415.7a) marked with the instance id of the copy that removed it. Removing is
+# neither a draw nor a reveal, so 410.6b never enters into it and an empty deck
+# is a harmless no-op.
+static func remove_deck_from_game(state: GameState, player_id: String,
+		source_id: String) -> Array[GameEvent]:
+	var events: Array[GameEvent] = []
+	var deck := state.zones.get(player_id + "_deck") as Zone
+	if not deck:
+		return events
+	for cid in deck.card_ids.duplicate():
+		var card := state.get_card(cid)
+		if not card:
+			continue
+		card.rfg_by = source_id
+		events.append_array(move_card(state, cid, card.owner + "_rfg"))
+		events.append(GameEvent.make("card_removed_from_game",
+			{"card_id": cid, "player": player_id, "source": source_id}))
+	return events
 
 
 # Mark a player decked and end the game (102.1a). If every player in the game is
@@ -1025,7 +1284,7 @@ static func mark_decked(state: GameState, player_id: String) -> Array[GameEvent]
 # shuffle, then draw the same number.  Net hand size stays the same unless the
 # deck runs out.
 static func shuffle_hand_into_deck_and_draw(state: GameState,
-		player_id: String) -> Array[GameEvent]:
+		player_id: String, db = null) -> Array[GameEvent]:
 	var hand := state.cards_in_zone(player_id + "_hand").duplicate()
 	var draw_count := hand.size()
 	var events: Array[GameEvent] = []
@@ -1037,7 +1296,7 @@ static func shuffle_hand_into_deck_and_draw(state: GameState,
 	events.append(GameEvent.make("deck_shuffled", {"player": player_id}))
 	# Draw the same number of cards (a required draw — 410.6b applies).
 	for _i in range(draw_count):
-		events.append_array(draw_one(state, player_id))
+		events.append_array(draw_one(state, player_id, db))
 	return events
 
 

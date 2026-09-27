@@ -10,18 +10,13 @@
     },
     {
       "card_def_id": "azeroth_361",
-      "count": 3,
+      "count": 4,
       "_card_name": "Zapped Giants"
     },
     {
-      "card_def_id": "azeroth_355",
-      "count": 2,
-      "_card_name": "Kibler's Exotic Pets"
-    },
-    {
-      "card_def_id": "dark_portal_316",
+      "card_def_id": "azeroth_350",
       "count": 4,
-      "_card_name": "Finkle Einhorn, At Your Service!"
+      "_card_name": "Chasing A-Me 01"
     },
     {
       "card_def_id": "dark_portal_305",
@@ -29,8 +24,18 @@
       "_card_name": "Poison Water"
     },
     {
+      "card_def_id": "azeroth_344",
+      "count": 1,
+      "_card_name": "For the Horde!"
+    },
+    {
+      "card_def_id": "dark_portal_287",
+      "count": 1,
+      "_card_name": "Will of Arlokk"
+    },
+    {
       "card_def_id": "azeroth_284",
-      "count": 2,
+      "count": 1,
       "_card_name": "Devilsaur Leggings"
     },
     {
@@ -40,43 +45,53 @@
     },
     {
       "card_def_id": "azeroth_29",
-      "count": 1,
+      "count": 2,
       "_card_name": "Predatory Strikes"
     },
     {
-      "card_def_id": "dark_portal_137",
+      "card_def_id": "dark_portal_22",
       "count": 1,
-      "_card_name": "War Stomp"
+      "_card_name": "Heart of the Wild"
     },
     {
-      "card_def_id": "azeroth_235",
+      "card_def_id": "dark_portal_260",
       "count": 1,
-      "_card_name": "Elder Moorf"
+      "_card_name": "Pads of the Dread Wolf"
+    },
+    {
+      "card_def_id": "azeroth_291",
+      "count": 2,
+      "_card_name": "Green Whelp Armor"
     },
     {
       "card_def_id": "azeroth_18",
-      "count": 2,
+      "count": 1,
       "_card_name": "Bear Form"
     },
     {
-      "card_def_id": "azeroth_25",
+      "card_def_id": "dark_portal_234",
+      "count": 1,
+      "_card_name": "Stone Guard Rashun"
+    },
+    {
+      "card_def_id": "azeroth_17",
       "count": 3,
-      "_card_name": "Maul"
+      "_card_name": "Bash"
     },
     {
-      "card_def_id": "azeroth_22",
-      "count": 1,
-      "_card_name": "Healing Touch"
-    },
-    {
-      "card_def_id": "azeroth_246",
+      "card_def_id": "azeroth_270",
       "count": 2,
-      "_card_name": "Kagra of the Crossroads"
+      "_card_name": "Wazzuli Wildmender"
     },
     {
-      "card_def_id": "azeroth_248",
+      "card_def_id": "azeroth_21",
       "count": 1,
-      "_card_name": "Ka'tali Stonetusk"
+      "_card_name": "Feral Rage"
+    },
+    {
+      "card_def_id": "azeroth_234",
+      "count": 1,
+      "_card_name": "Deacon Johanna"
     },
     {
       "card_def_id": "azeroth_266",
@@ -89,9 +104,9 @@
       "_card_name": "Confessor Mildred"
     },
     {
-      "card_def_id": "azeroth_240",
+      "card_def_id": "azeroth_269",
       "count": 1,
-      "_card_name": "Guardian Steelhorn"
+      "_card_name": "Watcher Mal'wi"
     },
     {
       "card_def_id": "azeroth_274",
@@ -100,13 +115,8 @@
     },
     {
       "card_def_id": "dark_portal_199",
-      "count": 2,
+      "count": 1,
       "_card_name": "Bhenn Checks-the-Sky"
-    },
-    {
-      "card_def_id": "azeroth_156",
-      "count": 2,
-      "_card_name": "Burn Away"
     },
     {
       "card_def_id": "azeroth_226",
@@ -119,14 +129,9 @@
       "_card_name": "Morik"
     },
     {
-      "card_def_id": "azeroth_155",
+      "card_def_id": "dark_portal_24",
       "count": 2,
-      "_card_name": "Skewer"
-    },
-    {
-      "card_def_id": "dark_portal_210",
-      "count": 2,
-      "_card_name": "Ghank"
+      "_card_name": "Nature of the Beast"
     },
     {
       "card_def_id": "dark_portal_227",
@@ -134,9 +139,9 @@
       "_card_name": "Outrider Zarg"
     },
     {
-      "card_def_id": "azeroth_249",
-      "count": 2,
-      "_card_name": "Kulan Earthguard"
+      "card_def_id": "azeroth_262",
+      "count": 4,
+      "_card_name": "Vaerik Proudhoof "
     },
     {
       "card_def_id": "dark_portal_233",

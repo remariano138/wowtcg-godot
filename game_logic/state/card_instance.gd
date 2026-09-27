@@ -56,6 +56,17 @@ var stolen_condition: String = "in_party"
 var stolen_by: String = ""
 var stolen_ids: Array[String] = []
 
+# ── Forbidden Knowledge link (azeroth_124 — FAQ) ──────────────────────────────
+# "Remove your deck from the game. Ongoing: If you would draw a card, choose a
+# card you removed and put it into your hand instead." The ongoing power refers
+# ONLY to the cards removed by THAT copy — any other copy is a different card
+# and sees only its own. So each removed card records which Forbidden Knowledge
+# put it in the RFG zone, the same shape as stolen_by / attached_to above; a
+# copy's pool is then a live scan of the owner's RFG zone filtered on this.
+# Cards go to the ordinary <owner>_rfg zone (415.7a) — there is no per-copy zone.
+# Cleared when the card leaves the RFG zone (GameLogic.move_card).
+var rfg_by: String = ""
+
 # ── Turn/game flags ────────────────────────────────────────────────────────────
 var is_exhausted: bool = false
 var face_down: bool = false
@@ -171,6 +182,7 @@ func to_dict() -> Dictionary:
 		"stolen_by":        stolen_by,
 		"stolen_condition": stolen_condition,
 		"stolen_ids":       stolen_ids.duplicate(),
+		"rfg_by":           rfg_by,
 		"is_exhausted":     is_exhausted,
 		"face_down":        face_down,
 		"just_summoned":    just_summoned,
@@ -197,6 +209,7 @@ static func from_dict(d: Dictionary) -> CardInstance:
 	inst.stolen_by       = d.get("stolen_by", "")
 	inst.stolen_condition = d.get("stolen_condition", "in_party")
 	inst.stolen_ids.assign(d.get("stolen_ids", []))
+	inst.rfg_by          = d.get("rfg_by", "")
 	inst.is_exhausted    = d.get("is_exhausted", false)
 	inst.face_down       = d.get("face_down", false)
 	inst.just_summoned   = d.get("just_summoned", false)

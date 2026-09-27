@@ -29,14 +29,19 @@
       "_card_name": "Torek's Assault"
     },
     {
-      "card_def_id": "azeroth_259",
+      "card_def_id": "azeroth_339",
       "count": 1,
-      "_card_name": "Skorn, Mistress of Shadow"
+      "_card_name": "Wraith Scythe"
     },
     {
-      "card_def_id": "azeroth_316",
-      "count": 2,
-      "_card_name": "Brain Hacker"
+      "card_def_id": "dark_portal_127",
+      "count": 1,
+      "_card_name": "Dual Wield"
+    },
+    {
+      "card_def_id": "azeroth_286",
+      "count": 1,
+      "_card_name": "Edgemaster's Handguards"
     },
     {
       "card_def_id": "azeroth_283",
@@ -44,9 +49,9 @@
       "_card_name": "Deathdealer Breastplate"
     },
     {
-      "card_def_id": "azeroth_313",
+      "card_def_id": "azeroth_259",
       "count": 1,
-      "_card_name": "Arcanite Reaper"
+      "_card_name": "Skorn, Mistress of Shadow"
     },
     {
       "card_def_id": "azeroth_312",

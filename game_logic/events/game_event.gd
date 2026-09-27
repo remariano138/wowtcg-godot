@@ -782,6 +782,22 @@ static func keyword_granted(card_id: String, keyword: String,
 	})
 
 # A New Plague: player must destroy an ally in their own party.
+# Shield Bash: `player_id` may interrupt one of `link_ids` (ability cards on the
+# chain played by the damaged hero's controller), or decline with "".
+static func shield_interrupt_opened(player_id: String, source_id: String,
+		link_ids: Array) -> GameEvent:
+	return make("shield_interrupt_opened", {
+		"player": player_id, "source_id": source_id, "link_ids": link_ids,
+	})
+
+# Psychic Scream: `player_id` must put one ally from their own party into its
+# owner's hand; `remaining` counts this pick and the ones still to come.
+static func scream_bounce_required(player_id: String, source_id: String,
+		remaining: int) -> GameEvent:
+	return make("scream_bounce_required", {
+		"player": player_id, "source_id": source_id, "remaining": remaining,
+	})
+
 static func plague_destroy_required(player_id: String,
 		source_id: String) -> GameEvent:
 	return make("plague_destroy_required", {

@@ -71,6 +71,7 @@ const COMBAT_INSTANT_TAGS: Dictionary = {
 	"azeroth_109": "combat_instant_dmg",   # Frost Shock — 2 frost damage (can't-attack/protect rider not modeled for AI)
 	"azeroth_134": "combat_instant_dmg",   # Steal Essence — 2 shadow damage (drain heal not modeled for AI)
 	"azeroth_27":  "combat_instant_dmg",   # Natural Selection — modal: damage mode only (heal mode enumerated by get_modal_actions but never played — future work)
+	"azeroth_63":  "combat_instant_blessing_protection",   # Blessing of Protection — blessing_protection_action
 	"azeroth_221": "combat_instant_protector",   # Tristan Rapidstrike — 3/3 Protector
 	"azeroth_159": "combat_instant_exhaust",     # Exhaustion — exhaust target ally
 	"azeroth_105": "combat_instant_exhaust",     # Waylay — exhaust target ally (+ a stealth-gated kill: waylay_action)
@@ -163,6 +164,9 @@ func decide_action(state: GameState, db, player_id: String) -> PendingAction:
 	var katsin := katsin_shield_action(state, db, player_id)
 	if katsin != null:
 		return katsin
+	var blessing_prot := blessing_protection_action(state, db, player_id)
+	if blessing_prot != null:
+		return blessing_prot
 	# Soul Link — move incoming hero damage onto the party, a point at a time.
 	var soul_link := soul_link_action(state, db, player_id)
 	if soul_link != null:
@@ -200,6 +204,9 @@ func decide_action(state: GameState, db, player_id: String) -> PendingAction:
 	var warrax := warrax_protector_action(state, db, player_id)
 	if warrax != null:
 		return warrax
+	var kayleitha := kayleitha_shield_action(state, db, player_id)
+	if kayleitha != null:
+		return kayleitha
 	var dodge := evasion_action(state, db, player_id)
 	if dodge != null:
 		return dodge
@@ -934,7 +941,8 @@ func mortal_strike_action(state: GameState, db, player_id: String) -> PendingAct
 		if not def:
 			continue
 		var amount := StackResolver.weapon_atk_damage_amount(state, def, player_id, db)
-		var lethal := amount > 0 			and amount - _hero_armor_soak(state, db, opp) >= state.get_current_hp(opp_hero, db)
+		var lethal := amount > 0 \
+			and amount - _hero_armor_soak(state, db, opp) >= state.get_current_hp(opp_hero, db)
 		if not (lethal or _chain_heals_hero(state, db, opp, opp_hero)):
 			continue
 		var act := PendingAction.make(_action_type_for(card, db), player_id, {
@@ -984,7 +992,8 @@ func _chain_heals_hero(state: GameState, db, healer_id: String, hero_id: String)
 		# chosen mode's inner segment is the only one that counts.
 		if StackResolver.is_modal_def(src_def):
 			var chosen: String = StackResolver.selected_mode(src_def, pa)
-			if chosen.begins_with("heal_target") 					and str(pa.params.get("target_id", "")) == hero_id:
+			if chosen.begins_with("heal_target") \
+					and str(pa.params.get("target_id", "")) == hero_id:
 				return true
 			continue
 		for entry in src_def.effects.split("|"):
@@ -1142,6 +1151,60 @@ func counterspell_action(state: GameState, db, player_id: String) -> PendingActi
 		if StackResolver.can_submit(state, act, db):
 			return act
 	return null
+
+
+# ── Shield Bash (azeroth_147) — the alternative cost ────────────────────────
+# "You may exhaust one of your Shields rather than pay Shield Bash's cost."
+#
+# ALWAYS take the Shield when one is ready. A Shield's exhaust costs the AI
+# almost nothing at the moment it plays this: its only use is the armor
+# prevention point (717.2c), which opens later in the turn and only if the hero
+# is actually hit, whereas the resources are wanted right now — and Shield Bash
+# is an INSTANT, so it is normally cast on the opponent's turn, when the
+# resources it saves are still available for the AI's own turn. Deliberately no
+# attempt to weigh "am I about to need that DEF": the AI has no model of the
+# opponent's remaining turn, and mispaying resources is the more common loss.
+#
+# Which shield, when there are several, is the LOWEST DEF — the one whose
+# prevention point is worth least (get_armor_def, so Natural Defenses /
+# Stoneform auras count).
+static func shield_alt_cost_pick(state: GameState, db, player_id: String,
+		def: CardDef) -> String:
+	if db == null or def == null or not StackResolver.has_shield_alt_cost(def):
+		return ""
+	var shields := StackResolver.get_shield_alt_cost_candidates(state, player_id, db)
+	if shields.is_empty():
+		return ""
+	var best := ""
+	var best_def := 99
+	for sid in shields:
+		var d := StackResolver.get_armor_def(state, sid, db)
+		if d < best_def:
+			best_def = d
+			best = sid
+	return best
+
+
+# Shield Bash's optional interrupt, made at RESOLUTION: "you may interrupt an
+# ability card played by [the damaged hero's] controller." The pool is already
+# narrowed to the opponent's links by the engine, and the interrupt is FREE at
+# this point — the card is spent either way — so there is nothing to weigh and
+# no reason to decline. Take the most expensive one, cost being the value proxy
+# the rest of the interrupt heuristics use.
+func choose_shield_interrupt(state: GameState, db, _player_id: String) -> String:
+	var ids := state.pending_shield_interrupt_ids
+	if ids.is_empty() or db == null:
+		return ""
+	var best := ""
+	var best_cost := -1
+	for cid in ids:
+		var card := state.get_card(cid)
+		var def := db.get_def(card.card_def_id) as CardDef if card else null
+		var cost := StackResolver.printed_cost(def) if def else 0
+		if cost > best_cost:
+			best_cost = cost
+			best = cid
+	return best
 
 
 # Index of the mode whose inner effect starts with `head`; -1 when absent.
@@ -1801,6 +1864,96 @@ func katsin_shield_action(state: GameState, db, player_id: String) -> PendingAct
 	return null
 
 
+# ── Blessing of Protection (azeroth_63) ─────────────────────────────────────
+# "Attach to target hero or ally in your party. Prevent all damage that would be
+# dealt to and dealt by attached character. At end of turn, destroy it."
+# Katsin's save as a one-shot card, reaching a HERO too: held, and flashed onto
+# our combatant only when the combat would kill it. Like Katsin it throws away
+# any kill our side would have made, so a winning fight is never shielded and a
+# mutual trade only when our body is worth at least theirs.
+func blessing_protection_action(state: GameState, db, player_id: String) -> PendingAction:
+	if not db:
+		return null
+	var attacker_id := ""
+	var defender_id := ""
+	if state.combat_attack_window or state.combat_defend_window:
+		attacker_id = state.combat_attacker
+		defender_id = state.combat_defender
+	elif not state.pending_actions.is_empty():
+		var top: PendingAction = state.pending_actions.back()
+		if top.action_type == "propose_combat":
+			attacker_id = top.params.get("attacker_id", "")
+			defender_id = top.params.get("defender_id", "")
+	if attacker_id == "" or defender_id == "":
+		return null
+	if not state.is_in_play(attacker_id) or not state.is_in_play(defender_id):
+		return null
+	var ours := ""
+	var theirs := ""
+	for pair in [[attacker_id, defender_id], [defender_id, attacker_id]]:
+		var c := state.get_card(pair[0])
+		if c and c.controller == player_id:
+			ours = pair[0]
+			theirs = pair[1]
+			break
+	if ours == "":
+		return null
+	var ours_is_attacker := (ours == attacker_id)
+	if StackResolver._is_hero(state, ours):
+		# The hero: shield only against a hit that would kill it.
+		if ours_is_attacker:
+			if forecast_atk(state, db, theirs, false) < state.get_current_hp(ours, db):
+				return null
+		elif forecast_atk(state, db, theirs, true) < state.get_current_hp(ours, db):
+			return null
+	else:
+		var verdict := combat_trade_value(state, db, ours, theirs, ours_is_attacker)
+		if verdict == "both":
+			if card_value_score(state, db, ours) < card_value_score(state, db, theirs):
+				return null
+		elif verdict != "suicide":
+			return null
+	for card in state.cards_in_zone(player_id + "_hand"):
+		if COMBAT_INSTANT_TAGS.get(card.card_def_id, "") != "combat_instant_blessing_protection":
+			continue
+		var def := db.get_def(card.card_def_id) as CardDef
+		if not def:
+			continue
+		var act := PendingAction.make(_action_type_for(card, db), player_id,
+			{"card_id": card.instance_id, "target_id": ours})
+		if StackResolver.can_submit(state, act, db):
+			return act
+	return null
+
+
+# Blessing of Wisdom's granted "[Activate] → Draw a card." Enumerated apart from
+# _get_ally_power_actions because the power is named by the attachment
+# (`granted_by`), not read off the host. Taps the host, so it is used only with
+# hand room, and not on an ally that could still attack this turn (the draw can
+# wait for the end of the turn; the attack can't).
+func _granted_power_actions(state: GameState, db, player_id: String) -> Array[PendingAction]:
+	var result: Array[PendingAction] = []
+	if not db:
+		return result
+	var hand := state.cards_in_zone(player_id + "_hand").size()
+	if hand >= state.get_max_hand_size(player_id, db):
+		return result
+	var attackers: Array = []
+	if state.turn_player == player_id:
+		attackers = StackResolver.get_legal_attackers(state, player_id, db)
+	for zone_suffix in ["_hero_row", "_ally_row"]:
+		for host in state.cards_in_zone(player_id + zone_suffix):
+			if host.instance_id in attackers:
+				continue
+			for gid in StackResolver.granted_power_sources(state, host.instance_id, db):
+				var act := PendingAction.make("use_ally_power", player_id,
+					{"card_id": host.instance_id, "granted_by": gid})
+				if StackResolver.can_submit(state, act, db):
+					result.append(act)
+					break
+	return result
+
+
 # ── Soul Link (azeroth_133) ───────────────────────────────────────────────────
 # "Put 1 damage on an ally in your party -> Prevent the next 1 damage that would
 # be dealt to your hero this turn."
@@ -1845,7 +1998,8 @@ func soul_link_action(state: GameState, db, player_id: String) -> PendingAction:
 		var hp := state.get_current_hp(ally.instance_id, db)
 		if hp < 2:
 			continue   # the last point destroys it — never worth 1 hero damage
-		if hp > best_hp or (hp == best_hp and best != "" 				and card_value_score(state, db, ally.instance_id)
+		if hp > best_hp or (hp == best_hp and best != "" \
+				and card_value_score(state, db, ally.instance_id)
 					< card_value_score(state, db, best)):
 			best_hp = hp
 			best = ally.instance_id
@@ -1882,7 +2036,7 @@ func _forecast_hero_damage(state: GameState, db, player_id: String) -> int:
 # nothing — a shield is not consumed by them (rule 717), so buying one would be
 # pure waste. Works for a hero or an ally; Graccus needs both.
 func _forecast_damage_to(state: GameState, db, player_id: String,
-		hero_id: String) -> int:
+		hero_id: String, combat_only: bool = false) -> int:
 	if hero_id == "" or not state.is_in_play(hero_id):
 		return 0
 	var total := 0
@@ -1904,12 +2058,17 @@ func _forecast_damage_to(state: GameState, db, player_id: String,
 		if defender_id == hero_id:
 			if not GameLogic.is_damage_unpreventable(state, db, attacker_id, true):
 				total += max(forecast_atk(state, db, attacker_id, true), 0)
-		elif attacker_id == hero_id 				and not StackResolver._has_keyword(
+		elif attacker_id == hero_id \
+				and not StackResolver._has_keyword(
 					state.get_card(hero_id), "long_range", db, state):
 			# Our own hero swinging: the defender's retaliation comes back at it.
 			if not GameLogic.is_damage_unpreventable(state, db, defender_id, true):
 				total += max(state.get_atk(defender_id, db), 0)
 
+	# Kayleitha's shield is COMBAT damage only, so a chain link it can never
+	# cover must not be counted when banking it.
+	if combat_only:
+		return total
 	# (2) An opposing damage link on the chain aimed at our hero. Only the
 	# announced target is read — the shield has to be standing before the link
 	# resolves, and by then nothing else is knowable.
@@ -1938,7 +2097,8 @@ func _forecast_damage_to(state: GameState, db, player_id: String,
 		for seg in src_def.effects.split("|"):
 			var parts := seg.split(":")
 			if parts[0] in ["deal_damage_to_target", "multi_shot",
-					"deal_damage_and_heal", "deal_damage_weapon_atk"] 					and parts.size() > 1:
+					"deal_damage_and_heal", "deal_damage_weapon_atk"] \
+					and parts.size() > 1:
 				total += int(p.params.get("x_value", 0)) if parts[1] == "X" 					else int(parts[1])
 		# Eviscerate: X is the printed part PLUS the Combo cards its additional
 		# cost already exiled — a count captured on the link at announcement.
@@ -2712,6 +2872,21 @@ func wants_mulligan(state: GameState, db, player_id: String) -> bool:
 func get_reasonable_actions(state: GameState, db, player_id: String) -> Array[PendingAction]:
 	var result: Array[PendingAction] = []
 
+	# Dramla Lifebender: allies in our own graveyard are playable exactly as if
+	# they were in hand (FAQ), so they join the develop step like hand allies.
+	if db:
+		for gy_card in state.cards_in_zone(player_id + "_graveyard"):
+			if not StackResolver.can_play_from_graveyard(state, gy_card.instance_id, player_id, db):
+				continue
+			if COMBAT_INSTANT_TAGS.has(gy_card.card_def_id):
+				continue
+			if _would_waste_pet(state, db, player_id, gy_card):
+				continue
+			var gy_play := PendingAction.make("play_ally", player_id,
+					{"card_id": gy_card.instance_id})
+			if StackResolver.can_submit(state, gy_play, db):
+				result.append(gy_play)
+
 	# Hand card plays.
 	for card in state.cards_in_zone(player_id + "_hand"):
 		if COMBAT_INSTANT_TAGS.has(card.card_def_id):
@@ -2877,6 +3052,22 @@ func get_reasonable_actions(state: GameState, db, player_id: String) -> Array[Pe
 				if StackResolver.can_submit(state, lt_action, db):
 					result.append(lt_action)
 				continue
+			# Psychic Scream (`each_opponent_bounce_allies:N`): non-targeted, so
+			# it falls through to the generic play below and would be cast into
+			# an empty opposing board every time it is drawn. At 6 resources the
+			# card is only worth it against a board that has OVER-COMMITTED, so
+			# it is held until the opponent has at least SCREAM_MIN_ALLIES of
+			# them — bouncing one ally for 6 is a losing trade, and the bodies
+			# come straight back anyway (this is tempo, not removal).
+			#
+			# Deliberately not counted more finely than that: which allies go is
+			# the OPPONENT's choice, so the AI cannot know what it will actually
+			# strip, only how much it is forcing them to unwind.
+			var scream_n := StackResolver.scream_bounce_count(def) if def else 0
+			if scream_n > 0:
+				var scr_opp := "p2" if player_id == "p1" else "p1"
+				if state.cards_in_zone(scr_opp + "_ally_row").size() < SCREAM_MIN_ALLIES:
+					continue
 			# Prayer of Healing (`heal_party:N`): a non-targeted friendly party
 			# sweep, so it falls through to the generic play below and would be
 			# cast on an undamaged board every time it is drawn. Same gate as the
@@ -3014,6 +3205,7 @@ func get_reasonable_actions(state: GameState, db, player_id: String) -> Array[Pe
 
 	# Ally activated powers.
 	result.append_array(_get_ally_power_actions(state, db, player_id))
+	result.append_array(_granted_power_actions(state, db, player_id))
 
 	# Hero power activations.
 	result.append_array(_get_hero_power_actions(state, db, player_id))
@@ -3737,6 +3929,21 @@ func choose_recombobulation(state: GameState, db, player_id: String) -> String:
 	return sort_valuable_cards(state, db, candidates)[0]
 
 
+# Forbidden Knowledge: a draw has been replaced by "choose a card you removed
+# and put it into your hand instead". The pick is MANDATORY (the draw is already
+# spent, so there is nothing to decline) and the pool is the deck you removed,
+# so this is a tutor from your whole library: take the most valuable card.
+# Hand size is deliberately not consulted — unlike the optional graveyard
+# fetches there is no way to pass, and taking nothing is strictly worse.
+func choose_forbidden_pick(state: GameState, db, _player_id: String) -> String:
+	if not db:
+		return ""
+	var candidates := StackResolver.get_forbidden_pick_candidates(state, db)
+	if candidates.is_empty():
+		return ""
+	return sort_valuable_cards(state, db, candidates)[0]
+
+
 # Dark Cleric Jocasta: "When [she] enters play, you may put target ally card
 # from your graveyard into your hand." The fetch is free, so take the most
 # valuable ally card back — the Recombobulation heuristic verbatim, including
@@ -3876,7 +4083,9 @@ func _quest_mode_useful(state: GameState, db, player_id: String,
 				var edef := db.get_def(ec.card_def_id) as CardDef if db else null
 				if not edef:
 					continue
-				if StackResolver.is_weapon_card_def(edef) 						or StackResolver.get_armor_def(state, eid, db) > 0 						or "activated_power" in edef.effects:
+				if StackResolver.is_weapon_card_def(edef) \
+						or StackResolver.get_armor_def(state, eid, db) > 0 \
+						or "activated_power" in edef.effects:
 					return true
 			return false
 		"hand_to_deck_draw":
@@ -3959,7 +4168,8 @@ func ready_protector_quest_action(state: GameState, db,
 	var have_protector := false
 	for cid in StackResolver.get_quest_ready_candidates(state, player_id):
 		var card := state.get_card(cid)
-		if card and card.zone_id == player_id + "_ally_row" 				and StackResolver._has_keyword(card, "protector", db, state):
+		if card and card.zone_id == player_id + "_ally_row" \
+				and StackResolver._has_keyword(card, "protector", db, state):
 			have_protector = true
 			break
 	if not have_protector:
@@ -4012,6 +4222,61 @@ func thangal_ready_action(state: GameState, db, player_id: String) -> PendingAct
 	if StackResolver.can_submit(state, action, db):
 		return action
 	return null
+
+
+# Kayleitha: "(2), Flip Kayleitha -> While Kayleitha is stealthed, prevent all
+# combat damage that would be dealt to her this turn."
+#
+# The flip is once per GAME, so an "any attack will do" heuristic burns it on the
+# first 2/2 that swings. Two things have to be true.
+#
+# (1) She must ALREADY be stealthed. "While ... stealthed" is a live condition
+#     asked per packet, so a grant taken un-stealthed is legal and simply does
+#     nothing; stealth arriving later in the turn would switch it on, but the AI
+#     has no model for that and must not bank the game's only flip on it. Asked
+#     through _has_keyword — the ONE funnel — so Stealth, Master of Deception,
+#     Veil of Night, a form grant and an attachment grant all count, and this
+#     cannot disagree with what GameLogic.prevent will ask at the packet.
+#
+# (2) Real combat damage must be heading for her, and it must MATTER. The
+#     forecast is combat-only, because that is all the shield covers — banking
+#     it against a burn spell on the chain buys nothing. Both roles count: she is
+#     usually the defender, but attacking while stealthed is a genuinely strong
+#     line, since 602.2a stops anything protecting and the shield then eats the
+#     retaliation (stealth is still up when the packets are dealt — the
+#     destroy_self_on_hero_damage sweep runs after them).
+#
+# The bar is Graccus': lethal, or a hit that takes us to the floor. Anything
+# less is not worth a once-per-game flip, however cheap it is.
+func kayleitha_shield_action(state: GameState, db, player_id: String) -> PendingAction:
+	if not db:
+		return null
+	var ps := state.players.get(player_id) as PlayerState
+	if not ps or ps.has_used_hero_power or ps.hero_instance_id == "":
+		return null
+	var hero_id := ps.hero_instance_id
+	var hero := state.get_card(hero_id)
+	if not hero or not state.is_in_play(hero_id):
+		return null
+	var hero_def := db.get_def(hero.card_def_id) as CardDef
+	if not hero_def or not StackResolver._power_effect_is(
+			hero_def, "hero_prevent_combat_damage_if_stealthed"):
+		return null   # some other hero's flip — can_submit would happily fire it
+	if not StackResolver._has_keyword(hero, "stealth", db, state):
+		return null   # the grant would be inert, and the flip is once per game
+	var incoming := _forecast_damage_to(state, db, player_id, hero_id, true)
+	if incoming <= 0:
+		return null
+	var hero_hp := state.get_current_hp(hero_id, db)
+	if incoming < hero_hp and hero_hp - incoming > FREE_BLOCK_HERO_FLOOR:
+		return null   # we survive it comfortably — save the flip
+	var action := PendingAction.make("activate_power", player_id,
+			{"hero_id": hero_id, "target_id": ""})
+	# can_submit carries the rest: the flip being unspent and the resource cost.
+	if StackResolver.can_submit(state, action, db):
+		return action
+	return null
+
 
 
 # Warrax's flip: "(1), Flip Warrax -> Warrax has protector this turn." Thangal's
@@ -4234,6 +4499,31 @@ func _best_ferocity_target(state: GameState, db, player_id: String,
 			best_atk = atk
 			best = tid
 	return best
+
+
+# Psychic Scream (as the VICTIM): which of our own allies goes back to hand.
+# The inverse of the Plague's pick, and deliberately so — a bounced ally is not
+# lost, it is re-buyable, so what we want back is the one we can most cheaply
+# replay while KEEPING the board that matters. Least valuable first, with one
+# exception: a TOKEN ceases to exist when it leaves play (it never reaches a
+# hand), so a token is always the worst thing to give up and goes last.
+func choose_scream_bounce(state: GameState, db, player_id: String) -> String:
+	var own: Array[String] = []
+	var tokens: Array[String] = []
+	for card in state.cards_in_zone(player_id + "_ally_row"):
+		if card.is_token:
+			tokens.append(card.instance_id)
+		else:
+			own.append(card.instance_id)
+	if own.is_empty():
+		# Only tokens left — one of them has to go, and they are all equally
+		# gone, so the least valuable is as good a pick as any.
+		if tokens.is_empty():
+			return ""
+		var t_ranked := sort_valuable_cards(state, db, tokens)
+		return t_ranked[t_ranked.size() - 1]
+	var ranked := sort_valuable_cards(state, db, own)
+	return ranked[ranked.size() - 1]
 
 
 # A New Plague: sacrifice our least valuable ally.
@@ -4494,6 +4784,7 @@ const _LATE_RESOLVING_TRIGGER_KEYS := [
 	"ongoing_damage_each_turn",                 # Searing Totem
 	"turn_start_destroy_self_damage_opposing",  # Fire Nova Totem
 	"attached_damage_turn_start",               # Fireball, Rend
+	"attached_damage_turn_start_escalating",    # Curse of Agony
 ]
 
 
@@ -4819,7 +5110,8 @@ func _get_ally_power_actions(state: GameState, db, player_id: String) -> Array[P
 			if best_x != "":
 				result.append(PendingAction.make("use_ally_power", player_id,
 					{"card_id": card.instance_id, "target_id": best_x}))
-		elif ap.get("effect", "") == "destroy_ally" 				and ap.get("targets", "") == "undead_ally":
+		elif ap.get("effect", "") == "destroy_ally" \
+				and ap.get("targets", "") == "undead_ally":
 			# Wyneth Harridan: "(3), [Activate] -> Destroy target Undead ally."
 			# Lhurg Venomblade's heuristic with the race filter doing the
 			# narrowing instead of the exhaust state — destroy the MOST valuable
@@ -5310,6 +5602,28 @@ func _get_ally_power_actions(state: GameState, db, player_id: String) -> Array[P
 			# Hierophant Caydiem: damage an enemy, heal a damaged friendly — two
 			# distinct targets. Mirrors _damage_and_heal_actions for hero powers.
 			result.append_array(_ally_damage_and_heal_actions(state, db, player_id, card.instance_id, int(ap.get("amount", 0))))
+		elif ap.get("effect", "") == "exhaust_target" and ap.get("targets", "") == "armor":
+			# Milo the Unmerciful: proactive tempo play, unlike Galahandra's
+			# held ally-freeze below -- exhausting armor spends its damage
+			# prevention for the turn (717.2c), so fire on the opponent's
+			# best READY armor whenever one exists.
+			var milo_opp := _other_player_id(state, player_id)
+			var milo_best := ""
+			var milo_best_def := 0
+			for arm_id in StackResolver.get_destroy_kind_candidates(state, db, "armor"):
+				var arm_card := state.get_card(arm_id)
+				if not arm_card or arm_card.controller != milo_opp or arm_card.is_exhausted:
+					continue
+				var arm_def_val := StackResolver.get_armor_def(state, arm_id, db)
+				if arm_def_val > milo_best_def:
+					milo_best = arm_id
+					milo_best_def = arm_def_val
+			if milo_best != "":
+				var milo_act := PendingAction.make("use_ally_power", player_id,
+					{"card_id": card.instance_id, "target_id": milo_best})
+				if StackResolver.can_submit(state, milo_act, db):
+					result.append(milo_act)
+			continue
 		elif ap.get("effect", "") == "exhaust_target":
 			# Galahandra: held like Exhaustion, never blind-played on our own
 			# turn — only used in response to an opposing combat proposal, see
@@ -5527,6 +5841,15 @@ func _get_hero_power_actions(state: GameState, db, player_id: String) -> Array[P
 		# attacking. Never propose it here; warrax_protector_action is the
 		# off-turn hook that actually uses it.
 		if _hero_power_is(state, db, hero_id, "hero_grant_keyword"):
+			return result
+		# hero_prevent_combat_damage_if_stealthed (Kayleitha). The grant is inert
+		# unless she is stealthed AND combat damage is actually heading for her,
+		# and the flip is once per GAME — so the untargeted branch below would
+		# burn it for nothing. kayleitha_shield_action is the hook that decides,
+		# and unlike Warrax's it runs on our own turn too: attacking while
+		# stealthed is a real use, since 602.2a stops anything protecting and the
+		# shield then eats the retaliation.
+		if _hero_power_is(state, db, hero_id, "hero_prevent_combat_damage_if_stealthed"):
 			return result
 		if _hero_power_is(state, db, hero_id, "melee_strike_discount"):
 			if not _strike_discount_worth_it(state, db, player_id, hero_id):
@@ -6187,7 +6510,16 @@ static func combat_kills(state: GameState, db, source: String, target: String,
 	# so offence and defence both count it for free (the same spot Brother Rhone
 	# and Plagueborn Meatwall were taught). Read live off the board, and floored at
 	# 0 so a fully-trimmed swing kills nothing.
-	var reduced: int = max(GameLogic.party_damage_reduction(state, db, target), 0)
+	# Defensive Stance: "If your hero would deal damage, prevent 1 of that
+	# damage. If your hero would be dealt damage, prevent 1 of that damage."
+	# Both halves are asked in one call and each returns 0 unless the character
+	# in question IS its controller's hero, so adding it here covers a Stance
+	# hero ATTACKING (its own dealt-reduction trims the swing) and one being
+	# ATTACKED (its received-reduction trims what lands) with no extra branch —
+	# and it composes with Devotion Aura by simple addition, exactly as the two
+	# do inside GameLogic.prevent.
+	var reduced: int = max(GameLogic.party_damage_reduction(state, db, target) \
+		+ GameLogic.hero_damage_reduction(state, db, source, target), 0)
 	var atk: int = max(forecast_atk(state, db, source, source_is_attacker) - reduced, 0)
 	if atk >= state.get_current_hp(target, db):
 		return true
@@ -6203,7 +6535,8 @@ static func combat_kills(state: GameState, db, source: String, target: String,
 		# The reflect is damage dealt to the ATTACKER, so its own party's
 		# Devotion Aura trims it exactly like any other packet.
 		if wall_def and StackResolver._has_effect_flag_prefix(
-				wall_def, "on_defend_vs_ally_reflect_damage") 				and wall.damage_taken - reduced >= state.get_current_hp(target, db):
+				wall_def, "on_defend_vs_ally_reflect_damage") \
+				and wall.damage_taken - reduced >= state.get_current_hp(target, db):
 			return true
 	if atk <= 0:
 		return false   # no damage dealt → no "deals combat damage" trigger
@@ -7127,6 +7460,40 @@ func _targeted_instant_actions(state: GameState, db, player_id: String,
 	# Value gate: target cost >= spell cost (same bar as _destroy_is_worth_it's
 	# first gate; the solo-kill check doesn't apply — you can't attack these).
 	var destroy_kind := StackResolver.destroy_target_kind(spell_def) if spell_def else ""
+
+	# Lobotomize (`destroy_target:resource`): its own branch, NOT the generic
+	# one below, for two reasons.
+	#
+	# (1) That branch's value bar reads the TARGET's printed cost, and a
+	#     face-down resource's printed cost is HIDDEN INFORMATION — the AI must
+	#     not look at it. From the outside every face-down resource is the same
+	#     card, so there is nothing to rank among them and the first will do.
+	#     A FACE-UP one (a quest, a location) is public, so it is preferred:
+	#     breaking it denies a real card, not just a point of ramp.
+	# (2) The value question is different. One resource for a 5-cost card is a
+	#     losing trade on its own, so the card is HELD unless it is buying
+	#     something more: our hero being stealthed makes it a two-point swing
+	#     (their resource off, ours on — see stealth_ramp_resource), and a
+	#     face-up resource is worth the card by itself.
+	if destroy_kind == "resource":
+		var lb_stealthed := StackResolver.hero_is_stealthed(state, player_id, db)
+		var lb_pick := ""
+		for cid in StackResolver.get_destroy_kind_candidates(state, db, "resource"):
+			var r_card := state.get_card(cid)
+			if not r_card or r_card.controller != opp:
+				continue
+			if not r_card.face_down:
+				lb_pick = cid
+				break
+			if lb_pick == "" and lb_stealthed:
+				lb_pick = cid
+		if lb_pick != "":
+			var lb_act := PendingAction.make(action_type, player_id,
+				{"card_id": card_id, "target_id": lb_pick})
+			if StackResolver.can_submit(state, lb_act, db):
+				result.append(lb_act)
+		return result
+
 	if destroy_kind in ["ability", "equipment", "armor"]:
 		for cid in StackResolver.get_destroy_kind_candidates(state, db, destroy_kind):
 			var t_card := state.get_card(cid)
@@ -7330,8 +7697,15 @@ func _targeted_instant_actions(state: GameState, db, player_id: String,
 					state, player_id, spell_def, db)
 			cost_ids = pc_cands.slice(0, int(pc_spec.get("max", 0)))
 
+	# Shield Bash: always pay with a ready Shield when there is one — see
+	# shield_alt_cost_pick. "" leaves the ordinary resource route, and the key is
+	# only written when a Shield was actually found, so every other spell here is
+	# untouched.
+	var alt_shield := shield_alt_cost_pick(state, db, player_id, spell_def)
 	for ally in state.cards_in_zone(opp + "_ally_row"):
 		var params := {"card_id": card_id, "target_id": ally.instance_id}
+		if alt_shield != "":
+			params["alt_cost_id"] = alt_shield
 		if not cost_ids.is_empty():
 			params["cost_ids"] = cost_ids.duplicate()
 		if sac_id != "":
@@ -7355,6 +7729,8 @@ func _targeted_instant_actions(state: GameState, db, player_id: String,
 		var ps_opp := state.players.get(opp) as PlayerState
 		if ps_opp and ps_opp.hero_instance_id != "":
 			var params := {"card_id": card_id, "target_id": ps_opp.hero_instance_id}
+			if alt_shield != "":
+				params["alt_cost_id"] = alt_shield
 			if not cost_ids.is_empty():
 				params["cost_ids"] = cost_ids.duplicate()
 			if spell_def and spell_def.cost_x:
@@ -7520,6 +7896,12 @@ func _modal_mode_playable(mode_effect: String) -> bool:
 # ally whose cost >= the spell's cost (same value bar as _destroy_is_worth_it's
 # first gate — don't spend 2 to lock a 1-drop). At most one action is
 # generated (the best target), never a self-target for a debuff.
+# Psychic Scream: the opposing party size at which a 6-cost mass bounce starts
+# paying for itself. Two is the floor — one ally back to hand for a whole card
+# and 6 resources is a losing trade, and the ally is replayable besides.
+const SCREAM_MIN_ALLIES := 2
+
+
 func _attach_actions(state: GameState, db, player_id: String,
 		card_id: String, action_type: String, def: CardDef) -> Array[PendingAction]:
 	var result: Array[PendingAction] = []
@@ -7550,6 +7932,57 @@ func _attach_actions(state: GameState, db, player_id: String,
 				best_w = w_act
 		if best_w:
 			result.append(best_w)
+		return result
+	# Mind Control (`attached_control_host`): TARGET-FIRST, which is what the
+	# derived X demands — X is the target's own printed cost, so the AI must see
+	# an ally it can afford and then pay accordingly rather than picking a
+	# number. It enumerates the OPPONENT's allies (attaching to our own would
+	# take control of a card we already control, i.e. nothing), drops what we
+	# can't pay for INSIDE the loop so a rich target can't hide an affordable
+	# one, and takes the most valuable that remains.
+	#
+	# The steal ends the moment we play ANY card (the attachment's own play
+	# trigger), so it is worth its 2+X only for a body we actually want — hence
+	# the value floor. Deliberately no attempt to model "hold the rest of the
+	# turn to keep it": whether a stolen ally beats a turn of development is a
+	# tempo judgement this heuristic has no model for.
+	if StackResolver._has_effect_flag(def, "attached_control_host"):
+		var mc_opp := "p2" if player_id == "p1" else "p1"
+		var mc_best: PendingAction = null
+		var mc_best_score := -1.0
+		for card in state.cards_in_zone(mc_opp + "_ally_row"):
+			var mc_def := db.get_def(card.card_def_id) as CardDef if db else null
+			if mc_def == null:
+				continue
+			var mc_act := PendingAction.make(action_type, player_id, {
+				"card_id": card_id, "target_id": card.instance_id,
+				"x_value": StackResolver.printed_cost(mc_def),
+			})
+			if not StackResolver.can_submit(state, mc_act, db):
+				continue   # unaffordable, or not a legal target
+			var mc_score := card_value_score(state, db, card.instance_id)
+			if mc_score > mc_best_score:
+				mc_best_score = mc_score
+				mc_best = mc_act
+		if mc_best:
+			result.append(mc_best)
+		return result
+	# Blessing of Protection is a held combat save (blessing_protection_action),
+	# never a develop-step play.
+	if StackResolver._attach_targets_friendly_only(def):
+		return result
+	# Blessing of Wisdom (a granted [Activate] draw): our own HERO — always in
+	# play, and it taps for a card after it has attacked. Never the opponent.
+	if StackResolver._has_effect_flag_prefix(def, "activated_power") \
+			and StackResolver.power_has_extra_cost(
+				StackResolver._ally_activated_power(def).get("extra_cost", ""),
+				"attached_grants_only"):
+		var w_hero := state.get_hero(player_id)
+		if w_hero:
+			var wh_act := PendingAction.make(action_type, player_id,
+				{"card_id": card_id, "target_id": w_hero.instance_id})
+			if StackResolver.can_submit(state, wh_act, db):
+				result.append(wh_act)
 		return result
 	if StackResolver._attach_targets_hero_only(def):
 		var own_hero := state.get_hero(player_id)
@@ -7623,7 +8056,8 @@ func _attach_actions(state: GameState, db, player_id: String,
 	# by ATK like a stat buff — stealth pays off on the body we attack with.
 	var is_heal := StackResolver._has_effect_flag_prefix(def, "attach_heal") or StackResolver._has_effect_flag_prefix(def, "attached_heal_turn_end")
 	var is_grant := StackResolver._has_effect_flag_prefix(def, "attached_keyword")
-	var is_buff := StackResolver._has_effect_flag_prefix(def, "attached_buff") or is_heal or is_grant
+	var is_might := StackResolver._has_effect_flag_prefix(def, "attached_atk_while_attacking")
+	var is_buff := StackResolver._has_effect_flag_prefix(def, "attached_buff") or is_heal or is_grant or is_might
 	var side := player_id if is_buff else ("p2" if player_id == "p1" else "p1")
 	var best: PendingAction = null
 	var best_score := -1

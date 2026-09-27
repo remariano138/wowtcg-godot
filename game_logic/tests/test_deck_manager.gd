@@ -27,6 +27,7 @@ func _ready() -> void:
 	_test_rain_of_fire_recipe()
 	_test_polymorph_recipe()
 	_test_cyclone_recipe()
+	_test_corruption_recipe()
 	_test_ritual_sacrifice_recipe()
 	_test_avanthera_recipe()
 	_test_unpreventable_holy_recipes()
@@ -34,14 +35,21 @@ func _ready() -> void:
 	_test_mute_when_column()
 	_test_gift_of_the_elven_magi_recipe()
 	_test_the_shatterer_recipe()
+	_test_muggers_belt_recipe()
 	_test_flame_wrath_recipe()
 	_test_graccus_recipe()
 	_test_hammer_of_justice_recipe()
 	_test_holy_light_recipe()
+	_test_blessing_recipes()
 	_test_healing_wave_recipe()
 	_test_priest_heal_recipes()
 	_test_combo_recipes()
+	_test_shield_bash_recipe()
+	_test_defensive_stance_and_execute_recipes()
+	_test_mind_control_and_scream_recipes()
+	_test_lobotomize_and_veil_recipes()
 	_test_stealth_recipe()
+	_test_master_of_deception_recipe()
 	_test_clarity_of_thought_recipe()
 	_test_hide_of_the_wild_recipe()
 	_test_power_word_fortitude_recipe()
@@ -69,6 +77,11 @@ func _ready() -> void:
 	_test_poison_recipes()
 	_test_expose_armor_recipe()
 	_test_seva_and_heal_source_recipes()
+	_test_nature_of_the_beast_recipe()
+	_test_barman_shanker_recipe()
+	_test_forbidden_knowledge_recipe()
+	_test_kayleitha_recipe()
+	_test_curse_of_agony_recipe()
 
 	print("\n=== %d passed, %d failed ===" % [_pass, _fail])
 	get_tree().quit(0 if _fail == 0 else 1)
@@ -371,6 +384,28 @@ func _test_hammer_of_justice_recipe() -> void:
 # pinned too, in the opposite direction from Hammer of Justice: this one really
 # IS a plain (sorcery-speed) Ability, and quietly "fixing" it to Instant would
 # turn a main-phase repair into a combat trick the card is not.
+# The Blessings are pure CSV on the data side — every key would fail silently.
+func _test_blessing_recipes() -> void:
+	var db := _make_db()
+	var expect := {
+		"azeroth_62": ["attach:hero_or_ally", "attached_atk_while_attacking:1"],
+		"azeroth_63": ["attach:friendly_hero_or_ally",
+			"attached_prevent_all_damage_both_ways", "end_of_turn_destroy_self"],
+		"azeroth_64": ["attach:hero_or_ally",
+			"activated_power:0:draw:1:::attached_grants_only"],
+	}
+	for id in expect:
+		var d := db.get_def(id) as CardDef
+		_check(d != null, id + " (Blessing) resolves in the database")
+		if d == null:
+			continue
+		_check(d.is_instant, id + " is an Instant Ability")
+		var segs := d.effects.split("|")
+		_check("ongoing" in segs, id + " is ongoing")
+		for seg in expect[id]:
+			_check(seg in segs, id + " carries " + seg)
+
+
 func _test_holy_light_recipe() -> void:
 	var db := _make_db()
 	var hl := db.get_def("azeroth_69") as CardDef
@@ -397,6 +432,29 @@ func _test_holy_light_recipe() -> void:
 # The sorcery speed is pinned in the same direction as Holy Light's: quietly
 # "fixing" it to Instant would turn a main-phase repair into a combat trick the
 # card is not.
+
+# Barman Shanker (azeroth_315) — a 1H Dagger whose only text is the errata'd
+# "+2 ATK while your hero is attacking an exhausted hero or ally", so the entire
+# card is the one effects key: a typo leaves a vanilla 2 ATK dagger and nothing
+# to fail on. The STRIKE COST is pinned beside it because it is the other number
+# a weapon row gets wrong silently (the type-line "Melee (1)" is slot
+# uniqueness, NOT the bottom-right strike circle).
+func _test_barman_shanker_recipe() -> void:
+	var db := _make_db()
+	var bs := db.get_def("azeroth_315") as CardDef
+	_check(bs != null, "azeroth_315 (Barman Shanker) resolves in the database")
+	if bs == null:
+		return
+	_check(bs.card_type == "Equipment", "Barman Shanker is Equipment")
+	_check(bs.cost == 2 and bs.printed_atk == 2, "...costs 2, 2 printed ATK")
+	_check(bs.dmg_type == "Melee" and bs.card_subtype == "Dagger",
+		"...a Melee Dagger")
+	var segs := bs.effects.split("|")
+	_check("equipment:melee_weapon:0" in segs, "...melee_weapon slot, DEF 0")
+	_check("strike_cost:2" in segs, "...strike cost 2")
+	_check("weapon_atk_vs_exhausted_defender:2" in segs,
+		"...carries weapon_atk_vs_exhausted_defender:2 (the whole card)")
+
 func _test_healing_wave_recipe() -> void:
 	var db := _make_db()
 	var hw := db.get_def("azeroth_112") as CardDef
@@ -443,6 +501,207 @@ func _test_healing_wave_recipe() -> void:
 # and quietly grant nothing, or never come back. The break key is pinned for the
 # same reason — without it the stealth would simply never end, which is the whole
 # price of the card.
+
+# ── Lobotomize (azeroth_100) / Veil of Night (azeroth_104) ────────────────────
+# Both cards are mostly CSV on the data side, so a typo in either recipe is
+# COMPLETELY SILENT — Lobotomize would quietly destroy nothing (an unknown
+# destroy_target kind has no pool) or quietly skip its ramp, and Veil of Night
+# would land as a 3-cost do-nothing. Veil's CSV type cell also said plain
+# `Ability`; instant speed is most of what that card is (it counters a link
+# aimed at your hero in the response window), so the type is pinned too.
+
+# ── Mind Control (azeroth_81) / Psychic Scream (azeroth_85) ──────────────────
+# Both are largely CSV on the data side, so a typo is COMPLETELY SILENT: Mind
+# Control would land as an attachment that grants nothing and never breaks (or
+# whose X becomes a free choice, which is a different and much better card), and
+# Psychic Scream would resolve into nothing. Psychic Scream's CSV type cell also
+# said plain `Ability`; instant speed is what makes it a mid-combat blowout
+# rather than a main-phase sweep, so the type is pinned too.
+
+# -- Defensive Stance (azeroth_139) / Execute (azeroth_141) -------------------
+# Defensive Stance is entirely CSV on the data side, and its two reduction keys
+# are one character away from Berserker Stance's two BONUS keys -- which are a
+# different rule (replacement, not prevention) and would silently turn the card
+# into its own opposite. Execute's CSV type cell also said plain `Ability`;
+# instant speed is what lets it finish a damaged attacker mid-combat.
+
+# -- Shield Bash (azeroth_147) ------------------------------------------------
+# Almost entirely CSV on the data side, so a typo is silent: a missing
+# alt_cost_exhaust_shield leaves a plain 3-cost ping, and a missing
+# interrupt rider leaves the same. Its CSV type cell also said plain `Ability`;
+# instant speed is the card, since the interrupt half only does anything in
+# response to something the opponent has just played. The damage being UNTYPED
+# is deliberate and is pinned too (408.3a -- the "melee if unspecified" default
+# is combat-conclusion only), because adding a type would silently hand the
+# packet to World in Flames / Shadowform / Aspect of the Hawk.
+func _test_shield_bash_recipe() -> void:
+	var db := _make_db()
+	var sb := db.get_def("azeroth_147") as CardDef
+	_check(sb != null, "azeroth_147 (Shield Bash) resolves in the database")
+	if sb == null:
+		return
+	_check(sb.card_type == "Ability" and sb.is_instant,
+		"Shield Bash is an INSTANT Ability -- the interrupt half needs a response window")
+	_check(sb.cost == 3, "...costs 3")
+	_check(StackResolver.has_shield_alt_cost(sb),
+		"...may be paid by exhausting a Shield instead")
+	_check(StackResolver._has_effect_flag(sb, "interrupt_controller_ability_if_hero"),
+		"...and carries the conditional interrupt rider")
+	var amount := 0
+	var typed := "x"
+	for seg in sb.effects.split("|"):
+		var parts := seg.strip_edges().split(":")
+		if parts[0].strip_edges() == "deal_damage_to_target":
+			amount = int(parts[1]) if parts.size() > 1 else 0
+			typed = parts[2].strip_edges() if parts.size() > 2 else ""
+	_check(amount == 1, "...dealing 1 damage")
+	_check(typed == "", "...UNTYPED (408.3a) -- a type would feed World in Flames")
+
+	# The Shields the alternative cost can actually reach, pinned against the
+	# real database: both shipped ones are Equipment with card_subtype Shield.
+	# A typo in that column would silently empty the pool.
+	var shields: Array[String] = []
+	for cid in ["azeroth_285", "dark_portal_254"]:
+		var sd := db.get_def(cid) as CardDef
+		if sd != null and sd.card_type == "Equipment" \
+				and sd.card_subtype.strip_edges().to_lower() == "shield":
+			shields.append(cid)
+	_check(shields.size() == 2,
+		"Draconian Deflector and The Immovable Object are both subtype Shield")
+
+func _test_defensive_stance_and_execute_recipes() -> void:
+	var db := _make_db()
+
+	var ds := db.get_def("azeroth_139") as CardDef
+	_check(ds != null, "azeroth_139 (Defensive Stance) resolves in the database")
+	if ds != null:
+		_check(ds.card_type == "Ability" and not ds.is_instant,
+			"Defensive Stance is a plain (sorcery-speed) Ability")
+		_check(ds.cost == 3, "...costs 3")
+		_check(StackResolver.is_ongoing_def(ds), "...ongoing -- it stays in play")
+		var ds_slot := StackResolver.slot_tag_spec(ds)
+		_check(str(ds_slot.get("tag", "")) == "stance",
+			"...occupying the Stance (1) slot, so it clashes with Berserker Stance")
+		var ds_kw := ""
+		for seg in ds.effects.split("|"):
+			var parts := seg.strip_edges().split(":")
+			if parts[0].strip_edges() == "hero_keyword" and parts.size() > 1:
+				ds_kw = parts[1].strip_edges()
+		_check(ds_kw == "protector", "...granting the hero PROTECTOR")
+		_check(StackResolver._has_effect_flag_prefix(ds, "hero_damage_dealt_reduction"),
+			"...preventing 1 of what your hero deals")
+		_check(StackResolver._has_effect_flag_prefix(ds, "hero_damage_received_reduction"),
+			"...and 1 of what it is dealt")
+		# The trap: Berserker Stance's keys are REPLACEMENT effects applied
+		# before prevention. Carrying those instead would make unpreventable
+		# damage shrink and would blind none of the damage watchers.
+		_check(not StackResolver._has_effect_flag_prefix(ds, "hero_damage_dealt_bonus"),
+			"...NOT Berserker Stance's dealt-side replacement bonus")
+		_check(not StackResolver._has_effect_flag_prefix(ds, "hero_damage_received_bonus"),
+			"...NOT its received-side one either")
+
+	var ex := db.get_def("azeroth_141") as CardDef
+	_check(ex != null, "azeroth_141 (Execute) resolves in the database")
+	if ex != null:
+		_check(ex.card_type == "Ability" and ex.is_instant,
+			"Execute is an INSTANT Ability -- it finishes a damaged attacker mid-combat")
+		_check(ex.cost == 1, "...costs 1")
+		_check(StackResolver.destroy_target_kind(ex) == "damaged_ally",
+			"...destroying a target ally WITH DAMAGE ON IT")
+		# Not the exhausted narrowing beside it: a damaged READY ally is legal.
+		_check(not StackResolver._destroy_requires_exhausted(ex),
+			"...and does not additionally require the target to be exhausted")
+
+func _test_mind_control_and_scream_recipes() -> void:
+	var db := _make_db()
+
+	var mc := db.get_def("azeroth_81") as CardDef
+	_check(mc != null, "azeroth_81 (Mind Control) resolves in the database")
+	if mc != null:
+		_check(mc.card_type == "Ability" and not mc.is_instant,
+			"Mind Control is a plain (sorcery-speed) Ability")
+		_check(mc.cost_x and mc.cost_base == 2,
+			"...costs 2+X — cost_base 2 with an X component")
+		_check(StackResolver.is_ongoing_def(mc), "...ongoing — it stays in play")
+		_check(StackResolver.is_attachment_def(mc), "...and is an attachment")
+		var mc_kind := ""
+		var mc_parts := StackResolver.attach_parts(mc)
+		if mc_parts.size() > 1:
+			mc_kind = mc_parts[1]
+		_check(mc_kind == "ally", "...attaching to an ALLY, never a hero")
+		_check(StackResolver.attach_cost_matches_target(mc),
+			"...whose X must equal the target's printed cost (not a free choice)")
+		_check(StackResolver._has_effect_flag(mc, "attached_control_host"),
+			"...it takes control of its own host")
+		_check(StackResolver._has_effect_flag(mc, "on_play_any_destroy_self"),
+			"...and breaks when its controller plays a card")
+		# The trigger must be registered with NO card-type gate: an ally play and
+		# an equipment play have to fire it, not just an ability.
+		_check(StackResolver.PLAY_TRIGGERS.has("on_play_any_destroy_self"),
+			"...the play trigger is registered")
+		var mc_spec: Dictionary = StackResolver.PLAY_TRIGGERS.get(
+			"on_play_any_destroy_self", {})
+		_check(str(mc_spec.get("card_type", "")) == "",
+			"...with NO card-type gate — 'a card', not 'an ability'")
+
+	var ps := db.get_def("azeroth_85") as CardDef
+	_check(ps != null, "azeroth_85 (Psychic Scream) resolves in the database")
+	if ps != null:
+		_check(ps.card_type == "Ability" and ps.is_instant,
+			"Psychic Scream is an INSTANT Ability — flashed into a combat window")
+		_check(ps.cost == 6, "...costs 6")
+		_check(StackResolver.scream_bounce_count(ps) == 3,
+			"...bouncing THREE allies per opponent")
+		# Non-targeted, so the highlight probe can never dark it — the mute token
+		# is what stops it holding every opposing priority window open.
+		_check(ps.mute_when.contains("no_opposing_ally"),
+			"...and is auto-muted with no opposing ally in play")
+
+func _test_lobotomize_and_veil_recipes() -> void:
+	var db := _make_db()
+
+	var lobo := db.get_def("azeroth_100") as CardDef
+	_check(lobo != null, "azeroth_100 (Lobotomize) resolves in the database")
+	if lobo != null:
+		_check(lobo.card_type == "Ability" and not lobo.is_instant,
+			"Lobotomize is a plain (sorcery-speed) Ability")
+		_check(lobo.cost == 5, "...costs 5")
+		_check(StackResolver.destroy_target_kind(lobo) == "resource",
+			"...destroy_target kind is RESOURCE — the engine's first resource target")
+		_check(StackResolver._has_effect_flag(lobo, "stealth_ramp_resource"),
+			"...and carries the stealth ramp as its OWN top-level segment")
+		# Not a rider on the destroy: the printed card has no "if you do", so the
+		# two clauses resolve independently.
+		_check(not StackResolver._has_effect_flag_prefix(lobo, "rfg_instead"),
+			"...it destroys rather than exiling")
+
+	var veil := db.get_def("azeroth_104") as CardDef
+	_check(veil != null, "azeroth_104 (Veil of Night) resolves in the database")
+	if veil != null:
+		_check(veil.card_type == "Ability" and veil.is_instant,
+			"Veil of Night is an INSTANT Ability — flashed in to counter a link")
+		_check(veil.cost == 3, "...costs 3")
+		_check(StackResolver.is_ongoing_def(veil), "...ongoing — it stays in play")
+		_check(StackResolver._has_effect_flag(veil, "untargetable_by_opponents_this_turn"),
+			"...locks opponents out of targeting your hero this turn")
+		var veil_kw := ""
+		for seg in veil.effects.split("|"):
+			var parts := seg.strip_edges().split(":")
+			if parts[0].strip_edges() == "hero_keyword" and parts.size() > 1:
+				veil_kw = parts[1].strip_edges()
+		_check(veil_kw == "stealth",
+			"...and grants STEALTH — the argument a typo would silently blank")
+		_check(StackResolver._has_effect_flag(veil, "destroy_self_on_hero_damage"),
+			"...breaking when your hero deals damage")
+		# Unlike Stealth (azeroth_103) it has NO pay-2 return clause: once it
+		# breaks it is gone.
+		_check(not StackResolver._has_effect_flag_prefix(veil, "on_destroyed"),
+			"...with no pay-to-return clause, unlike Stealth")
+		# It is a scoped targeting lock, NOT the absolute Untargetable keyword —
+		# granting that would blank the caster's own heals on their own hero.
+		_check(not veil.effects.contains("hero_keyword:untargetable"),
+			"...and never grants the absolute Untargetable keyword")
+
 func _test_stealth_recipe() -> void:
 	var db := _make_db()
 	var sn := db.get_def("azeroth_103") as CardDef
@@ -477,6 +736,40 @@ func _test_stealth_recipe() -> void:
 		"...and carries NO slot tag, so it is not Form-limited")
 	_check(not sn.tags.ends_with(" Talent"),
 		"...tagged plain Subtlety, NOT a Talent — no 100.2c spec restriction")
+
+
+# Master of Deception is PURE CSV — no engine code backs it — so a typo in the
+# recipe is completely silent: the card would land, grant nothing, and there
+# would be nothing to fail on. Pin it against the REAL database.
+func _test_master_of_deception_recipe() -> void:
+	var db := _make_db()
+	var md := db.get_def("dark_portal_83") as CardDef
+	_check(md != null, "dark_portal_83 (Master of Deception) resolves in the database")
+	if md == null:
+		return
+	_check(md.card_type == "Ability" and not md.is_instant,
+		"Master of Deception is a plain (sorcery-speed) Ability")
+	_check(md.cost == 2, "...costs 2")
+	_check(StackResolver.is_ongoing_def(md), "...ongoing — it stays in play")
+	var granted := ""
+	for seg in md.effects.split("|"):
+		var parts := seg.strip_edges().split(":")
+		if parts[0].strip_edges() == "hero_keyword" and parts.size() > 1:
+			granted = parts[1].strip_edges()
+	_check(granted == "stealth",
+		"...grants the hero STEALTH — the argument a typo would silently blank")
+	# THE CARD. Stealth (azeroth_103) breaks when your hero deals damage; this
+	# one has no such clause, which is the whole difference between them and the
+	# reason it costs 2 rather than 1.
+	_check(not StackResolver._has_effect_flag(md, "destroy_self_on_hero_damage"),
+		"...and has NO break clause, unlike Stealth — the grant is permanent")
+	_check(not StackResolver._has_effect_flag_prefix(md, "on_destroyed"),
+		"...nor a pay-to-return clause")
+	# No "(N)" on the type line, so 414.3b does not apply — any number may be out.
+	_check(StackResolver.slot_tag_spec(md).is_empty(),
+		"...and carries NO slot tag, so it is not Form-limited")
+	_check(md.tags.ends_with(" Talent"),
+		"...tagged a Subtlety TALENT — the 100.2c spec restriction is real here")
 
 
 func _test_combo_recipes() -> void:
@@ -738,6 +1031,7 @@ func _test_mute_when_column() -> void:
 		# Expose Armor: X target armor, X being the additional cost paid. Either
 		# half missing caps X at 0, and the card is then legal but does nothing.
 		"azeroth_98":  "no_armor_in_play+no_rfg_cost_cards",
+		"azeroth_85":  "no_opposing_ally",
 	}
 	for id: String in EXPECTED:
 		var d := db.get_def(id) as CardDef
@@ -766,7 +1060,7 @@ func _test_mute_when_column() -> void:
 		"opponent_turn_pre_end_unless_discard", "empty_hand", "outside_combat",
 		"hero_not_defending", "no_combat_proposal",
 		"hero_not_defending_vs_ally",
-		"no_armor_in_play", "no_rfg_cost_cards"]
+		"no_armor_in_play", "no_rfg_cost_cards", "no_opposing_ally"]
 	# The regularized three: dropping require_turn_player is the whole point of
 	# the swap, so a re-added flag must fail here rather than silently restoring
 	# the deviation (the mute would still work, and nobody would notice).
@@ -993,6 +1287,36 @@ func _test_the_shatterer_recipe() -> void:
 		"…and is NOT a power weapon — striking with it is how the trigger fires")
 	_check(not segs.has("two_handed"),
 		"…nor Two-Handed, so it costs one hand (406)")
+
+
+func _test_muggers_belt_recipe() -> void:
+	var db := _make_db()
+	var mb := db.get_def("dark_portal_256") as CardDef
+	_check(mb != null, "dark_portal_256 (Mugger's Belt) resolves in the database")
+	if mb == null:
+		return
+	var segs := Array(mb.effects.split("|"))
+	_check(mb.card_type == "Equipment", "Mugger's Belt is Equipment (304)")
+	_check(mb.cost == 6, "…costing 6")
+	# Waist is a new slot string; capacity defaults to 1, which is what the type
+	# line prints. DEF 1 makes it a real shielder at the prevention point.
+	_check(segs.has("equipment:waist:1"),
+		"…in the Waist slot with DEF 1")
+	# The trigger is the whole card and is pure CSV on the data side — a typo in
+	# the key or in either count is SILENT, leaving a vanilla DEF 1 belt with
+	# nothing to fail on.
+	_check(segs.has("hero_combat_dmg_hero_discard_draw:1:1"),
+		"…carrying the discard-and-draw trigger, one card each way as printed")
+	# It names NO weapon (contrast Brain Hacker / The Shatterer), so it must not
+	# carry a weapon segment — it is armor, and fires off a bare hero swing too.
+	_check(not segs.has("two_handed"), "…and is armor, not a weapon: no two_handed")
+	var has_strike := false
+	for seg in segs:
+		if String(seg).begins_with("strike_cost:"):
+			has_strike = true
+	_check(not has_strike, "…no strike_cost either")
+	_check(mb.has_class("Rogue"),
+		"…and is Rogue-restricted (100.2a)")
 
 
 func _test_flame_wrath_recipe() -> void:
@@ -1512,6 +1836,34 @@ func _test_cyclone_recipe() -> void:
 		"…the countdown is a YOUR-turn trigger, so it ticks once a round")
 
 
+func _test_corruption_recipe() -> void:
+	# Corruption is three segments, two of them Shadow Word: Pain's — so the
+	# only thing a typo in this row would break is the one clause that is
+	# actually new, and it would break it SILENTLY: an attachment that burns
+	# every turn and then costs the host's controller nothing when it dies.
+	var db := _make_db()
+	var corr := db.get_def("azeroth_120") as CardDef
+	_check(corr != null, "azeroth_120 (Corruption) resolves in the database")
+	if corr == null:
+		return
+	_check(corr.card_type == "Ability" and corr.is_instant,
+		"Corruption is an INSTANT Ability — its CSV type cell said plain Ability")
+	_check(corr.cost == 2, "Corruption costs 2")
+	var segments: Array = []
+	for entry in corr.effects.split("|"):
+		segments.append(entry.strip_edges().split(":")[0].strip_edges())
+	_check("ongoing" in segments, "…is ongoing")
+	var ap := StackResolver.attach_parts(corr)
+	_check("attach" in segments and ap.size() > 1 and ap[1] == "hero_or_ally",
+		"…attaches to target hero OR ally, either party's")
+	_check("attached_damage_turn_start:1:shadow" in corr.effects,
+		"…burns the host for 1 SHADOW at its controller's turn start")
+	_check(TurnManager.YOUR_TURN_TRIGGERS.has("attached_damage_turn_start"),
+		"…that burn is a YOUR-turn trigger, so it ticks once a round")
+	_check("attached_destroyed_discard:1" in corr.effects,
+		"…and the host's destruction costs ITS controller one card")
+
+
 func _test_edgemasters_handguards_recipe() -> void:
 	# Edgemaster's Handguards is PURE CSV on top of Margaret Fowl's strike-cost
 	# aura, so every part of it fails SILENTLY if mistyped: a wrong slot makes it
@@ -1629,6 +1981,29 @@ func _test_goldenmoon_recipe() -> void:
 		"…granting exactly ONE additional Pet while your Pets have different names")
 	# She is NOT a Pet herself — she would otherwise eat the slot she grants.
 	_check(gm.card_subtype != "Pet", "…and is not herself a Pet")
+
+
+# Nature of the Beast (dark_portal_24, 1, Ability -- Feral, Druid, Uncommon):
+# "Ongoing: Your hero has +1 ATK while attacking in bear or cat form." --
+# Predatory Strikes' hero_atk_while_attacking_in_form recipe verbatim at +1
+# instead of +2, and plain "Feral" rather than "Feral Talent" (no rule 100.2c
+# spec restriction here) -- pure CSV, no engine code. Pinned against the real
+# database because a typo in the FORMS list or the amount is completely
+# silent: the card would land and grant nothing, or grant the wrong amount.
+func _test_nature_of_the_beast_recipe() -> void:
+	var db := _make_db()
+	var notb := db.get_def("dark_portal_24") as CardDef
+	_check(notb != null, "dark_portal_24 (Nature of the Beast) resolves in the database")
+	if notb == null:
+		return
+	_check(notb.card_type == "Ability" and notb.cost == 1,
+		"Nature of the Beast is a 1-cost Ability")
+	_check(notb.rarity == "Uncommon", "...Uncommon")
+	_check(notb.tags == "Feral", "...plain Feral, NOT Feral Talent (no 100.2c gate)")
+	var parts := Array(notb.effects.split("|"))
+	_check(parts.has("ongoing"), "...ongoing")
+	_check(parts.has("hero_atk_while_attacking_in_form:bear+cat:1"),
+		"...+1 ATK while attacking, gated on bear OR cat form")
 
 
 func _test_refugees_quandary_recipe() -> void:
@@ -1825,3 +2200,65 @@ func _test_seva_and_heal_source_recipes() -> void:
 		var d2 := db.get_def(id) as CardDef
 		_check(d2 != null and not ("heal_source:self" in d2.effects),
 			"%s heals as the controller's HERO (no rider — the default)" % id)
+
+
+func _test_forbidden_knowledge_recipe() -> void:
+	# Forbidden Knowledge is pure CSV on top of two engine keys, and BOTH fail
+	# silently if mistyped: without `rfg_own_deck` it is an 8-cost ongoing that
+	# removes nothing, and without `draw_replace_from_rfg` it removes your whole
+	# deck and hands you no way to get any of it back — which loses the game.
+	var db := _make_db()
+	var fk := db.get_def("azeroth_124") as CardDef
+	_check(fk != null, "azeroth_124 (Forbidden Knowledge) resolves in the database")
+	if fk == null:
+		return
+	_check(fk.card_type == "Ability" and not fk.is_instant,
+		"Forbidden Knowledge is a plain (sorcery-speed) Ability")
+	_check(fk.cost == 8, "…costs 8")
+	var segments: Array = []
+	for entry in fk.effects.split("|"):
+		segments.append(entry.strip_edges().split(":")[0].strip_edges())
+	_check("ongoing" in segments, "…is ongoing, so the replacement stays in play")
+	_check("rfg_own_deck" in segments, "…removes your deck from the game on resolution")
+	_check(GameLogic.has_draw_replacer(fk),
+		"…and replaces your draws — the key GameLogic.draw_one reads")
+
+
+func _test_curse_of_agony_recipe() -> void:
+	# Pure CSV on the data side: a typo in the key, the counter name or the
+	# damage type is completely silent — the attachment lands and never burns.
+	var db := _make_db()
+	var coa := db.get_def("azeroth_121") as CardDef
+	_check(coa != null, "azeroth_121 (Curse of Agony) resolves in the database")
+	if coa == null:
+		return
+	_check(coa.card_type == "Ability" and coa.is_instant,
+		"Curse of Agony is an INSTANT Ability (the CSV type cell was corrected)")
+	_check(coa.cost == 5, "…costs 5")
+	_check(coa.effects.find("attach:hero_or_ally") != -1, "…attaches to a hero or ally")
+	_check(coa.effects.find("attached_damage_turn_start_escalating:agony:1:shadow") != -1,
+		"…and escalates with agony counters, 1 shadow each")
+
+
+func _test_kayleitha_recipe() -> void:
+	# Kayleitha is pure CSV on top of one engine key, and it fails SILENTLY if
+	# mistyped: the flip would resolve, cost 2, be spent for the game, and grant
+	# nothing at all — with no error anywhere to notice.
+	var db := _make_db()
+	var kay := db.get_def("azeroth_11") as CardDef
+	_check(kay != null, "azeroth_11 (Kayleitha) resolves in the database")
+	if kay == null:
+		return
+	_check(kay.card_type == "Hero", "Kayleitha is a Hero card")
+	_check(kay.printed_health == 27, "...27 health")
+	_check(kay.cost == 2, "...the flip costs 2")
+	var segments: Array = []
+	for entry in kay.effects.split("|"):
+		segments.append(entry.strip_edges().split(":")[0].strip_edges())
+	_check("hero_prevent_combat_damage_if_stealthed" in segments,
+		"...and grants the stealth-gated combat shield")
+	# The power is NOT turn-restricted: instant speed is what makes it worth
+	# holding for the opponent's attack window, so a stray require_turn_player
+	# would quietly gut the card.
+	_check(not ("require_turn_player" in segments),
+		"...with no turn restriction — it is flipped on the OPPONENT's turn")

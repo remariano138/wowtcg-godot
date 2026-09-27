@@ -964,19 +964,27 @@ Enforcement site: `StackResolver._can_play_divided_damage` in
 
 ---
 
-## Thysta Spiritlasher — an inline "each player's turn" trigger
+## RESOLVED — Thysta Spiritlasher and the end-of-turn triggers on the chain
 
 **Card:** Thysta Spiritlasher (`dark_portal_236`, 5-cost 3/5 Horde Orc Warlock).
 Printed text: "At the end of each player's turn, if no damage was dealt this
 turn, Thysta Spiritlasher deals 3 fire damage to that player's hero."
 
-**Deviation:** by 501.1a/410 the trigger should go on the chain and open a
-priority window before its damage resolves. It resolves **inline** in
-`TurnManager._enter_end` instead, exactly like Watcher Mal'wi's and Morik's
-triggers: it is mandatory, free, has no choice and no target, so nothing about
-the window changes what happens. The damage still goes through
-`StackResolver.defer_packets`, so the hero's controller keeps the armor
-prevention point (717.2c) — the one decision the trigger does present.
+**This was a deviation and no longer is.** The burn used to resolve **inline**
+in `TurnManager._enter_end`, on the reasoning that it is mandatory, free, and has
+no choice and no target, so a response window changed nothing. That reasoning was
+wrong in general and Primal Mending is the counter-example: an end-of-turn effect
+whose recipient is a *different card* from its source can be answered by removing
+that recipient, and an inline effect gives nobody the chance. Rather than split
+the family, all of them moved onto the chain.
+
+Every end-of-turn power now goes through the same trigger-queue framework the
+ready step, the combat step and the play triggers use: the powers TRIGGER as the
+end step starts (703.1), the effects they create are added to the chain in one
+PPP (708.1), and they resolve top-down with a priority window between each. See
+the **End-of-turn triggered effects** section of `CLAUDE.md`. The damage still
+goes through `StackResolver.defer_packets`, so the armor prevention point
+(717.2c) is unchanged.
 
 **Rulings pinned alongside it:**
 
@@ -1005,28 +1013,42 @@ on the board to reconstruct that from — damage that killed an ally leaves no
 trace at all. Gating the tracking on her presence would not be an optimization,
 it would be a wrong answer.
 
-**Consequences:** the end-phase trigger sweep in `TurnManager._enter_end` now has
-two passes — the original turn-player-scoped one for "at the end of YOUR turn"
-(Infernal), and a second all-players pass for "each player's turn" triggers. New
-each-player end triggers belong in `_apply_each_turn_end_effects`, not the
-turn-player one. Enforcement sites: `TurnManager._apply_each_turn_end_effects`
-and the `damage_dealt` record in `GameLogic.deal_damage`.
+**Consequences:** end-of-turn triggers are split across two key lists rather
+than two sweeps — `TurnManager.END_EACH_TURN_TRIGGERS` ("each player's turn",
+collected from every player's cards) and `END_YOUR_TURN_TRIGGERS` ("your turn",
+the turn player's only). A new end-of-turn trigger adds its key to whichever list
+fits plus a `match` arm in `StackResolver._resolve_turn_end_trigger`, and is then
+respondable and 707.3-correct for free. **Never resolve one inline in
+`TurnManager`** — that is the bug this framework replaced, here as at the ready
+step.
+
+**One knock-on worth knowing:** "this turn" buffs no longer expire at the top of
+the end phase. They are swept in the wrap-up step (`TurnManager._next_turn`)
+instead, because a "this turn" shield (Soul Link, Holy Shield, Katsin Bloodoath)
+has to still be standing while the end-of-turn links resolve — those links are
+exactly what it exists to absorb. This is also the more faithful reading: a "this
+turn" modifier lasts the whole turn, the end phase's priority windows included.
+
+Enforcement sites: `TurnManager._collect_turn_end_triggers` /
+`_end_trigger_condition_met`, `StackResolver._resolve_turn_end_trigger`, and the
+`damage_dealt` record in `GameLogic.deal_damage`.
 
 ---
 
-## Venomstrike — an inline end-of-turn burn, and why a dead scorpid burns nothing
+## Venomstrike — why a dead scorpid burns nothing (the inline part is RESOLVED)
 
 **Card:** Venomstrike (`dark_portal_41`, 4-cost 1/5 Scorpid Pet, Hunter).
 Printed text: "At the end of each turn, Venomstrike deals 4 nature damage to
 each hero and ally it dealt damage to this turn."
 
-**Deviation:** the trigger resolves **inline** in `TurnManager._enter_end`
-rather than going on the chain with a priority window, exactly as Thysta
-Spiritlasher's does and for the same reason — it is mandatory, free, has no
-choice and no announced target, so nothing a response could do changes what
-happens. The damage still goes through `StackResolver.defer_packets`, so every
-victim's controller keeps the armor prevention point (717.2c), which is the one
-decision the trigger does present.
+**No longer a deviation.** The burn used to resolve inline in
+`TurnManager._enter_end`; it is a respondable chain link now, along with every
+other end-of-turn trigger — see the Thysta Spiritlasher entry above. The damage
+still goes through `StackResolver.defer_packets`, so every victim's controller
+keeps the armor prevention point (717.2c).
+
+What follows is the ruling this card is genuinely easy to misread, and it is
+unaffected by that change.
 
 **NOT a deviation — the ruling this card is most often misread on.** The burn
 looks like a delayed effect planted at the moment damage is dealt, which would
@@ -1071,24 +1093,29 @@ ruling as the totem ping.
 seek out chip damage to set the burn up, and does not weigh the self-harm side.
 
 Enforcement site: the `end_of_turn_damage_own_victims` arm of
-`TurnManager._apply_each_turn_end_effects`.
+`StackResolver._resolve_turn_end_trigger`, with 703.3 enforced by the collection
+pass in `TurnManager._collect_turn_end_triggers` (which only visits cards in
+play, so a dead scorpid never triggers at all).
 
 ---
 
-## Outrider Zarg — self-destruction resolved immediately, not on the chain
+## RESOLVED — Outrider Zarg's self-destruction is now on the chain
 
 **Card:** Outrider Zarg (`dark_portal_227`, 4-cost 4/2 Orc Hunter, Ferocity).
 Printed text: "At the end of your turn, if Outrider Zarg dealt no damage this
 turn, destroy him."
 
-**Deviation:** the same one already documented for Thysta Spiritlasher and
-Venomstrike. Per 708.1 a triggered effect should be added to the chain and be
-respondable; his destruction instead resolves **inline** during the end phase.
-It is mandatory, free, has no cost, no target and no choice, so the only thing
-the chain would add is a window in which to respond to a destruction nobody
-can stop — and there is no card in the pool that changes the outcome. If a
-"prevent that destruction" effect is ever implemented, this arm has to move onto
-the chain like the start-of-turn and combat triggers did.
+**This was a deviation and no longer is.** His destruction used to resolve
+inline during the end phase; it is a respondable chain link now, along with every
+other end-of-turn trigger — see the Thysta Spiritlasher entry above.
+
+**The one ruling the move makes observable:** the "if he dealt no damage" clause
+is a TRIGGER condition (703.1), so it is judged as the end step starts and is
+never re-checked at resolution. Dealing damage in the response window — with an
+instant, say — therefore cannot save him: by then the step has already passed
+judgement and the effect exists independently of it. Removing him from play in
+that window does deny the destruction, but only in the empty sense that there is
+nothing left to destroy (709.2c).
 
 **Rulings pinned alongside it:**
 
@@ -1098,8 +1125,8 @@ the chain like the start-of-turn and combat triggers did.
   yes/no. Every damage source in the game records there, so combat damage,
   ability damage and power damage all save him by construction, and "this turn"
   is free: the log is cleared at every turn start.
-- **"At the end of YOUR turn"**, so the arm lives in the turn-player-scoped
-  sweep (`_apply_end_of_turn_effects`, Infernal's), NOT Thysta's each-player
+- **"At the end of YOUR turn"**, so the key lives on
+  `TurnManager.END_YOUR_TURN_TRIGGERS` (Infernal's list), NOT the each-player
   one. Damage he dealt on the opponent's turn — retaliating as a defender, say —
   cannot save him, because the log is cleared before his own turn's end phase
   reads it, and an idle Zarg is simply not judged on the opponent's turn.
@@ -1116,8 +1143,9 @@ the chain like the start-of-turn and combat triggers did.
 (immediately before `forced_attack_action`), which swings with an idle Zarg
 rather than end the turn holding a card that is about to destroy itself.
 
-Enforcement site: the `end_of_turn_destroy_if_no_damage_dealt` arm of
-`TurnManager._apply_end_of_turn_effects`.
+Enforcement sites: the `end_of_turn_destroy_if_no_damage_dealt` arm of
+`StackResolver._resolve_turn_end_trigger`, with the condition judged in
+`TurnManager._end_trigger_condition_met` as the end-step queue is built.
 
 ---
 
@@ -1592,3 +1620,71 @@ spending the graveyard.
 Dominance's X is derived from the announced target's PRINTED cost
 (`power_cost_matches_target`), so a legal 0-cost target must still be allowed to
 set X = 0 for them; the two cases are told apart by `power_x_is_free`.
+
+---
+
+## Forbidden Knowledge (azeroth_124) — which copy replaces a draw
+
+**The card:**
+
+> **Remove your deck from the game. Ongoing: If you would draw a card, choose a
+> card you removed and put it into your hand instead.**
+
+**The FAQ is explicit on three things and silent on a fourth.** It says the
+ongoing power refers only to the cards removed by **that copy**; that you do NOT
+lose the game when you run out of cards you removed, because the draw continues
+to be replaced; that you DO lose if the card leaves play and you are then
+required to draw from an empty deck; and that if you control two or more copies
+and one replaces a draw event, "there is no draw event left for the others, so
+you only get one 'card you removed'".
+
+**What it does not say is WHICH copy replaces the draw** when you control
+several, and with one copy's pool empty and another's full that is a real
+difference: the empty copy's replacement would give you nothing.
+
+**What the engine does:** the pools of every copy the player controls are
+offered as a **UNION**, and the card picked says which copy replaced the draw.
+It is exactly equivalent whenever more than one copy has cards left, and where
+it differs it reads the FAQ's "you only get one card you removed" as a statement
+about how much you get rather than about which copy is unlucky — a player
+holding two copies is not choosing to draw nothing while cards they removed sit
+in the RFG zone.
+
+**Why not a per-copy zone:** cards removed this way go to the ordinary
+`<owner>_rfg` zone (415.7a) and the copy that removed them is recorded on each
+card (`CardInstance.rfg_by`, the shape `stolen_by` / `attached_to` already use).
+A real per-copy zone would mean dynamically created zone ids, and every zone
+reader in the engine assumes the standard set built by
+`Zone.create_standard_zones`.
+
+---
+
+## Curse of Agony (azeroth_121) — removed in response, it still burns
+
+**The card:** "Ongoing: At the start of your turn, put an agony counter on Curse
+of Agony, then your hero deals 1 shadow damage to attached character for each
+agony counter on Curse of Agony."
+
+If the Curse leaves play while its start-of-turn link waits, 709.2c says only as
+much as possible happens: there is no card to put a counter on. How much damage
+the rest deals is the question, since leaving play wipes the card's counters
+(400.6a). **The engine uses the count the Curse carried when the trigger was
+announced** (`params.source_counters`, captured beside Fireball's `host_id` under
+709.2d), and adds no new counter. The link's effect exists independently of its
+source (707.3), and a count read off a card that has already been reset would
+make an answer in the window erase damage the trigger had already committed to.
+
+---
+
+## Dramla Lifebender (dark_portal_207) — Totem cards aren't playable from the graveyard
+
+**The card:** "You can play ally cards from your graveyard."
+
+Per 305.3a a Totem card is an ally card in every zone, so strictly a Totem in
+your graveyard is playable while Dramla is in play. **The engine offers only
+cards whose type is Ally** (`StackResolver.can_play_from_graveyard`): a Totem
+is played through the ability path (`play_ability`), and widening that path's
+zone check for one card was not worth the risk. No shipped deck pairs Dramla
+with Totems (Undead Hero Required vs Shaman). Everything else follows the FAQ:
+the play is identical to one from hand (cost, timing), and retracting it puts
+the card back in the graveyard, not the hand.

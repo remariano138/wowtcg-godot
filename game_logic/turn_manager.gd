@@ -106,6 +106,7 @@ static func _enter_ready(state: GameState, db) -> Array[GameEvent]:
 	state.damage_watch_index = 0
 	state.hero_damage_watch_index = 0
 	state.ally_destroy_watch_index = 0
+	state.attach_destroy_watch_index = 0
 	state.destroy_discard_marks.clear()   # Shadow Bolt: "…destroyed THIS TURN"
 	# Brain Freeze's "players can't draw cards THIS TURN" likewise. Cleared
 	# before the draw step below, so a lock set on the previous turn never
@@ -217,13 +218,13 @@ static func _may_stay_exhausted(state: GameState, card: CardInstance, db) -> boo
 	return def != null and StackResolver._has_effect_flag(def, "may_stay_exhausted")
 
 
-static func _enter_draw(state: GameState, _db) -> Array[GameEvent]:
+static func _enter_draw(state: GameState, db) -> Array[GameEvent]:
 	state.phase = "draw"
 	var events: Array[GameEvent] = []
 	# Rule 501.2b: first player skips the draw step on the very first turn.
 	var is_first_turn_first_player: bool = (state.turn_number == 1 and state.turn_player == state.first_player)
 	if not is_first_turn_first_player:
-		events.append_array(_draw_one(state, state.turn_player))
+		events.append_array(_draw_one(state, state.turn_player, db))
 	events.append(GameEvent.make("phase_changed", {
 		"phase": "draw", "turn_player": state.turn_player,
 		"turn_number": state.turn_number,
@@ -247,36 +248,34 @@ static func _enter_end(state: GameState, db) -> Array[GameEvent]:
 	state.phase = "end"
 	var events: Array[GameEvent] = []
 
-	# Triggered effects: "at the end of your turn" (only the turn player's chars).
-	for card in state.cards_in_play(state.turn_player):
-		events.append_array(_apply_end_of_turn_effects(state, card, db))
+	# Rule 503.1 / 708.1: end-of-turn powers TRIGGER as the end step starts, but
+	# the effects they create are NOT resolved here — each is added to the chain
+	# during PPP, so every one of them is respondable. This is the exact twin of
+	# the ready step's framework above; see the End-of-turn triggered effects
+	# section in CLAUDE.md. Nothing fires yet, and nothing goes on the chain yet.
+	#
+	# It replaced an inline sweep, which is the bug that framework exists to
+	# prevent: an inline end-of-turn effect can never be answered, so there was
+	# no window in which to destroy Primal Mending's host before it healed, or
+	# Infernal before its burn went out.
+	_collect_turn_end_triggers(state, db)
 
-	# "At the end of EACH player's turn" triggers (Thysta Spiritlasher) fire on
-	# both turns, so they need their own sweep over every player's cards — the
-	# scan above is deliberately scoped to the turn player and must stay that
-	# way for "at the end of YOUR turn" (Infernal).
-	# The "no damage was dealt this turn" condition is sampled ONCE, here: these
-	# triggers all trigger simultaneously, so two Thystas both see the clean
-	# turn and both fire. Re-reading it per card would let the first one's own
-	# damage suppress the second — and would be unreliable anyway, since
-	# defer_packets can hold the damage behind an armor prevention point.
-	var none_dealt := not state.has_turn_event("damage_dealt")
-	for pid in state.players:
-		for card in state.cards_in_play(pid):
-			events.append_array(_apply_each_turn_end_effects(state, card, db, none_dealt))
-
-	# Expire "this turn" buffs (duration_type == "turns"). Sweep every card in
-	# play for both players — a "this turn" modifier ends at end of turn no
-	# matter whose card it sits on.
-	for pid in state.players:
-		for card in state.cards_in_play(pid):
-			card.decrement_turn_buffs()
+	# NOTE: "this turn" buffs are NOT expired here. They used to be, back when
+	# the triggers above resolved inline — now that each is a chain link with a
+	# priority window in front of it, expiring here would drop a "this turn"
+	# shield (Soul Link's and Holy Shield's counted pools, Katsin Bloodoath's
+	# combat grant) before the very links it exists to absorb. The sweep moved to
+	# _next_turn, i.e. the wrap-up step, after the end phase has fully drained.
 
 	events.append(GameEvent.make("phase_changed", {
 		"phase": "end", "turn_player": state.turn_player,
 		"turn_number": state.turn_number,
 	}))
 	_open_window(state)
+
+	# PPP: announce every queued trigger onto the chain, then ONE window (708.1b).
+	# The links then resolve top-down with a window between each.
+	events.append_array(StackResolver.advance_turn_start_triggers(state, db))
 	return events
 
 
@@ -291,6 +290,21 @@ static func _next_turn(state: GameState, db) -> Array[GameEvent]:
 		state.pending_discard_count  = excess
 		# Phase stays "end" — scene handles discards then calls advance_phase("end") again.
 		return [GameEvent.discard_choice_opened(outgoing, excess, "wrap_up")]
+
+	# Expire "this turn" buffs (duration_type == "turns"). Sweep every card in
+	# play for both players — a "this turn" modifier ends at end of turn no
+	# matter whose card it sits on.
+	#
+	# This runs HERE, in the wrap-up step, rather than at the top of the end
+	# phase where it used to: the end-of-turn triggers are chain links now, with
+	# priority windows between them, and a "this turn" shield (Katsin Bloodoath,
+	# Blessing of Protection) has to still be standing while those links resolve
+	# — they are exactly what it is there to answer. This is also the more
+	# faithful reading: a "this turn" modifier lasts the whole turn, the end
+	# phase's priority windows included.
+	for pid in state.players:
+		for card in state.cards_in_play(pid):
+			card.decrement_turn_buffs()
 
 	state.turn_number += 1
 	for pid in state.players:
@@ -372,6 +386,7 @@ const YOUR_TURN_TRIGGERS := [
 	"heal_party_at_turn_start",         # Wazzuli Wildmender
 	"heal_at_turn_start",               # plain self-heal
 	"attached_damage_turn_start",       # Fireball
+	"attached_damage_turn_start_escalating",  # Curse of Agony (counter, then N x counters)
 	"turn_start_heal_hero_and_pets",    # Spirit Bond
 	"rfg_self_next_turn",               # Tooga
 	"turn_start_discard_or_give_control",  # Infernal
@@ -517,259 +532,142 @@ static func _party_has_damage(state: GameState, pid: String) -> bool:
 	return hero != null and hero.damage_taken > 0
 
 
-# Parse the effects string and fire any end-of-turn triggers.
-static func _apply_end_of_turn_effects(state: GameState, card: CardInstance, db) -> Array[GameEvent]:
+# ── End-of-turn trigger collection (rule 503.1 / 708.1a) ─────────────────────
+# The twin of the start-of-turn lists above, and it works the same way in every
+# respect: these keys name powers that TRIGGER as the end step starts, and the
+# effects they create are added to the chain in one PPP, resolving top-down with
+# a priority window between each. Nothing here resolves inline.
+#
+# Split on the same axis as the start-of-turn pair. "At the end of EACH player's
+# turn" is collected from every player's in-play cards on every turn; "at the end
+# of YOUR turn" only from the turn player's. Keep the two lists disjoint —
+# membership is what decides whose cards a key is scanned on, and a key on both
+# would be collected twice on the controller's own turn.
+#
+# There is deliberately no graveyard list: no printed end-of-turn power functions
+# from a graveyard (703.3a), so every source here is read live off the board,
+# which is what makes 703.3 free — a card destroyed earlier in the turn is not in
+# cards_in_play and so never triggers at all.
+const END_EACH_TURN_TRIGGERS := [
+	"end_of_turn_damage_hero_if_none_dealt",  # Thysta Spiritlasher
+	"end_of_turn_damage_own_victims",         # Venomstrike
+	"end_of_turn_create_token",               # King Magni Bronzebeard
+	"end_of_turn_destroy_self",               # Blessing of Protection
+	"attached_heal_turn_end",                 # Primal Mending
+]
+const END_YOUR_TURN_TRIGGERS := [
+	"ready_self_at_turn_end",
+	"end_of_turn_damage_opposing",            # Infernal
+	"end_of_turn_hero_damage_opposing",       # Rain of Fire
+	"end_of_turn_destroy_if_no_damage_dealt", # Outrider Zarg
+]
+
+
+# Build the queue of this end step's triggered effects. Nothing fires and nothing
+# goes on the chain here — 503.1 / 708.1: the powers trigger as the step starts,
+# the effects are added to the chain during PPP.
+#
+# Grouped by player in 708.1a order (the turn player's first), exactly as the
+# ready step's queue is, so the chain being LIFO the OPPONENT's end-of-turn
+# triggers resolve first.
+#
+# The queue is the same one the ready step uses — one queue, one announcement
+# path, one ordering choice point, one set of 707.3 semantics. Each entry carries
+# its `moment`, which is all that distinguishes the two families downstream (it
+# picks the link's action type, and with it which resolve dispatch runs).
+static func _collect_turn_end_triggers(state: GameState, db) -> void:
+	state.pending_turn_start_triggers.clear()
 	if not db:
-		return []
+		return
+	# Sampled ONCE, before anything is queued: these triggers all trigger
+	# simultaneously as the step starts (703.1), so two Thystas both see the
+	# clean turn and both fire. Reading it per card — or at resolution, now that
+	# links resolve one at a time with damage able to land in between — would let
+	# the first one's own burn suppress the second.
+	var none_dealt := not state.has_turn_event("damage_dealt")
+	var ordered_pids: Array = [state.turn_player]
+	for pid in state.players:
+		if pid != state.turn_player:
+			ordered_pids.append(pid)
+	for pid in ordered_pids:
+		var is_turn_player: bool = (pid == state.turn_player)
+		for card in state.cards_in_play(pid):
+			_collect_end_from_card(state, card, is_turn_player, none_dealt, db)
+
+
+# Scan one card's effects for end-of-turn trigger segments and queue what fires.
+static func _collect_end_from_card(state: GameState, card: CardInstance,
+		is_turn_player: bool, none_dealt: bool, db) -> void:
 	var def := state.effective_def(card.instance_id, db)
 	if not def or def.effects == "":
-		return []
-	var events: Array[GameEvent] = []
+		return
 	for entry in def.effects.split("|"):
 		var parts := entry.strip_edges().split(":")
-		match parts[0].strip_edges():
-			"ready_self_at_turn_end":
-				events.append_array(GameLogic.ready_card(state, card.instance_id))
-			"end_of_turn_damage_opposing":
-				# Infernal: "At the end of your turn, [this] deals AMOUNT DMG_TYPE
-				# damage to each opposing hero and ally."
-				# Packets go through the prevention machinery (rule 717.2c) —
-				# the opposing hero's controller may exhaust DEF armor first.
-				# The end-phase priority window that follows is hard-blocked
-				# until the point resolves, so nothing advances early.
-				var amount := int(parts[1]) if parts.size() > 1 else 1
-				var opp := ""
-				for pid in state.players:
-					if pid != card.controller:
-						opp = pid
-						break
-				if opp == "":
-					continue
-				var packets: Array = []
-				for target in state.cards_in_zone(opp + "_ally_row").duplicate():
-					packets.append({"source": card.instance_id,
-						"target": target.instance_id, "amount": amount})
-				var opp_hero := state.get_hero(opp)
-				if opp_hero:
-					packets.append({"source": card.instance_id,
-						"target": opp_hero.instance_id, "amount": amount})
-				events.append_array(StackResolver.defer_packets(state, db, packets))
-			"end_of_turn_hero_damage_opposing":
-				# Rain of Fire: "At the end of your turn, YOUR HERO deals AMOUNT
-				# DMG_TYPE damage to each opposing hero and ally."
-				#
-				# Infernal's arm above with the source changed, and the source is
-				# the whole difference between the two keys. Here the packets come
-				# from the controller's HERO, so they are tagged `from_ability`
-				# (this is an in-play Ability dealing the damage — the same call as
-				# Fireball's ongoing turn-start burn), which means Chromatic Cloak's
-				# +1 applies; and they carry the printed dmg_type, so a fire version
-				# also doubles under World in Flames. Infernal's packets are dealt
-				# by the ALLY and get neither.
-				#
-				# The board is read HERE, at the end phase, so an ally that arrived
-				# this turn is hit and one that left is not. Rule 703.3 needs no
-				# code: the sweep only visits cards_in_play, so a Rain of Fire
-				# already destroyed this turn — by its own unpaid upkeep, among
-				# other things — never burns.
-				var hero_amount := int(parts[1]) if parts.size() > 1 else 1
-				var hero_type := parts[2].strip_edges() if parts.size() > 2 else ""
-				var own_hero := state.get_hero(card.controller)
-				if not own_hero:
-					continue
-				var foe := ""
-				for pid in state.players:
-					if pid != card.controller:
-						foe = pid
-						break
-				if foe == "":
-					continue
-				# Packets go through defer_packets, so the opposing hero's
-				# controller gets the armor prevention point (717.2c) in a fixed
-				# order — allies first, then their hero.
-				var hero_packets: Array = []
-				for target in state.cards_in_zone(foe + "_ally_row").duplicate():
-					hero_packets.append({
-						"source": own_hero.instance_id,
-						"target": target.instance_id,
-						"amount": hero_amount, "dmg_type": hero_type,
-						"from_ability": true,
-					})
-				var foe_hero := state.get_hero(foe)
-				if foe_hero:
-					hero_packets.append({
-						"source": own_hero.instance_id,
-						"target": foe_hero.instance_id,
-						"amount": hero_amount, "dmg_type": hero_type,
-						"from_ability": true,
-					})
-				events.append_array(StackResolver.defer_packets(state, db, hero_packets))
-			"end_of_turn_destroy_if_no_damage_dealt":
-				# Outrider Zarg: "At the end of your turn, if [this] dealt no damage
-				# this turn, destroy him." Venomstrike's victim list inverted: the
-				# condition is turn HISTORY, read off the turn event log's
-				# `damage_dealt` entries filtered to this card as source — so combat
-				# damage, ability/power damage and any future way it deals damage
-				# all satisfy it by construction. Damage absorbed in full by
-				# prevention is not damage DEALT (717.2b) and does not save him.
-				#
-				# "At the end of YOUR turn", so this arm lives in the turn-player
-				# sweep: an attack made on the opponent's turn cannot save him, and
-				# his controller's own turn is the only one that judges him.
-				# Rule 703.3 needs no code: the sweep only visits cards_in_play, so
-				# a Zarg already gone this turn is never asked.
-				var dealt := false
-				for log_entry in state.turn_events_of("damage_dealt"):
-					if String(log_entry.get("source_id", "")) == card.instance_id:
-						dealt = true
-						break
-				if not dealt:
-					# Mandatory, free, no cost, no choice, no target — resolves
-					# inline rather than on the chain (same deviation as Thysta /
-					# Venomstrike, see data/rules_deviations.md "Outrider Zarg").
-					# Through _destroy_card_trigger so on_destroyed triggers and the
-					# `ally_destroyed` turn-log entry behave as for any destruction.
-					events.append_array(StackResolver._destroy_card_trigger(
-						state, card.instance_id, card.instance_id, db))
-	return events
+		var key := parts[0].strip_edges()
+		if not (END_EACH_TURN_TRIGGERS.has(key)
+				or (is_turn_player and END_YOUR_TURN_TRIGGERS.has(key))):
+			continue
+		var args: Array = []
+		for i in range(1, parts.size()):
+			args.append(parts[i].strip_edges())
+		if not _end_trigger_condition_met(state, card, key, none_dealt):
+			continue
+		state.pending_turn_start_triggers.append({
+			"card_id":    card.instance_id,
+			"controller": card.controller,
+			"key":        key,
+			"args":       args,
+			"zone":       "play",
+			"moment":     "turn_end",
+		})
 
 
-# "At the end of each player's turn" triggers — fired for EVERY player's cards
-# (see the sweep in _enter_end), not just the turn player's.
-static func _apply_each_turn_end_effects(state: GameState, card: CardInstance, db,
-		none_dealt: bool) -> Array[GameEvent]:
-	if not db:
-		return []
-	var def := state.effective_def(card.instance_id, db)
-	if not def or def.effects == "":
-		return []
-	var events: Array[GameEvent] = []
-	for entry in def.effects.split("|"):
-		var parts := entry.strip_edges().split(":")
-		match parts[0].strip_edges():
-			"end_of_turn_damage_hero_if_none_dealt":
-				# Thysta Spiritlasher: "At the end of each player's turn, if no
-				# damage was dealt this turn, [this] deals AMOUNT DMG_TYPE damage
-				# to that player's hero."
-				# "That player" is the player whose turn is ending — the TURN
-				# PLAYER, whoever controls Thysta. On her controller's own idle
-				# turn she burns their hero: the clock is symmetric.
-				if not none_dealt:
-					continue
-				var amount := int(parts[1]) if parts.size() > 1 else 1
-				var dmg_type := parts[2].strip_edges() if parts.size() > 2 else ""
-				var hero := state.get_hero(state.turn_player)
-				if not hero:
-					continue
-				# Through defer_packets like every other damage source, so the
-				# hero's controller gets the armor prevention point (717.2c).
-				events.append_array(StackResolver.defer_packets(state, db, [{
-					"source": card.instance_id,
-					"target": hero.instance_id,
-					"amount": amount,
-					"dmg_type": dmg_type,
-				}]))
-			"end_of_turn_create_token":
-				# King Magni Bronzebeard: "At the end of each turn, put an
-				# Alliance Dwarf Warrior ally token with 1 ATK and 1 health into
-				# play." Mya's on_enter token creation moved onto the each-turn
-				# end sweep — "each turn", so it lives HERE and not in the
-				# turn-player-scoped _apply_end_of_turn_effects: it must tick on
-				# the OPPONENT's turn too, which is what makes it two bodies a
-				# round rather than one.
-				#
-				# The token enters the SOURCE's controller's party ("into play",
-				# with no other player named), through _put_token_into_play →
-				# _bring_ally_into_play like any other entry — so summoning
-				# sickness, the uniqueness queue and the opposing-ally-enters
-				# watchers (Stone Guard Rashun) all apply. It arrives during the
-				# END phase, so it is summoning-sick either way and can attack on
-				# its controller's next turn.
-				#
-				# Rule 703.3 needs no code: this sweep only visits cards_in_play,
-				# so a Magni destroyed earlier in the turn makes nothing.
-				# Mandatory, free, no target and no choice, so it resolves inline
-				# rather than on the chain, like every other end-of-turn trigger
-				# (see data/rules_deviations.md).
-				var token_def: String = parts[1].strip_edges() if parts.size() > 1 else ""
-				var token_count: int = int(parts[2]) if parts.size() > 2 else 1
-				if token_def == "" or token_count <= 0:
-					continue
-				events.append_array(StackResolver.put_token_into_play(
-					state, card.controller, token_def, token_count, db))
-			"attached_heal_turn_end":
-				# Primal Mending: "Ongoing: At the end of each turn, your hero
-				# heals N damage from attached ally." Fireball's
-				# attached_damage_turn_start with both halves inverted — a heal
-				# rather than a burn, and at the END of EACH turn rather than the
-				# start of the controller's own. That is why it lives in this
-				# sweep and not in the YOUR_TURN_TRIGGERS queue: an "each turn"
-				# trigger placed in the turn-player-scoped sweep would silently
-				# skip the opponent's turn, and the whole point of this card is
-				# that it ticks twice per round.
-				#
-				# "Your hero" is the ATTACHMENT's controller's hero — the healer
-				# — and the target is whatever it is attached to, which may be an
-				# opposing ally (the attach text says simply "target ally"). Both
-				# are read live, so the trigger simply doesn't fire once the
-				# attachment is gone: the sweep only visits cards_in_play, and
-				# 400.5 already destroyed it with any host that left play.
-				#
-				# The heal lands inline (nothing to prevent) and no-ops on an
-				# undamaged host. Resolves inline rather than on the chain, like
-				# every other end-of-turn trigger — mandatory, free, no target,
-				# no choice (see data/rules_deviations.md).
-				if card.attached_to == "":
-					continue
-				var heal_amt := int(parts[1]) if parts.size() > 1 else 1
-				var heal_host := state.get_card(card.attached_to)
-				var heal_hero := state.get_hero(card.controller)
-				if heal_amt <= 0 or not heal_host or not heal_hero:
-					continue
-				events.append_array(GameLogic.heal(
-					state, heal_host.instance_id, heal_amt, db,
-					heal_hero.instance_id))
-			"end_of_turn_damage_own_victims":
-				# Venomstrike: "At the end of each turn, [this] deals AMOUNT
-				# DMG_TYPE damage to each hero and ally it dealt damage to this
-				# turn." The victim list is turn HISTORY, read off the turn event
-				# log's `damage_dealt` entries filtered to this card as source —
-				# so it covers combat damage, ability/power damage and any future
-				# way it deals damage, by construction.
-				#
-				# Rule 703.3 needs no code here: the sweep above only visits
-				# cards_in_play, so a Venomstrike that died earlier this turn
-				# never reaches this arm and burns nothing. (Killing him in the
-				# response window AFTER this has gone out is a different matter —
-				# by then the packets exist independently of him, 707.3.)
-				var amount := int(parts[1]) if parts.size() > 1 else 1
-				var dmg_type := parts[2].strip_edges() if parts.size() > 2 else ""
-				var packets: Array = []
-				var seen := {}
-				for log_entry in state.turn_events_of("damage_dealt"):
-					if String(log_entry.get("source_id", "")) != card.instance_id:
-						continue
-					var victim := String(log_entry.get("target_id", ""))
-					if victim == "" or seen.has(victim):
-						continue
-					seen[victim] = true
-					# 408.2b: no packet is created for a character no longer in
-					# play — an ally he killed in combat isn't burned again.
-					if not state.is_in_play(victim):
-						continue
-					packets.append({
-						"source": card.instance_id,
-						"target": victim,
-						"amount": amount,
-						"dmg_type": dmg_type,
-					})
-				# One deferred group, so several victims' armor prevention
-				# offers open in a fixed order (first damaged first).
-				if not packets.is_empty():
-					events.append_array(StackResolver.defer_packets(state, db, packets))
-	return events
+# A triggered power whose printed text carries an "if" clause only TRIGGERS when
+# that clause holds (703.1), so the condition is judged HERE, as the step starts,
+# and never again at resolution. That distinction became observable the moment
+# these went on the chain: the links now resolve one at a time with damage able
+# to land between them, so re-reading "if no damage was dealt this turn" at
+# resolution would let Infernal's burn silence a Thysta that had already
+# correctly triggered.
+#
+# The inert-heal skip is the same deviation the ready step's _heal_trigger_has_work
+# makes, for the same reason — see data/rules_deviations.md "Empty heal triggers".
+static func _end_trigger_condition_met(state: GameState, card: CardInstance,
+		key: String, none_dealt: bool) -> bool:
+	match key:
+		"end_of_turn_damage_hero_if_none_dealt":
+			# Thysta Spiritlasher: "if no damage was dealt this turn".
+			return none_dealt
+		"end_of_turn_destroy_if_no_damage_dealt":
+			# Outrider Zarg: "if he dealt no damage this turn". Turn HISTORY,
+			# read off the log's damage_dealt entries filtered to this card as
+			# source — so combat damage, ability and power damage and any future
+			# way he deals damage all save him by construction. Damage absorbed
+			# in full by prevention was never DEALT (717.2b) and does not.
+			for log_entry in state.turn_events_of("damage_dealt"):
+				if String(log_entry.get("source_id", "")) == card.instance_id:
+					return false
+			return true
+		"attached_heal_turn_end":
+			# Primal Mending: nothing to heal is nothing to respond to.
+			if card.attached_to == "":
+				return false
+			var host := state.get_card(card.attached_to)
+			return host != null and host.damage_taken > 0
+		"end_of_turn_damage_own_victims":
+			# Venomstrike: no victims recorded is an inert link. The LIST itself
+			# is deliberately re-read at resolution (709.2b); this only asks
+			# whether the power triggers at all.
+			for log_entry in state.turn_events_of("damage_dealt"):
+				if String(log_entry.get("source_id", "")) == card.instance_id:
+					return true
+			return false
+		_:
+			return true
 
 
-static func _draw_one(state: GameState, player_id: String) -> Array[GameEvent]:
-	# Decked rule (410.6b/102.1a) lives in the primitive — see GameLogic.draw_one.
-	return GameLogic.draw_one(state, player_id)
+static func _draw_one(state: GameState, player_id: String,
+		db = null) -> Array[GameEvent]:
+	# Decked rule (410.6b/102.1a) lives in the primitive — see GameLogic.draw_one,
+	# which also holds Forbidden Knowledge's replacement (it needs `db`).
+	return GameLogic.draw_one(state, player_id, db)

@@ -4,9 +4,9 @@
   "hero_card_def_id": "azeroth_6",
   "card_entries": [
     {
-      "card_def_id": "azeroth_340",
+      "card_def_id": "azeroth_361",
       "count": 4,
-      "_card_name": "The Defias Brotherhood"
+      "_card_name": "Zapped Giants"
     },
     {
       "card_def_id": "dark_portal_289",
@@ -19,9 +19,9 @@
       "_card_name": "Chasing A-Me 01"
     },
     {
-      "card_def_id": "azeroth_360",
+      "card_def_id": "azeroth_349",
       "count": 2,
-      "_card_name": "Your Fortune Awaits You"
+      "_card_name": "Blueleaf Tubers"
     },
     {
       "card_def_id": "azeroth_342",
@@ -39,14 +39,9 @@
       "_card_name": "Latro Abiectus"
     },
     {
-      "card_def_id": "azeroth_184",
+      "card_def_id": "azeroth_221",
       "count": 4,
-      "_card_name": "Galahandra Keeper of the Silent Grove"
-    },
-    {
-      "card_def_id": "azeroth_214",
-      "count": 2,
-      "_card_name": "Ryn Dreamstrider"
+      "_card_name": "Tristan Rapidstrike"
     },
     {
       "card_def_id": "dark_portal_197",
@@ -69,23 +64,23 @@
       "_card_name": "Ilandre Moonspear"
     },
     {
-      "card_def_id": "azeroth_209",
+      "card_def_id": "dark_portal_173",
       "count": 4,
-      "_card_name": "Moira Darkheart"
+      "_card_name": "Kavai the Wanderer"
     },
     {
-      "card_def_id": "azeroth_196",
+      "card_def_id": "azeroth_194",
       "count": 2,
-      "_card_name": "Lafiel"
+      "_card_name": "Lady Courtney Noel"
     },
     {
       "card_def_id": "dark_portal_194",
-      "count": 3,
+      "count": 4,
       "_card_name": "Vestia Abiectus"
     },
     {
       "card_def_id": "azeroth_24",
-      "count": 2,
+      "count": 4,
       "_card_name": "Mark of the Wild"
     },
     {
@@ -94,9 +89,9 @@
       "_card_name": "Nature's Swiftness"
     },
     {
-      "card_def_id": "azeroth_322",
+      "card_def_id": "azeroth_189",
       "count": 1,
-      "_card_name": "Gift of the Elven Magi"
+      "_card_name": "Kailis Truearc"
     },
     {
       "card_def_id": "azeroth_19",
@@ -115,17 +110,17 @@
     },
     {
       "card_def_id": "azeroth_30",
-      "count": 2,
+      "count": 3,
       "_card_name": "Primal Mending"
     },
     {
       "card_def_id": "dark_portal_195",
-      "count": 4,
+      "count": 3,
       "_card_name": "Vindicator Enkallus"
     },
     {
       "card_def_id": "azeroth_210",
-      "count": 2,
+      "count": 1,
       "_card_name": "Nerra Lifeboon"
     }
   ],

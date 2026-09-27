@@ -275,9 +275,11 @@ var _gy_reveal_mode:   bool = false     # true = reveal-and-pick quest (choose_r
 var _gy_quest_shuffle_mode: bool = false  # true = Poison Water's graveyard→deck pick (multi-select; Cancel/Esc = the empty pick, not a decline)
 var _gy_vestia_mode:    bool = false   # true = Vestia Abiectus return-an-ability pick (single-select; Cancel/Esc = decline — "you may")
 var _gy_stoneform_mode: bool = false   # true = Stoneform's own-hero-attachment destroy pick (multi-select; Cancel/Esc = the empty pick, not a decline)
+var _gy_fk_mode:       bool = false    # true = Forbidden Knowledge's replaced draw (choose_forbidden_pick; MANDATORY — the draw is already spent, so Esc just re-opens it)
 var _gy_recomb_mode:   bool = false    # true = Operation Recombobulation fetch (choose_recombobulation; Cancel/Esc = decline, the reward is "you may")
 var _gy_circle_mode:   bool = false    # true = Circle of Life deck search (choose_circle_of_life; Cancel/Esc = decline — "may", and 413.3 lets a search of a non-public zone fail to find)
 var _gy_herod_mode:    bool = false    # true = Herod's Shoulder enter-play deck search (choose_deck_search_to_top; Cancel/Esc = decline — "may", and 413.3 lets a search of a non-public zone fail to find)
+var _gy_dramla_mode:   bool = false    # true = Dramla Lifebender graveyard play (router.play_from_graveyard; Cancel/Esc = don't play)
 var _gy_jocasta_mode:  bool = false    # true = Dark Cleric Jocasta's enter-play fetch (a choose_enter_play_target chain link; Cancel/Esc = decline — "you may")
 var _gy_jocasta_source: String = ""    # the Jocasta instance whose trigger is pending (source_card_id of that link)
 var _gy_selectable:    Dictionary = {}  # reveal-pick: instance_id -> true for cards that pass the filter (others shown red, not pickable). See _gy_filter_active.
@@ -522,6 +524,8 @@ func _build_scene() -> void:
 	_router.targeting_started.connect(_on_targeting_started)
 	_router.targeting_cancelled.connect(_on_targeting_cancelled)
 	_router.modal_choice_opened.connect(_on_modal_choice_opened)
+	_router.alt_cost_choice_opened.connect(_on_alt_cost_choice_opened)
+	_router.alt_cost_choice_cancelled.connect(_on_modal_choice_cancelled)
 	_router.modal_choice_cancelled.connect(_on_modal_choice_cancelled)
 	_router.multi_modal_prompt.connect(_on_multi_modal_prompt)
 	_router.multi_modal_prompt_closed.connect(_on_modal_choice_cancelled)
@@ -542,6 +546,7 @@ func _build_scene() -> void:
 	_router.graveyard_select_requested.connect(_on_graveyard_select_requested)
 	_router.ally_exhaust_select_requested.connect(_on_ally_exhaust_select_requested)
 	_router.graveyard_examine_requested.connect(_on_graveyard_examine_requested)
+	_router.graveyard_play_requested.connect(_on_graveyard_play_requested)
 	_router.graveyard_peek_requested.connect(_on_graveyard_peek_requested)
 	_router.attachment_peek_requested.connect(_on_attachment_peek_requested)
 	_router.graveyard_peek_closed.connect(_on_graveyard_peek_closed)
@@ -1299,11 +1304,17 @@ func _offscreen_has_play(pid: String) -> bool:
 # normally rather wait, and skipping window 2 costs them nothing.
 #
 # EXCEPT that the two windows are not separated by nothing: TurnManager._enter_end
-# resolves every end-of-turn trigger BEFORE opening window 4. Infernal's burn,
-# Venomstrike's victim sweep, Thysta's idle-turn burn — all of them land in the
-# gap. Window 2 is the LAST window in which those can be answered (rule 703.3 is
-# explicit for Venomstrike: kill it before the end phase and the burn never
-# happens). Skipping window 2 with such a card in play would silently eat a real
+# QUEUES every end-of-turn trigger and announces it onto the chain. Infernal's
+# burn, Venomstrike's victim sweep, Thysta's idle-turn burn, Primal Mending's
+# heal — all of them land in the gap.
+#
+# Those links are respondable now (rule 503.1 / 708.1 — see the End-of-turn
+# triggered effects section in CLAUDE.md), so window 2 is no longer the LAST
+# chance to answer them. It is still the last chance to answer them at a moment
+# when the source can be removed BEFORE it triggers, which for a 703.3 card is a
+# different and better answer: kill Venomstrike in window 2 and the burn never
+# happens at all, where killing it in the end phase's own window is too late
+# (707.3). Skipping window 2 with such a card in play would silently eat a real
 # decision — and in hotseat, one the opponent never even sees.
 #
 # So: skip window 2 during a burst only when the end phase is inert.
@@ -1313,8 +1324,21 @@ func _end_phase_has_consequences() -> bool:
 	for pid in _state.players:
 		for card in _state.cards_in_play(pid):
 			var def := _db.get_def(card.card_def_id) as CardDef
-			if def and def.effects.find("end_of_turn_") != -1:
-				return true
+			if not def:
+				continue
+			# Every key that makes the end phase do something. Most share the
+			# `end_of_turn_` prefix, which is what this probe used to match on —
+			# but not all of them do (Primal Mending's is
+			# `attached_heal_turn_end`), and matching the prefix alone silently
+			# skipped the window for exactly the card whose trigger is most worth
+			# answering. Read off TurnManager's own registries instead, so the
+			# probe and the collector can never drift apart.
+			for key in TurnManager.END_EACH_TURN_TRIGGERS:
+				if def.effects.find(key) != -1:
+					return true
+			for key in TurnManager.END_YOUR_TURN_TRIGGERS:
+				if def.effects.find(key) != -1:
+					return true
 	return false
 
 
@@ -2158,6 +2182,7 @@ func _update_window_btns() -> void:
 
 func _setup_game_state(deck_p1: Deck, deck_p2: Deck) -> void:
 	_stats.reset()   # fresh match stats before any card_moved/card_played fires
+	_deferred_choice_events.clear()
 
 	# Hotseat: hide BOTH hands from the start — the first handoff overlay (mulligan)
 	# reveals the right one. Must run before any card node is placed.
@@ -2360,7 +2385,12 @@ func _fly_card_from_deck(inst_id: String, deck_zone: String, to_zone: String) ->
 	var is_p1 := card.owner == "p1"
 	var color := Color(0.25, 0.45, 0.75) if is_p1 else Color(0.5, 0.25, 0.25)
 	_spawn_card_node(inst_id, spawn_pos, color)
+	# A spread destination (Anger Management's resource row) is flown into
+	# its slot by the relayout; a non-spread one (a mill into the graveyard)
+	# has no layout pass at all, so it needs the anchor tween explicitly or
+	# the node stays parked on the deck.
 	_renderer.relayout_zone(to_zone)
+	_renderer.fly_to_zone_anchor(inst_id, to_zone)
 
 
 # ── UI refresh ─────────────────────────────────────────────────────────────────
@@ -3808,6 +3838,17 @@ func _log_event(event: GameEvent) -> void:
 			_log_entry("[color=#888]%s puts their hand (%d cards) on the bottom of their deck[/color]"
 				% [_log_player(event.payload.get("player", "")),
 				   event.payload.get("count", 0)])
+		"deck_removed_from_game":
+			_log_entry("[color=#888]%s removes their deck (%d cards) from the game[/color]"
+				% [_log_player(event.payload.get("player", "")),
+				   (event.payload.get("card_ids", []) as Array).size()])
+		"draw_replaced":
+			_log_entry("[color=#888]%s's draw is replaced by Forbidden Knowledge[/color]"
+				% _log_player(event.payload.get("player", "")))
+		"forbidden_pick_resolved":
+			_log_entry("[color=#888]%s takes %s from the cards they removed[/color]"
+				% [_log_player(event.payload.get("player", "")),
+				   _log_card(event.payload.get("card_id", ""))])
 		"instant_resolved":
 			var p: String   = _log_player(event.payload.get("player", ""))
 			var cid: String = event.payload.get("card_id", "")
@@ -3890,9 +3931,45 @@ func _do_ai_turn() -> void:
 
 # ── Event reactions ────────────────────────────────────────────────────────────
 
-func _on_game_event(event: GameEvent) -> void:
-	_log_event(event)
-	_stats.record_event(event)
+# Choice points that open the shared graveyard browser (_open_gy_dialog). Two of
+# these can become pending in ONE event batch — Circle of Life fires from the
+# destruction inside a combat conclusion, Vestia Abiectus from the same
+# conclusion a few triggers later — and the second _open_gy_dialog call wipes the
+# first browser out of the tree, leaving its engine-side pending_* set forever
+# (which hard-blocks can_submit / pass_priority: the player can no longer attack
+# or pass). The existing queued-browser case is safe because it re-opens
+# SYNCHRONOUSLY from the previous browser's own Confirm handler, i.e. after
+# _close_gy_dialog; this is the unrelated-point case, so the second event is
+# parked and replayed once the first browser closes. The engine's pending state
+# persists across the wait, so replaying the payload is enough.
+const BROWSER_CHOICE_EVENTS := [
+	"circle_choice_opened", "vestia_return_opened", "recomb_choice_opened",
+	"forbidden_pick_opened", "reveal_pick_opened", "quest_shuffle_required",
+	"stoneform_destroy_required", "deck_search_opened",
+]
+
+var _deferred_choice_events: Array = []
+
+
+func _browser_selection_open() -> bool:
+	return _gy_dialog != null and _gy_dialog.visible and not _gy_view_only
+
+
+# Replay a parked browser-choice event once the screen is free. Guarded because
+# closing one browser can open the next one in its own queue.
+func _drain_deferred_choice_events() -> void:
+	while not _deferred_choice_events.is_empty() and not _browser_selection_open():
+		var ev: GameEvent = _deferred_choice_events.pop_front()
+		_on_game_event(ev, true)
+
+
+func _on_game_event(event: GameEvent, replay: bool = false) -> void:
+	if not replay:
+		_log_event(event)
+		_stats.record_event(event)
+	if not replay and event.event_type in BROWSER_CHOICE_EVENTS and _browser_selection_open():
+		_deferred_choice_events.append(event)
+		return
 	match event.event_type:
 		"turn_changed":
 			# End-of-turn heal: force a reconcile (which also ends any lingering pulse
@@ -3942,7 +4019,8 @@ func _on_game_event(event: GameEvent) -> void:
 				SoundManager.play_random("SFX_CardGrab")
 			elif from_zone.ends_with("_hand") and not to_zone.ends_with("_hand"):
 				SoundManager.play_random("SFX_CardMoveFast")
-			elif from_zone.ends_with("_deck") and not to_zone.ends_with("_hand"):
+			elif from_zone.ends_with("_deck") and not to_zone.ends_with("_hand") \
+					and to_zone != from_zone:
 				SoundManager.play_random("SFX_CardMoveFast")
 			# A card put straight from the deck into a non-hand zone (Anger
 			# Management's ramp, and any future "put the top card of your deck
@@ -3950,7 +4028,16 @@ func _on_game_event(event: GameEvent) -> void:
 			# anchor first, then sync the destination zone so the ordinary
 			# spread-zone relayout flies it to its slot like any other card
 			# move, instead of it simply appearing there.
+			# A same-zone move (deck -> deck) is the reveal-pick putting the
+			# unpicked cards back on the BOTTOM of the deck (choose_reveal_pick,
+			# and Track Humanoids' bottom branch). Nothing visually happened and
+			# the card never left the deck, so spawning a node for it stranded a
+			# real, clickable card face-up on the deck pile for the rest of the
+			# game: _relayout_zone is a no-op for the deck, and the renderer's own
+			# _animate_move had already bailed for want of a node, so its
+			# deck-arrival queue_free never ran either.
 			if from_zone.ends_with("_deck") and not to_zone.ends_with("_hand") \
+					and to_zone != from_zone \
 					and not _renderer.has_card_node(moved_id):
 				_fly_card_from_deck(moved_id, from_zone, to_zone)
 			# A token is minted mid-game and has never been in a zone, so no node
@@ -4145,6 +4232,10 @@ func _on_game_event(event: GameEvent) -> void:
 			_handle_weapon_ready(event.payload)
 		"plague_destroy_required":
 			_handle_plague_destroy(event.payload)
+		"scream_bounce_required":
+			_handle_scream_bounce(event.payload)
+		"shield_interrupt_opened":
+			_handle_shield_interrupt(event.payload)
 		"quest_shuffle_required":
 			_handle_quest_shuffle(event.payload)
 		"stoneform_destroy_required":
@@ -4169,6 +4260,11 @@ func _on_game_event(event: GameEvent) -> void:
 			_handle_death_target(event.payload)
 		"recomb_choice_opened":
 			_handle_recomb_choice(event.payload)
+		"forbidden_pick_opened":
+			_window_generation += 1
+			_handle_forbidden_pick(event.payload)
+		"forbidden_pick_resolved", "deck_removed_from_game":
+			_refresh_ui()
 		"circle_choice_opened":
 			_handle_circle_choice(event.payload)
 		"deck_search_opened":
@@ -4446,6 +4542,7 @@ func _on_control_discard_mode_ended() -> void:
 
 
 func _on_pet_sacrifice_mode_ended() -> void:
+	_exit_choice_peek_mode()
 	_set_status("")
 	_refresh_ui()
 	_schedule_next_turn()
@@ -4453,6 +4550,7 @@ func _on_pet_sacrifice_mode_ended() -> void:
 
 
 func _on_equipment_sacrifice_mode_ended() -> void:
+	_exit_choice_peek_mode()
 	_set_status("")
 	_refresh_ui()
 	_schedule_next_turn()
@@ -4460,6 +4558,7 @@ func _on_equipment_sacrifice_mode_ended() -> void:
 
 
 func _on_unique_sacrifice_mode_ended() -> void:
+	_exit_choice_peek_mode()
 	_set_status("")
 	_refresh_ui()
 	_schedule_next_turn()
@@ -4467,6 +4566,7 @@ func _on_unique_sacrifice_mode_ended() -> void:
 
 
 func _on_form_sacrifice_mode_ended() -> void:
+	_exit_choice_peek_mode()
 	_set_status("")
 	_refresh_ui()
 	_schedule_next_turn()
@@ -4478,8 +4578,12 @@ func _handle_form_sacrifice(payload: Dictionary) -> void:
 	var player: String = payload.get("player", "")
 	var candidates: Array = payload.get("candidates", [])
 	var new_id: String = payload.get("new_card_id", "")
-	var player_type := _p1_type if player == "p1" else _p2_type
-	if player_type != "human":
+	# The decider is not always the seated player: an Instant Ability carrying a
+	# Form/ongoing segment can be flashed in on the OPPONENT's turn, and control
+	# changes hand a violation to the new controller. Route it. "public" —
+	# every candidate is a card in play, so nothing is hidden and the off-seat
+	# player just clicks.
+	if _route_choice(player, "public") == "ai":
 		# AI: playing a new Form IS the shapeshift — keep the newly played one,
 		# destroy the older Form(s).
 		var keep_id: String = new_id if new_id != "" else \
@@ -4502,8 +4606,12 @@ func _handle_form_sacrifice(payload: Dictionary) -> void:
 func _handle_unique_sacrifice(payload: Dictionary) -> void:
 	var player: String = payload.get("player", "")
 	var candidates: Array = payload.get("candidates", [])
-	var player_type := _p1_type if player == "p1" else _p2_type
-	if player_type != "human":
+	# The decider is not always the seated player: an Instant Ability carrying a
+	# Form/ongoing segment can be flashed in on the OPPONENT's turn, and control
+	# changes hand a violation to the new controller. Route it. "public" —
+	# every candidate is a card in play, so nothing is hidden and the off-seat
+	# player just clicks.
+	if _route_choice(player, "public") == "ai":
 		# AI: the duplicates are the same card by name — keep the first, destroy
 		# the rest until only one same-named Unique copy remains.
 		var keep_id: String = candidates[0] if not candidates.is_empty() else ""
@@ -4525,8 +4633,12 @@ func _handle_unique_sacrifice(payload: Dictionary) -> void:
 func _handle_equipment_sacrifice(payload: Dictionary) -> void:
 	var player: String = payload.get("player", "")
 	var candidates: Array = payload.get("candidates", [])
-	var player_type := _p1_type if player == "p1" else _p2_type
-	if player_type != "human":
+	# The decider is not always the seated player: an Instant Ability carrying a
+	# Form/ongoing segment can be flashed in on the OPPONENT's turn, and control
+	# changes hand a violation to the new controller. Route it. "public" —
+	# every candidate is a card in play, so nothing is hidden and the off-seat
+	# player just clicks.
+	if _route_choice(player, "public") == "ai":
 		# AI: keep the highest-cost equipment, destroy the rest.
 		var keep_id := _pick_ai_equipment_keep(player, candidates)
 		for cid: String in candidates:
@@ -4696,8 +4808,12 @@ func _handle_hand_play_choice(payload: Dictionary) -> void:
 func _handle_pet_sacrifice(payload: Dictionary) -> void:
 	var player: String = payload.get("player", "")
 	var candidates: Array = payload.get("candidates", [])
-	var player_type := _p1_type if player == "p1" else _p2_type
-	if player_type != "human":
+	# The decider is not always the seated player: an Instant Ability carrying a
+	# Form/ongoing segment can be flashed in on the OPPONENT's turn, and control
+	# changes hand a violation to the new controller. Route it. "public" —
+	# every candidate is a card in play, so nothing is hidden and the off-seat
+	# player just clicks.
+	if _route_choice(player, "public") == "ai":
 		# AI: sacrifice ONE pet — the least valuable — and let the engine re-ask.
 		# Destroying every candidate but one would be wrong wherever the capacity
 		# is above 1: with Goldenmoon out, dropping one of two same-named pets
@@ -4910,7 +5026,8 @@ func _handle_enter_play_target(payload: Dictionary) -> void:
 			var opp3 := "p2" if ctrl == "p1" else "p1"
 			var best_id3 := ""
 			var best_cost3 := -1
-			for tid in StackResolver.get_death_target_targets(_state, _db):
+			for tid in StackResolver.get_death_target_targets(_state, _db,
+					_state.pending_death_target_player):
 				var t3 := _state.get_card(tid)
 				if not t3 or t3.controller != opp3:
 					continue
@@ -4940,7 +5057,8 @@ func _handle_enter_play_target(payload: Dictionary) -> void:
 	if enter_eff == "exhaust_ally":
 		if ctrl_type != "human":
 			var opp4 := "p2" if ctrl == "p1" else "p1"
-			var cands4: Array[String] = StackResolver.get_death_target_targets(_state, _db)
+			var cands4: Array[String] = StackResolver.get_death_target_targets(_state, _db,
+				_state.pending_death_target_player)
 			var best_id4 := ""
 			var best_cost4 := -1
 			var attacker4 := ""
@@ -5111,7 +5229,8 @@ func _handle_trigger_target(payload: Dictionary) -> void:
 		var best := ""
 		var best_dmg := -1
 		var ps_own := _state.players.get(ctrl) as PlayerState
-		var own_legal := StackResolver.get_turn_start_trigger_targets(_state, _db)
+		var own_legal := StackResolver.get_turn_start_trigger_targets(_state, _db,
+				_state.pending_trigger_target_player)
 		var own_pool: Array[String] = []
 		if ps_own and ps_own.hero_instance_id != "":
 			own_pool.append(ps_own.hero_instance_id)
@@ -5143,7 +5262,8 @@ func _handle_trigger_target(payload: Dictionary) -> void:
 			targets.append(ps_opp.hero_instance_id)
 		for ally in _state.cards_in_zone(opp + "_ally_row"):
 			targets.append(ally.instance_id)
-		var legal := StackResolver.get_turn_start_trigger_targets(_state, _db)
+		var legal := StackResolver.get_turn_start_trigger_targets(_state, _db,
+			_state.pending_trigger_target_player)
 		targets = targets.filter(func(t): return t in legal)
 		var target_id := ""
 		if not targets.is_empty():
@@ -5173,6 +5293,52 @@ func _handle_trigger_target(payload: Dictionary) -> void:
 # driving the turn; if another totem trigger is now pending, its handler already
 # restarted targeting and _schedule_next_turn no-ops on the pending guard.
 func _on_trigger_target_resolved() -> void:
+	_refresh_ui()
+	_schedule_next_turn()
+
+
+# Forbidden Knowledge: a draw was replaced by "choose a card you removed and put
+# it into your hand instead". MANDATORY — the draw is already spent, so there is
+# nothing to decline and Esc just re-opens the browser. The pool is the player's
+# OWN removed deck, i.e. private information, so the off-seat hotseat player is
+# routed "private" (the peek path) rather than the cards being shown to the room.
+func _handle_forbidden_pick(payload: Dictionary) -> void:
+	var player: String = payload.get("player", "")
+	var card_ids: Array = payload.get("card_ids", [])
+	if card_ids.is_empty():
+		return
+	if _route_choice(player, "private") == "ai":
+		var pick := ""
+		var ai_obj: Object = _p1_ai if player == "p1" else _p2_ai
+		if ai_obj is BaseAI:
+			pick = (ai_obj as BaseAI).choose_forbidden_pick(_state, _db, player)
+		if pick == "":
+			pick = String(card_ids[0])
+		var events := StackResolver.choose_forbidden_pick(_state, pick, _db)
+		EventBus.emit_events(events)
+		_refresh_ui()
+		_schedule_next_turn()
+		return
+	_open_gy_dialog(card_ids, false,
+			"Forbidden Knowledge — choose a card you removed",
+			1, 1)
+	_gy_fk_mode = true
+	_gy_confirm_btn.text = "Take it (C)"
+	_gy_cancel_btn.text = "Choose one"
+	_set_status("Your draw was replaced — choose a card you removed")
+	_refresh_ui()
+
+
+# Shared exit for the Forbidden Knowledge browser. A multi-card draw re-opens it
+# through forbidden_pick_opened, so this only has to hand input back and resume.
+func _resolve_forbidden_pick(pick: String) -> void:
+	if pick == "":
+		return
+	_close_gy_dialog()
+	var events := StackResolver.choose_forbidden_pick(_state, pick, _db)
+	_exit_choice_peek_mode()
+	EventBus.emit_events(events)
+	_set_status("")
 	_refresh_ui()
 	_schedule_next_turn()
 
@@ -5546,6 +5712,84 @@ func _handle_weapon_ready(payload: Dictionary) -> void:
 		_refresh_ui()
 
 
+# Shield Bash: "If you targeted a hero, you may interrupt an ability card played
+# by its controller." OPTIONAL, so the popup carries a decline — and the pool is
+# links on the chain, which are public, so this is board-public and an
+# off-screen hotseat player decides inline. One button per candidate link.
+func _handle_shield_interrupt(payload: Dictionary) -> void:
+	var player: String = payload.get("player", "")
+	var link_ids: Array = payload.get("link_ids", [])
+	if _route_choice(player, "public") == "ai":
+		var ai_obj: Object = _p1_ai if player == "p1" else _p2_ai
+		var pick := ""
+		if ai_obj is BaseAI:
+			pick = (ai_obj as BaseAI).choose_shield_interrupt(_state, _db, player)
+		elif not link_ids.is_empty():
+			pick = link_ids[0] as String
+		EventBus.emit_events(StackResolver.choose_shield_interrupt(_state, pick, _db))
+		_refresh_ui()
+		_schedule_next_turn()
+		return
+	_clear_modal_buttons()
+	var buttons: Array = []
+	for lid in link_ids:
+		var captured: String = lid as String
+		var l_card := _state.get_card(captured)
+		var l_def: CardDef = _db.get_def(l_card.card_def_id) if l_card and _db else null
+		buttons.append({
+			"text": "Interrupt %s" % (l_def.card_name if l_def else "ability"),
+			"callback": func() -> void:
+				_clear_modal_buttons()
+				EventBus.emit_events(StackResolver.choose_shield_interrupt(
+						_state, captured, _db))
+				_refresh_ui()
+				_schedule_next_turn(),
+		})
+	buttons.append({
+		"text": "Don't interrupt",
+		"callback": func() -> void:
+			_clear_modal_buttons()
+			EventBus.emit_events(StackResolver.choose_shield_interrupt(
+					_state, "", _db))
+			_refresh_ui()
+			_schedule_next_turn(),
+	})
+	_modal_nodes.append(_build_choice_popup(
+			"Shield Bash — interrupt an ability?", Color(0.9, 0.5, 0.2),
+			buttons, false))
+	_set_status("Shield Bash: you may interrupt an ability card")
+	_refresh_ui()
+
+
+# Psychic Scream: the pending OPPONENT puts an ally from their own party into
+# its owner's hand, up to three times. Board-public (an ally leaving play is
+# open information), and the point re-opens per pick, so this handler is
+# re-entered from each scream_bounce_required event until the queue drains.
+func _handle_scream_bounce(payload: Dictionary) -> void:
+	var player: String = payload.get("player", "")
+	var remaining: int = int(payload.get("remaining", 1))
+	if _route_choice(player, "public") == "ai":
+		var ai_obj: Object = _p1_ai if player == "p1" else _p2_ai
+		var pick_id := ""
+		if ai_obj is BaseAI:
+			pick_id = (ai_obj as BaseAI).choose_scream_bounce(_state, _db, player)
+		else:
+			var own := _state.cards_in_zone(player + "_ally_row")
+			pick_id = own[0].instance_id if not own.is_empty() else ""
+		var events := StackResolver.choose_scream_bounce(_state, pick_id, _db)
+		EventBus.emit_events(events)
+		_refresh_ui()
+		_schedule_next_turn()
+	else:
+		var candidates: Array = []
+		for c in _state.cards_in_zone(player + "_ally_row"):
+			candidates.append(c.instance_id)
+		_router.start_scream_bounce_mode(candidates)
+		_set_status("😱 %s: return an ally to your hand (%d left)"
+			% [player.to_upper(), remaining])
+		_refresh_ui()
+
+
 # A New Plague: the pending player destroys an ally in their own party.
 func _handle_plague_destroy(payload: Dictionary) -> void:
 	var player: String = payload.get("player", "")
@@ -5667,12 +5911,18 @@ func _handle_vestia_return(payload: Dictionary) -> void:
 		_schedule_next_turn()
 		_drain_passes()
 		return
+	# min 1, not 0: declining is what the Decline button is for, so Confirm must
+	# never be a silent no-op. With exactly one candidate the pick is a formality
+	# (Green Whelp Armor's shape — you only decide WHETHER, not which), so
+	# preselect it and one Confirm click returns it.
 	_open_gy_dialog(card_ids, false,
 			"Vestia Abiectus — return an ability you control to its owner's hand",
-			0, 1)
+			1, 1)
 	_gy_vestia_mode = true
 	_gy_confirm_btn.text = "Return to hand (C)"
 	_gy_cancel_btn.text  = "Decline (Esc)"
+	if card_ids.size() == 1:
+		_gy_preselect_first()
 	_set_status("Vestia connected — return an ability you control to hand, or decline")
 	_refresh_ui()
 
@@ -6281,6 +6531,14 @@ func _on_graveyard_select_requested(quest_id: String, candidate_ids: Array,
 			min_count, max_count, true, sections)
 
 
+# Dramla Lifebender: "You can play ally cards from your graveyard." Only the
+# allies the engine will actually accept right now are offered.
+func _on_graveyard_play_requested(candidate_ids: Array) -> void:
+	_gy_dramla_mode = true
+	_open_gy_dialog(candidate_ids, false,
+			"Dramla Lifebender — play an ally from your graveyard", 0, 1)
+
+
 func _on_graveyard_examine_requested(graveyard_player: String, card_ids: Array) -> void:
 	var who := "Your" if graveyard_player == _local_player else "Opponent's"
 	_open_gy_dialog(card_ids, true,
@@ -6326,7 +6584,14 @@ func _open_gy_dialog(card_ids: Array, view_only: bool, title: String,
 	_gy_max = max_count
 	_gy_title.text = title
 
+	# remove_child BEFORE queue_free: freeing is deferred to end of frame, and a
+	# queued browser (Circle of Life, Recombobulation) re-opens this dialog
+	# SYNCHRONOUSLY from the previous one's Confirm handler. Left in the tree, the
+	# old buttons are still found by _gy_preselect_first and still carry live
+	# `toggled` handlers, so it presses a stale card into _gy_selected and the
+	# real ones then refuse to select (_gy_max is already reached).
 	for child in _gy_body.get_children():
+		_gy_body.remove_child(child)
 		child.queue_free()
 	# One unlabelled section by default; `sections` ([{label, ids}]) splits the
 	# pool per graveyard for owner:both searches. An EMPTY section is still
@@ -6473,6 +6738,9 @@ func _on_gy_confirm_pressed() -> void:
 	if _gy_vestia_mode:
 		_resolve_vestia_choice(_gy_selected[0] if not _gy_selected.is_empty() else "")
 		return
+	if _gy_fk_mode:
+		_resolve_forbidden_pick(_gy_selected[0] if not _gy_selected.is_empty() else "")
+		return
 	if _gy_recomb_mode:
 		_resolve_recomb_choice(_gy_selected[0] if not _gy_selected.is_empty() else "")
 		return
@@ -6481,6 +6749,12 @@ func _on_gy_confirm_pressed() -> void:
 		return
 	if _gy_herod_mode:
 		_resolve_deck_search_choice(_gy_selected[0] if not _gy_selected.is_empty() else "")
+		return
+	if _gy_dramla_mode:
+		var dr_pick: String = _gy_selected[0] if not _gy_selected.is_empty() else ""
+		_close_gy_dialog()
+		_router.play_from_graveyard(dr_pick)
+		_refresh_ui()
 		return
 	if _gy_jocasta_mode:
 		_resolve_jocasta_choice(_gy_selected[0] if not _gy_selected.is_empty() else "")
@@ -6572,6 +6846,12 @@ func _on_gy_cancel_pressed() -> void:
 	if _gy_vestia_mode:
 		_resolve_vestia_choice("")   # "you may" — Esc/Cancel declines the return
 		return
+	if _gy_fk_mode:
+		# The draw has already been replaced, so there is nothing to decline:
+		# Esc/Cancel simply re-opens the same pick.
+		_handle_forbidden_pick({"player": _state.pending_fk_pick_player,
+			"card_ids": _state.pending_fk_pick_ids.duplicate()})
+		return
 	if _gy_recomb_mode:
 		_resolve_recomb_choice("")   # "you may" — Esc/Cancel declines the fetch
 		return
@@ -6580,6 +6860,10 @@ func _on_gy_cancel_pressed() -> void:
 		return
 	if _gy_herod_mode:
 		_resolve_deck_search_choice("")   # "may" + 413.3 — Esc/Cancel fails to find
+		return
+	if _gy_dramla_mode:
+		_close_gy_dialog()   # nothing was submitted — backing out is free
+		_refresh_ui()
 		return
 	if _gy_jocasta_mode:
 		_resolve_jocasta_choice("")  # "you may" — Esc/Cancel declines the fetch
@@ -6655,10 +6939,12 @@ func _close_gy_dialog() -> void:
 	_gy_ask_confirm = false
 	_gy_confirm_heal = 0
 	_gy_reveal_mode = false
+	_gy_fk_mode = false
 	_gy_recomb_mode = false
 	_gy_circle_mode = false
 	_gy_herod_mode = false
 	_gy_jocasta_mode = false
+	_gy_dramla_mode = false
 	_gy_jocasta_source = ""
 	_gy_quest_shuffle_mode = false
 	_gy_stoneform_mode = false
@@ -6671,6 +6957,8 @@ func _close_gy_dialog() -> void:
 	_set_board_block(false)
 	_gy_view_only = false
 	_gy_peek_active = false
+	if not _deferred_choice_events.is_empty():
+		call_deferred("_drain_deferred_choice_events")
 
 
 # ── Combat window highlight ─────────────────────────────────────────────────────
@@ -7097,6 +7385,40 @@ func _on_modal_choice_opened(card_id: String, mode_labels: Array) -> void:
 	})
 
 	_modal_nodes.append(_build_choice_popup(header_text, Color(0.9, 0.5, 0.2), buttons, true))
+
+
+# ── Shield Bash (azeroth_147) — the alternative-cost prompt ──────────────────
+# "You may exhaust one of your Shields rather than pay Shield Bash's cost."
+# The router only emits this on a REAL decision (both routes open), so there is
+# no "unavailable" state to render — every button here is a legal play. One
+# button per ready Shield, plus the resource route, plus Cancel. Nothing has
+# reached the engine yet, so Cancel is free.
+func _on_alt_cost_choice_opened(card_id: String, shield_ids: Array,
+		cost: int) -> void:
+	_clear_modal_buttons()
+	var card := _state.get_card(card_id)
+	var def: CardDef = _db.get_def(card.card_def_id) if card and _db else null
+	var header_text := "%s — how do you want to pay?" % (
+		def.card_name if def else "Choose a cost")
+	var buttons: Array = []
+	for sid in shield_ids:
+		var captured: String = sid as String
+		var s_card := _state.get_card(captured)
+		var s_def: CardDef = _db.get_def(s_card.card_def_id) if s_card and _db else null
+		buttons.append({
+			"text": "Exhaust %s" % (s_def.card_name if s_def else "Shield"),
+			"callback": func() -> void: _router.choose_alt_cost(captured),
+		})
+	buttons.append({
+		"text": "Pay (%d)" % cost,
+		"callback": func() -> void: _router.choose_alt_cost(""),
+	})
+	buttons.append({
+		"text": "Cancel",
+		"callback": func() -> void: _router.cancel_alt_cost(),
+	})
+	_modal_nodes.append(_build_choice_popup(header_text, Color(0.9, 0.5, 0.2),
+			buttons, true))
 
 
 # ── Multi-modal "choose one or more" (Totemic Call) ───────────────────────────
@@ -8097,13 +8419,14 @@ func _show_track_look_inline(payload: Dictionary) -> void:
 			move_label = "Graveyard"
 		"hand":
 			header_text = "%sGift of the Elven Magi — top card is %s." % [prefix, card_name]
-			move_label = "Reveal & take"
+			move_label = "Take it in hand"
 		_:
 			header_text = "%sTrack Humanoids — top card is %s. Top or bottom?" % [prefix, card_name]
 			move_label = "Bottom"
+	var keep_label := "Leave it on top" if dest == "hand" else "Top (keep it)"
 	var buttons: Array = [
 		{
-			"text": "Top (keep it)",
+			"text": keep_label,
 			"callback": func() -> void: _resolve_track_look(false),
 		},
 	]
@@ -8285,6 +8608,16 @@ func _on_rematch() -> void:
 		child.queue_free()
 	await get_tree().process_frame
 	_game_over                    = false
+	# _drain_passes is a COROUTINE (it awaits EventBus.emit_events). A rematch
+	# almost always fires from inside one — the game-over came out of a drained
+	# resolution — and the teardown above frees the nodes that await was waiting
+	# on, so it never resumes and never clears _draining. That parks the new
+	# game: _schedule_next_turn returns on the flag, so nothing drives the
+	# off-screen seat's auto-pass and priority sits on them behind an inert
+	# "Priority" button. Same for the two auto-pass one-shots.
+	_draining                     = false
+	_wrap_up_active               = false
+	_auto_pass_combat             = false
 	_played_this_action_phase     = {}
 	_stop_for_end_window          = false
 	_camera_tween                 = null   # camera is rebuilt by _build_scene
@@ -8365,6 +8698,10 @@ func _schedule_next_turn() -> void:
 		return  # wait for the Boneshanks death-trigger target choice before advancing
 	if StackResolver._quest_choice_pending(_state) or _in_quest_choice_mode:
 		return  # wait for the quest reward choice / its sub-picks before advancing
+	if _state.pending_scream_player != "":
+		return  # wait for Psychic Scream's bounce picks before advancing
+	if _state.pending_shield_interrupt_player != "":
+		return  # wait for Shield Bash's interrupt choice before advancing
 	if _state.pending_ready_player != "":
 		return  # wait for the ready-on-attack choice (Windseer Tarus) before advancing
 	if _state.pending_strike_ready_player != "" or _in_strike_ready_mode:
@@ -8379,6 +8716,8 @@ func _schedule_next_turn() -> void:
 		return  # wait for Helwen's optional-ready choice before advancing
 	if _state.pending_track_look_player != "" or _in_track_look_mode:
 		return  # wait for Track Humanoids' top/bottom choice before advancing
+	if _state.pending_fk_pick_player != "" or _gy_fk_mode:
+		return  # wait for Forbidden Knowledge's replaced-draw pick before advancing
 	if _state.pending_gy_return_player != "" or _in_gy_return_mode:
 		return  # wait for Wisp's pay/decline offer before advancing
 	if _state.pending_trigger_order_player != "" or _in_trigger_order_mode:
@@ -8485,10 +8824,13 @@ func _trace_pending_reason() -> String:
 		"trigger_target": _state.pending_trigger_target_player != "",
 		"death_target": _state.pending_death_target_player != "",
 		"quest_choice": StackResolver._quest_choice_pending(_state),
+		"scream": _state.pending_scream_player != "",
+		"shield_interrupt": _state.pending_shield_interrupt_player != "",
 		"whelp": _state.pending_whelp_bounce_player != "",
 		"vestia": _state.pending_vestia_return_player != "",
 		"ready_choice": _state.pending_ready_choice_player != "",
 		"gy_return": _state.pending_gy_return_player != "",
+		"forbidden_pick": _state.pending_fk_pick_player != "",
 		"trigger_order": _state.pending_trigger_order_player != "",
 		"upkeep": _state.pending_upkeep_player != "",
 		"track_look": _state.pending_track_look_player != "",
@@ -8539,10 +8881,13 @@ func _drain_passes() -> void:
 				or _state.pending_death_target_player != "" \
 				or StackResolver._quest_choice_pending(_state) \
 				or _in_quest_choice_mode \
+				or _state.pending_scream_player != "" \
+				or _state.pending_shield_interrupt_player != "" \
 				or _state.pending_whelp_bounce_player != "" \
 				or _state.pending_vestia_return_player != "" or _gy_vestia_mode \
 				or _state.pending_ready_choice_player != "" \
 				or _state.pending_gy_return_player != "" or _in_gy_return_mode \
+				or _state.pending_fk_pick_player != "" or _gy_fk_mode \
 				or _state.pending_trigger_order_player != "" or _in_trigger_order_mode \
 				or _state.pending_upkeep_player != "" or _in_upkeep_mode \
 				or _state.pending_track_look_player != "" or _in_track_look_mode \
@@ -8698,6 +9043,8 @@ func _maybe_turbo_pass() -> void:
 	if _state.pending_track_look_player != "" or _in_track_look_mode:
 		_wrap_up_active = false
 		return
+	if _state.pending_fk_pick_player != "" or _gy_fk_mode:
+		return  # wait for Forbidden Knowledge's replaced-draw pick before advancing
 	if _state.pending_gy_return_player != "" or _in_gy_return_mode:
 		return  # wait for Wisp's pay/decline offer before advancing
 	if _state.pending_trigger_order_player != "" or _in_trigger_order_mode:

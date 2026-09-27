@@ -30,6 +30,13 @@ signal targeting_cancelled()
 # choose_modal_mode(index); Esc / cancel_modal_choice aborts (the scene removes
 # its buttons on modal_choice_cancelled — also fired when a mode is chosen).
 signal modal_choice_opened(card_id: String, mode_labels: Array)
+# Shield Bash: BOTH ways of paying are available, so the player picks. Emitted
+# only on a real decision — with no ready Shield, or with no affordable resource
+# route, the router picks the one that works and never asks. `shield_ids` are
+# the ready Shields; the scene calls choose_alt_cost(id) or choose_alt_cost("")
+# for the resource route, or cancel_alt_cost().
+signal alt_cost_choice_opened(card_id: String, shield_ids: Array, cost: int)
+signal alt_cost_choice_cancelled()
 # Multi-modal "choose one or more" (Totemic Call): one yes/no prompt per
 # AVAILABLE mode, asked in the card's printed order. A targeted mode never
 # gets a prompt — it opens the ordinary targeting flow instead, where Esc or
@@ -65,6 +72,8 @@ signal form_sacrifice_mode_ended()
 signal quest_flow_resolved()
 signal plague_destroy_mode_started(candidate_ids: Array)
 signal plague_destroy_mode_ended()
+signal scream_bounce_mode_started(candidate_ids: Array)
+signal scream_bounce_mode_ended()
 signal quest_facedown_mode_started(candidate_ids: Array)
 signal quest_facedown_mode_ended()
 # Emitted when a power requires the player to select a numeric X value before targeting.
@@ -93,6 +102,9 @@ signal graveyard_peek_requested(graveyard_player: String, card_ids: Array)
 # Shares graveyard_peek_closed and the same browser — only one peek is ever up.
 signal attachment_peek_requested(host_name: String, card_ids: Array)
 signal graveyard_peek_closed()
+# Dramla Lifebender: open the browser on the local player's graveyard allies
+# that can be PLAYED right now. The scene answers with play_from_graveyard(id).
+signal graveyard_play_requested(candidate_ids: Array)
 # Emitted when a card's muted flag flips (context-menu Mute/Unmute) so the
 # renderer can show/hide the 🔇 badge.
 signal card_mute_changed(instance_id: String, muted: bool)
@@ -130,6 +142,15 @@ var _form_sacrifice_candidates: Array[String] = []
 # A New Plague: player must destroy an ally in their own party (mandatory, red).
 var _in_plague_destroy_mode: bool = false
 var _plague_destroy_candidates: Array[String] = []
+# Psychic Scream: player must bounce up to three allies from their own party
+# (mandatory, red — the same shape as the Plague, asked repeatedly).
+# Shield Bash: the alternative cost chosen for the play now being set up. "" is
+# the ordinary resource route; a shield instance id is the alternative. Cleared
+# whenever targeting ends, so it can never leak onto a different card's play.
+var _alt_cost_pending_card: String = ""
+var _alt_cost_id: String = ""
+var _in_scream_bounce_mode: bool = false
+var _scream_bounce_candidates: Array[String] = []
 # Thwarting Kolkar Aggression: player must turn one of their face-up quests
 # face down (mandatory, red).
 var _in_quest_facedown_mode: bool = false
@@ -276,6 +297,11 @@ func handle_card_click(instance_id: String) -> void:
 	# ── Form sacrifice mode: click destroys the chosen Form (shapeshift) ─────
 	if _in_form_sacrifice_mode:
 		_handle_form_sacrifice_click(instance_id)
+		return
+
+	# ── Psychic Scream: click bounces the chosen own ally ────────────────────
+	if _in_scream_bounce_mode:
+		_handle_scream_bounce_click(instance_id)
 		return
 
 	# ── A New Plague: click destroys the chosen own ally ─────────────────────
@@ -437,6 +463,21 @@ func _play_needs_target(instance_id: String, action_type: String) -> bool:
 func _begin_play_from_hand(instance_id: String, action_type: String) -> bool:
 	if not (action_type in ["play_ability", "play_instant"]):
 		return false
+	# Every play starts from a clean alternative cost. Without this a Shield
+	# picked for one cast could survive into the next one (the submit path
+	# clears _targeting_source but not this), and the id would silently attach
+	# to a different card.
+	_alt_cost_id = ""
+	# Shield Bash: "You may exhaust one of your Shields RATHER THAN pay [the]
+	# cost." Ask only when it is a real decision — see _open_alt_cost_choice.
+	if _open_alt_cost_choice(instance_id):
+		return true
+	return _begin_play_flow(instance_id, action_type)
+
+
+# Everything after the alternative-cost question. Split out so choose_alt_cost
+# can re-enter it once the player has answered.
+func _begin_play_flow(instance_id: String, action_type: String) -> bool:
 	var needs_target := _play_needs_target(instance_id, action_type)
 	# X-cost cards (Aimed Shot, "1+X"; Lightning Storm's divided pool): pick X
 	# first (same dialog as Boris's pay-X hero power), then confirm_x_value
@@ -447,7 +488,11 @@ func _begin_play_from_hand(instance_id: String, action_type: String) -> bool:
 	# Blood Fury announces X and nothing else — the dialog is the whole flow,
 	# and confirm_x_value submits straight from it.
 	var uses_gy := _ability_uses_graveyard_browser(instance_id)
-	if _card_cost_x(instance_id):
+	# Mind Control ("attach to target ally with cost X") is the exception: its X
+	# is the TARGET's printed cost, not a free choice, so there is nothing to
+	# ask — the click supplies it (see _attach_x_for), exactly as the click
+	# supplies "Chipper" Ironbane's and Staff of Dominance's.
+	if _card_cost_x(instance_id) and not _attach_x_from_target(instance_id):
 		_targeting_source = instance_id
 		x_select_requested.emit(instance_id, _max_affordable_x(instance_id))
 		return true
@@ -1275,6 +1320,34 @@ func start_plague_destroy_mode(candidate_ids: Array) -> void:
 	plague_destroy_mode_started.emit(candidate_ids)
 
 
+# Psychic Scream: mandatory "put an ally from your party into its owner's hand"
+# pick. The Plague's red-highlight mode with the destroy swapped for a bounce —
+# and, unlike the Plague, the SAME player is asked up to three times, so the
+# mode re-arms itself from the next scream_bounce_required event.
+func start_scream_bounce_mode(candidate_ids: Array) -> void:
+	_in_scream_bounce_mode = true
+	_highlight_color = Color(1.0, 0.25, 0.25)
+	_scream_bounce_candidates.clear()
+	for cid in candidate_ids:
+		_scream_bounce_candidates.append(cid as String)
+	refresh_highlights()
+	scream_bounce_mode_started.emit(candidate_ids)
+
+
+func _handle_scream_bounce_click(instance_id: String) -> void:
+	if instance_id not in _scream_bounce_candidates:
+		return
+	var events := StackResolver.choose_scream_bounce(state, instance_id, db)
+	if events.is_empty():
+		return
+	_in_scream_bounce_mode = false
+	_highlight_color = Color(0.2, 1.0, 0.3)
+	_scream_bounce_candidates.clear()
+	scream_bounce_mode_ended.emit()
+	EventBus.emit_events(events)
+	refresh_highlights()
+
+
 func _handle_plague_destroy_click(instance_id: String) -> void:
 	if instance_id not in _plague_destroy_candidates:
 		return
@@ -1383,6 +1456,9 @@ func cancel_targeting() -> void:
 	# submitted, so the cards are still sitting in the graveyard.
 	_play_cost_gy_source = ""
 	_play_cost_gy_ids = []
+	# Shield Bash: same — the chosen alternative cost dies with the cast, and
+	# the Shield was never exhausted (that happens at submission).
+	_alt_cost_id = ""
 	refresh_highlights()
 	targeting_cancelled.emit()
 
@@ -1392,6 +1468,67 @@ func cancel_targeting() -> void:
 # modal_choice_opened; the scene shows one button per mode label and calls
 # choose_modal_mode(index), which enters the normal instant targeting flow with
 # the chosen mode index riding on the submission (params.mode).
+
+# ── Shield Bash (azeroth_147) — the alternative-cost prompt ──────────────────
+# "You may exhaust one of your Shields rather than pay Shield Bash's cost."
+#
+# The player is asked ONLY on a real decision — both routes actually open. With
+# no ready Shield the resource route is the only one and nothing is asked; with
+# a ready Shield but not enough resources the Shield is taken silently. That is
+# the difference between a choice and a nag, and it is also why the engine gate
+# (_shield_alt_cost_ok) is the authority: the router never offers a route
+# can_submit would refuse.
+#
+# Nothing reaches the engine until the whole flow finishes (the target click),
+# so Cancel and Esc are free at every step.
+func _open_alt_cost_choice(card_id: String) -> bool:
+	if not db or not state:
+		return false
+	var card := state.get_card(card_id)
+	var def := db.get_def(card.card_def_id) as CardDef if card else null
+	if def == null or not StackResolver.has_shield_alt_cost(def):
+		return false
+	var shields := StackResolver.get_shield_alt_cost_candidates(state, local_player, db)
+	if shields.is_empty():
+		return false          # only the resource route exists — don't ask
+	var cost: int = state.get_play_cost(card_id, db, 0)
+	if cost > state.get_available_resources(local_player):
+		_alt_cost_id = shields[0]   # only the Shield route exists — take it
+		return false
+	_alt_cost_pending_card = card_id
+	alt_cost_choice_opened.emit(card_id, shields, cost)
+	return true
+
+
+# The scene answers with a shield instance id, or "" for the resource route.
+func choose_alt_cost(shield_id: String) -> void:
+	var card_id := _alt_cost_pending_card
+	_alt_cost_pending_card = ""
+	alt_cost_choice_cancelled.emit()   # the scene removes its buttons either way
+	if card_id == "":
+		return
+	_alt_cost_id = shield_id
+	var action_type := _action_type_for(card_id)
+	if _begin_play_flow(card_id, action_type):
+		return
+	# Nothing else to ask (a future targetless card on this cost): submit here,
+	# mirroring handle_card_click's fallback.
+	var action := PendingAction.make(action_type, local_player,
+			_params_for(card_id, action_type))
+	_alt_cost_id = ""
+	var events := StackResolver.submit_action(state, action, db)
+	if events.is_empty():
+		return
+	EventBus.emit_events(events)
+	_pass_own_proposal(action)
+	refresh_highlights()
+
+
+func cancel_alt_cost() -> void:
+	_alt_cost_pending_card = ""
+	_alt_cost_id = ""
+	alt_cost_choice_cancelled.emit()
+
 
 func _is_modal(card_id: String) -> bool:
 	if not db:
@@ -1727,7 +1864,8 @@ func _handle_trigger_targeting_click(instance_id: String) -> void:
 	# mandatory direct-call point; choose_trigger_target then puts the trigger on the
 	# chain and opens a priority window (the emitted action_proposed drives the
 	# scene's _drain_passes) before the damage resolves (rule 501.1a / 410).
-	if instance_id in StackResolver.get_turn_start_trigger_targets(state, db):
+	if instance_id in StackResolver.get_turn_start_trigger_targets(state, db,
+			state.pending_trigger_target_player):
 		var events := StackResolver.choose_trigger_target(state, instance_id, db)
 		cancel_targeting()
 		EventBus.emit_events(events)
@@ -2454,6 +2592,13 @@ func get_playable_card_ids() -> Array:
 			form_ids.append(cid)
 		return form_ids
 
+	# Psychic Scream: highlight the player's own allies (mandatory bounce).
+	if _in_scream_bounce_mode and state.pending_scream_player == local_player:
+		var scream_ids: Array = []
+		for cid: String in _scream_bounce_candidates:
+			scream_ids.append(cid)
+		return scream_ids
+
 	# A New Plague: highlight the player's own allies (mandatory sacrifice).
 	if _in_plague_destroy_mode and state.pending_plague_destroy_player == local_player:
 		var plague_ids: Array = []
@@ -2515,7 +2660,8 @@ func get_playable_card_ids() -> Array:
 			"choose_enter_play_target":
 				return _get_enter_play_targets(_targeting_source)
 			"choose_trigger_target":
-				return StackResolver.get_turn_start_trigger_targets(state, db)
+				return StackResolver.get_turn_start_trigger_targets(state, db,
+					state.pending_trigger_target_player)
 			"choose_death_target":
 				return StackResolver.get_active_death_target_targets(state, db)
 			"choose_quest_ally_grant":
@@ -2603,6 +2749,18 @@ func get_playable_card_ids() -> Array:
 				if StackResolver.can_submit(state, power_check, db):
 					result.append(card.instance_id)
 					continue
+			# A power GRANTED by an attachment (Blessing of Wisdom) — its own
+			# entry, independent of the host's printed power.
+			var granted_ok := false
+			if db:
+				for gid in StackResolver.granted_power_sources(state, card.instance_id, db):
+					if StackResolver.can_submit(state, PendingAction.make("use_ally_power",
+							local_player, {"card_id": card.instance_id, "granted_by": gid}), db):
+						granted_ok = true
+						break
+			if granted_ok:
+				result.append(card.instance_id)
+				continue
 			# Activated power (ally / equipment) — the SOURCE's own, read
 			# through the effective def (700.3, so a Polymorphed ally's power
 			# doesn't light up) — or, for a hero with none of its own, one a
@@ -2778,6 +2936,19 @@ func _mute_condition_holds(token: String, card_id: String) -> bool:
 	match token:
 		"end_phase":
 			return state.phase == "end"
+		"no_opposing_ally":
+			# Psychic Scream: "Each opponent puts three allies from his party
+			# into their owners' hands." Non-targeted, so the highlight probe
+			# can never dark it (there is no target to be missing) — but with no
+			# opposing ally anywhere it resolves into nothing, and at instant
+			# speed it would otherwise hold open every one of the opponent's
+			# priority windows. Legality is untouched; this only stops the nag.
+			for scr_pid in state.players:
+				if scr_pid == local_player:
+					continue
+				if not state.cards_in_zone(scr_pid + "_ally_row").is_empty():
+					return false
+			return true
 		"no_armor_in_play":
 			# Expose Armor: X target armor, X being the additional cost paid - so
 			# with no armor anywhere on the board, 707.1d caps X at 0 and the card
@@ -2997,6 +3168,10 @@ func has_any_legal_play(exclude_muted: bool = false) -> bool:
 		if exclude_muted and (muted_ids.has(pid) or _is_inert_play(pid)):
 			continue
 		return true
+	# Dramla Lifebender: an ally playable from the graveyard is a real play too
+	# (an Instant Ally can hold a window open from there).
+	if not get_graveyard_playable_ids().is_empty():
+		return true
 	# Check face-down resource placement (context-menu only).
 	var fd_action_template := PendingAction.make("place_resource", local_player,
 		{"card_id": "", "face_up": false})
@@ -3040,10 +3215,16 @@ func get_context_actions(instance_id: String) -> Array:
 	var card_zone := state.zones.get(card.zone_id) as Zone
 	if card_zone and card_zone.zone_type == "graveyard":
 		var gy_owner := "p1" if card.zone_id.begins_with("p1") else "p2"
-		return [{"label": "Examine Graveyard",
+		var gy_entries: Array = []
+		if gy_owner == local_player and not get_graveyard_playable_ids().is_empty():
+			gy_entries.append({"label": "Play Ally from Graveyard",
+				"action": PendingAction.make("play_from_graveyard", local_player, {}),
+				"enabled": true})
+		gy_entries.append({"label": "Examine Graveyard",
 			"action": PendingAction.make("examine_graveyard", local_player,
 				{"graveyard_player": gy_owner}),
-			"enabled": true}]
+			"enabled": true})
+		return gy_entries
 
 	if card.controller != local_player:
 		return []
@@ -3158,6 +3339,21 @@ func get_context_actions(instance_id: String) -> Array:
 								"_needs_gy_target": ap_needs_gy_target}),
 						"enabled": ap_enabled})
 
+			# Powers GRANTED by attachments (Blessing of Wisdom: "Attached character
+			# has '[Activate] -> Draw a card.'"). Each gets its own entry, labelled
+			# with the granting card's name, so it is never confused with the host's
+			# printed power — the action names the grant explicitly (`granted_by`).
+			if zone.zone_type in ["ally_row", "hero_row"] and card.controller == local_player and db:
+				for gid in StackResolver.granted_power_sources(state, instance_id, db):
+					var g_card := state.get_card(gid)
+					var g_def := db.get_def(g_card.card_def_id) as CardDef if g_card else null
+					var g_name: String = g_def.name if g_def else "attachment"
+					var g_action := PendingAction.make("use_ally_power", local_player,
+						{"card_id": instance_id, "granted_by": gid})
+					char_actions.append({"label": "Activate " + g_name,
+						"action": g_action,
+						"enabled": StackResolver.can_submit(state, g_action, db)})
+
 			# Hero power entry (heroes only, controlled by local player).
 			if zone.zone_type == "hero_row" and card.controller == local_player:
 				var ps := state.players.get(local_player) as PlayerState
@@ -3242,6 +3438,11 @@ func handle_context_action(action: PendingAction) -> void:
 			# the click shortcut must play the card the same way.
 			if _begin_play_from_hand(action.params.get("card_id", ""), action.action_type):
 				return
+		"play_from_graveyard":
+			var gy_play := get_graveyard_playable_ids()
+			if not gy_play.is_empty():
+				graveyard_play_requested.emit(gy_play)
+			return
 		"examine_graveyard":
 			var gy_player: String = action.params.get("graveyard_player", "")
 			var ids: Array = []
@@ -3561,7 +3762,8 @@ func _get_ability_targets(card_id: String) -> Array:
 	# Burn Away / Shattering Blow: targets are in-play ability / equipment
 	# cards (hero rows, totems, attachments), not heroes and allies.
 	var kind := _destroy_kind(card_id)
-	if kind in ["ability", "equipment", "armor"]:
+	# Lobotomize: the pool is resources (either row), not heroes and allies.
+	if kind in ["ability", "equipment", "armor", "resource"]:
 		return _get_destroy_kind_targets(card_id, "play_ability", kind)
 	# Crushing Blow: the CURRENT phase's pool only (armor first, then weapon).
 	if _is_choose_destroy(card_id):
@@ -3655,7 +3857,7 @@ func _get_instant_targets(card_id: String) -> Array:
 	if _is_divided_damage(card_id):
 		return _get_divided_targets(card_id)
 	var kind := _destroy_kind(card_id)
-	if kind in ["ability", "equipment", "armor"]:
+	if kind in ["ability", "equipment", "armor", "resource"]:
 		return _get_destroy_kind_targets(card_id, "play_instant", kind)
 	# Crushing Blow: the CURRENT phase's pool only (armor first, then weapon).
 	if _is_choose_destroy(card_id):
@@ -3762,7 +3964,34 @@ func _instant_params(card_id: String, target_id: String) -> Dictionary:
 		params["mode"] = _targeting_mode
 	if _targeting_x_value > 0:
 		params["x_value"] = _targeting_x_value
+	# Shield Bash: the chosen alternative cost rides the submission. Keyed on
+	# the source card so a different spell's targeting can never inherit it.
+	if _alt_cost_id != "" and card_id == _targeting_source:
+		params["alt_cost_id"] = _alt_cost_id
+	# Mind Control: X is derived from the clicked ally's printed cost, so it is
+	# filled in here rather than parked by the X dialog. X = 0 is legal (a
+	# token), which is why this writes the key unconditionally.
+	if _attach_x_from_target(card_id):
+		params["x_value"] = _attach_x_for(target_id)
 	return params
+
+
+# True for a hand card whose X must equal its announced target's printed cost
+# (Mind Control) — the UI reads X off the click instead of opening the dialog.
+func _attach_x_from_target(card_id: String) -> bool:
+	if not db or card_id == "":
+		return false
+	var card := state.get_card(card_id)
+	var def := db.get_def(card.card_def_id) as CardDef if card else null
+	return def != null and StackResolver.attach_cost_matches_target(def)
+
+
+func _attach_x_for(target_id: String) -> int:
+	if not db or target_id == "":
+		return 0
+	var t := state.get_card(target_id)
+	var t_def := db.get_def(t.card_def_id) as CardDef if t else null
+	return StackResolver.printed_cost(t_def) if t_def else 0
 
 
 # True for a hand card with a "destroy an ally in your party" additional play
@@ -4782,4 +5011,36 @@ func confirm_inert_play() -> void:
 func cancel_inert_play() -> void:
 	# Nothing was submitted, so the card is still in hand and nothing is paid.
 	_inert_pending = null
+	refresh_highlights()
+
+
+# ── Dramla Lifebender: play ally cards from your graveyard ─────────────────────
+# Allies in the local player's graveyard that can_submit accepts as a play_ally
+# right now — the engine gate (StackResolver.can_play_from_graveyard plus the
+# ordinary timing / cost checks) is the whole answer, so the UI can't drift.
+func get_graveyard_playable_ids() -> Array:
+	var out: Array = []
+	if not state or not db or state.priority_player != local_player:
+		return out
+	for c in state.cards_in_zone(local_player + "_graveyard"):
+		if not StackResolver.can_play_from_graveyard(state, c.instance_id, local_player, db):
+			continue
+		var act := PendingAction.make("play_ally", local_player, {"card_id": c.instance_id})
+		if StackResolver.can_submit(state, act, db):
+			out.append(c.instance_id)
+	return out
+
+
+# Called by the graveyard browser once an ally is picked. Identical to playing
+# it from hand (FAQ) — same submission, same auto-pass of one's own proposal.
+func play_from_graveyard(card_id: String) -> void:
+	if card_id == "" or not state:
+		return
+	var action := PendingAction.make("play_ally", local_player, {"card_id": card_id})
+	var events := StackResolver.submit_action(state, action, db)
+	if events.is_empty():
+		refresh_highlights()
+		return
+	EventBus.emit_events(events)
+	_pass_own_proposal(action)
 	refresh_highlights()

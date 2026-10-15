@@ -4003,6 +4003,19 @@ func _on_game_event(event: GameEvent, replay: bool = false) -> void:
 					event.payload.get("attacker_id", ""), event.payload.get("defender_id", ""))
 			_refresh_ui()
 			_drain_passes()
+		"card_destroyed":
+			# Sound: equipment hitting the floor. Keyed on the PRINTED card type
+			# (`db.get_def`, never `effective_def`) — 700.3 blanks a card's text
+			# box, not its type line, so a Polymorphed card still clatters, and the
+			# card is leaving play anyway. Rule 304 makes armor, weapons and Items
+			# all Equipment, so all three are covered by the one check.
+			# Only a DESTRUCTION scores: a bounce, an exile or a 716 replacement
+			# (Dramla Lifebender) emits no card_destroyed, which is correct — the
+			# gear didn't break, it left.
+			var destroyed := _state.get_card(event.payload.get("card", ""))
+			var destroyed_def: CardDef = _db.get_def(destroyed.card_def_id) if destroyed else null
+			if destroyed_def and destroyed_def.card_type == "Equipment":
+				SoundManager.play_set("equipment_destroyed")
 		"deck_shuffled":
 			# Every in-game shuffle goes through this event (a 413.2 post-search
 			# shuffle, Crown of the Earth, Blueleaf Tubers). Setup and mulligan

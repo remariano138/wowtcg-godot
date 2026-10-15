@@ -55,6 +55,14 @@ var rapid_fire_ready_cost: int = -1
 # turn it was gained in and is never refunded once the card resolved.
 var next_card_cost_mod: int = 0
 
+# Magiskull Cuffs: "You pay (1) less to play your next ABILITY this turn."
+# The TYPE the discount above is restricted to, as a parsed CardDef.card_type
+# ("" = any card, Nature's Swiftness' case; "Ability" covers an Instant Ability
+# too, since that is what its type line parses to). It is a filter on BOTH ends
+# — a card of another type neither benefits from the grant nor consumes it — so
+# a typed grant waits for a matching card or expires with the turn.
+var next_card_cost_mod_type: String = ""
+
 # Cold Blood: "When your hero deals damage to an ally this turn, destroy that
 # ally." The turn-event-log INDEX at which the grant became active, or -1 when
 # inactive. The trigger is forward-looking — an ally your hero damaged earlier

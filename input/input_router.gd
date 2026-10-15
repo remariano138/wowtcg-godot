@@ -3491,6 +3491,11 @@ func handle_context_action(action: PendingAction) -> void:
 					ap_dmg_type = "heal"
 				elif ally_ap and (ally_ap.get("effect", "") as String).begins_with("destroy"):
 					ap_dmg_type = "destroy"   # Kavai — same cursor as Vanquish/Burn Away
+				# Taking control of an ally (Helwen, Staff of Dominance) deals no
+				# damage, so the melee default below would read as an attack —
+				# use the shadow (dark) icon instead.
+				elif ally_ap and (ally_ap.get("effect", "") as String) in ["control_ally_while_exhausted", "gain_control_ally"]:
+					ap_dmg_type = "shadow"
 				else:
 					ap_dmg_type = (ally_ap.get("dmg_type", "") as String).to_lower() if ally_ap else ""
 					# A damage power whose recipe prints no damage type (Rod of the

@@ -1728,9 +1728,9 @@ func get_play_cost(instance_id: String, db, x: int = 0) -> int:
 	if not def:
 		return 0
 	if def.cost_x:
-		return _next_card_discount(inst,
+		return _next_card_discount(inst, def,
 			_type_cost_auras(inst, def, max(def.cost_base + x + inst.sum_stat("cost"), 0), db))
-	return _next_card_discount(inst,
+	return _next_card_discount(inst, def,
 		_type_cost_auras(inst, def, max(def.cost + inst.sum_stat("cost"), 0), db))
 
 
@@ -1743,9 +1743,14 @@ func get_play_cost(instance_id: String, db, x: int = 0) -> int:
 # later one. Consumed at chain entry by whichever card is played next (see
 # StackResolver.submit_action), so while it is live it shows on EVERY card in
 # hand — any one of them could be the next card played.
-func _next_card_discount(inst: CardInstance, cost: int) -> int:
+func _next_card_discount(inst: CardInstance, def: CardDef, cost: int) -> int:
 	var ps := players.get(inst.controller) as PlayerState
 	if not ps or ps.next_card_cost_mod == 0:
+		return cost
+	# Magiskull Cuffs restricts its grant to "your next ABILITY", so a typed
+	# grant simply doesn't see a card of another type — it is not spent by one
+	# either (see StackResolver.submit_action), so it waits for a matching card.
+	if ps.next_card_cost_mod_type != "" 			and def.card_type != ps.next_card_cost_mod_type:
 		return cost
 	return max(cost + ps.next_card_cost_mod, 0)
 

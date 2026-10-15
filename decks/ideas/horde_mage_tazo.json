@@ -4,11 +4,6 @@
   "hero_card_def_id": "azeroth_15",
   "card_entries": [
     {
-      "card_def_id": "azeroth_344",
-      "count": 1,
-      "_card_name": "For the Horde!"
-    },
-    {
       "card_def_id": "azeroth_345",
       "count": 4,
       "_card_name": "Torek's Assault"
@@ -19,18 +14,13 @@
       "_card_name": "Battle of Darrowshire"
     },
     {
-      "card_def_id": "azeroth_351",
-      "count": 2,
-      "_card_name": "A Donation of Wool"
-    },
-    {
-      "card_def_id": "azeroth_360",
-      "count": 2,
-      "_card_name": "Your Fortune Awaits You"
+      "card_def_id": "dark_portal_309",
+      "count": 4,
+      "_card_name": "Thwarting Kolkar Aggression"
     },
     {
       "card_def_id": "dark_portal_316",
-      "count": 3,
+      "count": 4,
       "_card_name": "Finkle Einhorn, At Your Service!"
     },
     {
@@ -39,13 +29,18 @@
       "_card_name": "Chasing A-Me 01"
     },
     {
+      "card_def_id": "dark_portal_255",
+      "count": 1,
+      "_card_name": "Magiskull Cuffs"
+    },
+    {
       "card_def_id": "azeroth_332",
       "count": 1,
       "_card_name": "Rod of the Ogre Magi"
     },
     {
       "card_def_id": "azeroth_282",
-      "count": 1,
+      "count": 2,
       "_card_name": "Chromatic Cloak"
     },
     {
@@ -57,6 +52,16 @@
       "card_def_id": "azeroth_51",
       "count": 1,
       "_card_name": "Counterspell"
+    },
+    {
+      "card_def_id": "dark_portal_240",
+      "count": 1,
+      "_card_name": "Warcaller Zin'bawa"
+    },
+    {
+      "card_def_id": "azeroth_259",
+      "count": 1,
+      "_card_name": "Skorn, Mistress of Shadow"
     },
     {
       "card_def_id": "azeroth_54",
@@ -94,19 +99,9 @@
       "_card_name": "Fireball"
     },
     {
-      "card_def_id": "azeroth_252",
-      "count": 1,
-      "_card_name": "Moko Hunts-at-Dawn"
-    },
-    {
       "card_def_id": "azeroth_248",
-      "count": 2,
+      "count": 4,
       "_card_name": "Ka'tali Stonetusk"
-    },
-    {
-      "card_def_id": "azeroth_246",
-      "count": 2,
-      "_card_name": "Kagra of the Crossroads"
     },
     {
       "card_def_id": "azeroth_52",
@@ -124,11 +119,6 @@
       "_card_name": "Blink"
     },
     {
-      "card_def_id": "azeroth_240",
-      "count": 2,
-      "_card_name": "Guardian Steelhorn"
-    },
-    {
       "card_def_id": "azeroth_260",
       "count": 4,
       "_card_name": "Taz'dingo"
@@ -140,7 +130,7 @@
     },
     {
       "card_def_id": "azeroth_228",
-      "count": 2,
+      "count": 3,
       "_card_name": "Benethor Draigo"
     },
     {
@@ -152,16 +142,6 @@
       "card_def_id": "azeroth_171",
       "count": 2,
       "_card_name": "Vanquish"
-    },
-    {
-      "card_def_id": "azeroth_262",
-      "count": 1,
-      "_card_name": "Vaerik Proudhoof"
-    },
-    {
-      "card_def_id": "azeroth_249",
-      "count": 1,
-      "_card_name": "Kulan Earthguard"
     },
     {
       "card_def_id": "azeroth_236",

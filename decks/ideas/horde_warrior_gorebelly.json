@@ -9,6 +9,11 @@
       "_card_name": "Lazy Peons"
     },
     {
+      "card_def_id": "azeroth_345",
+      "count": 4,
+      "_card_name": "Torek's Assault"
+    },
+    {
       "card_def_id": "dark_portal_302",
       "count": 4,
       "_card_name": "Hidden Enemies"
@@ -24,39 +29,24 @@
       "_card_name": "Chasing A-Me 01"
     },
     {
-      "card_def_id": "azeroth_345",
-      "count": 4,
-      "_card_name": "Torek's Assault"
+      "card_def_id": "azeroth_300",
+      "count": 1,
+      "_card_name": "Stronghold Gauntlets"
     },
     {
-      "card_def_id": "azeroth_339",
+      "card_def_id": "azeroth_313",
       "count": 1,
-      "_card_name": "Wraith Scythe"
-    },
-    {
-      "card_def_id": "dark_portal_127",
-      "count": 1,
-      "_card_name": "Dual Wield"
-    },
-    {
-      "card_def_id": "azeroth_286",
-      "count": 1,
-      "_card_name": "Edgemaster's Handguards"
-    },
-    {
-      "card_def_id": "azeroth_283",
-      "count": 1,
-      "_card_name": "Deathdealer Breastplate"
-    },
-    {
-      "card_def_id": "azeroth_259",
-      "count": 1,
-      "_card_name": "Skorn, Mistress of Shadow"
+      "_card_name": "Arcanite Reaper"
     },
     {
       "card_def_id": "azeroth_312",
-      "count": 3,
+      "count": 4,
       "_card_name": "Annihilator"
+    },
+    {
+      "card_def_id": "azeroth_290",
+      "count": 1,
+      "_card_name": "Golem Skull Helm"
     },
     {
       "card_def_id": "azeroth_145",
@@ -64,9 +54,14 @@
       "_card_name": "Mortal Strike"
     },
     {
-      "card_def_id": "dark_portal_115",
+      "card_def_id": "azeroth_136",
       "count": 1,
-      "_card_name": "Anger Management"
+      "_card_name": "Berserker Stance"
+    },
+    {
+      "card_def_id": "azeroth_259",
+      "count": 1,
+      "_card_name": "Skorn, Mistress of Shadow"
     },
     {
       "card_def_id": "azeroth_257",
@@ -74,14 +69,14 @@
       "_card_name": "Rak Skyfury"
     },
     {
-      "card_def_id": "dark_portal_243",
-      "count": 1,
-      "_card_name": "Field Repair Bot 74A"
+      "card_def_id": "azeroth_149",
+      "count": 2,
+      "_card_name": "Sunder Armor"
     },
     {
-      "card_def_id": "azeroth_137",
-      "count": 1,
-      "_card_name": "Charge"
+      "card_def_id": "azeroth_140",
+      "count": 2,
+      "_card_name": "Demoralizing Shout"
     },
     {
       "card_def_id": "dark_portal_135",
@@ -94,19 +89,14 @@
       "_card_name": "Scout Omerrta"
     },
     {
-      "card_def_id": "dark_portal_121",
+      "card_def_id": "azeroth_146",
       "count": 4,
-      "_card_name": "Intercept"
+      "_card_name": "Rend"
     },
     {
-      "card_def_id": "azeroth_266",
+      "card_def_id": "azeroth_246",
       "count": 4,
-      "_card_name": "Voss Treebender"
-    },
-    {
-      "card_def_id": "dark_portal_210",
-      "count": 1,
-      "_card_name": "Ghank"
+      "_card_name": "Kagra of the Crossroads"
     },
     {
       "card_def_id": "azeroth_232",
@@ -114,29 +104,24 @@
       "_card_name": "Confessor Mildred"
     },
     {
-      "card_def_id": "dark_portal_224",
-      "count": 2,
-      "_card_name": "Morik"
-    },
-    {
-      "card_def_id": "azeroth_226",
-      "count": 4,
-      "_card_name": "Bala Silentblade"
-    },
-    {
       "card_def_id": "dark_portal_212",
       "count": 4,
       "_card_name": "Grunt Baranka"
     },
     {
-      "card_def_id": "azeroth_140",
-      "count": 2,
-      "_card_name": "Demoralizing Shout"
+      "card_def_id": "dark_portal_224",
+      "count": 4,
+      "_card_name": "Morik"
     },
     {
-      "card_def_id": "dark_portal_120",
+      "card_def_id": "azeroth_135",
       "count": 2,
-      "_card_name": "Crushing Blow"
+      "_card_name": "Battle Shout"
+    },
+    {
+      "card_def_id": "dark_portal_227",
+      "count": 2,
+      "_card_name": "Outrider Zarg"
     }
   ],
   "recommended_ai_id": "ai_generic",

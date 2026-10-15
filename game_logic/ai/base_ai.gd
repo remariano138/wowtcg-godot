@@ -3296,6 +3296,30 @@ static func _dark_pact_action(state: GameState, db, player_id: String,
 #   (b) be affordable once discounted, out of what is left after paying for
 #       Nature's Swiftness itself (a 6-cost needs 1 spare resource, and so on).
 # X-cost cards are skipped: their printed cost is a floor, not the price.
+
+# Magiskull Cuffs' gate (see _get_ally_power_actions). The discount is only
+# worth a tap when some ABILITY in hand becomes affordable, or cheaper, because
+# of it: an ability we can already pay for still benefits (the resources go
+# somewhere else this turn), so the test is simply "is there an Ability in hand
+# we can afford at the discounted price". An existing grant at least as large
+# already covers that, so the tap would buy nothing and is skipped.
+func _next_ability_discount_cashable(state: GameState, db, player_id: String,
+		amount: int) -> bool:
+	var ps := state.players.get(player_id) as PlayerState
+	if not ps or amount >= 0:
+		return false
+	# Don't overwrite / duplicate a grant that is already at least this good.
+	if ps.next_card_cost_mod <= amount:
+		return false
+	var avail := state.get_available_resources(player_id)
+	for card in state.cards_in_zone(player_id + "_hand"):
+		var def: CardDef = db.get_def(card.card_def_id) if db else null
+		if not def or def.card_type != "Ability" or def.cost_x:
+			continue
+		if state.get_play_cost(card.instance_id, db) + amount <= avail:
+			return true
+	return false
+
 func _next_card_discount_worth_playing(state: GameState, db, player_id: String,
 		card_id: String, def: CardDef) -> bool:
 	if not db:
@@ -5025,6 +5049,52 @@ func _get_ally_power_actions(state: GameState, db, player_id: String) -> Array[P
 				continue
 			var gm_hand := state.zones.get(player_id + "_hand") as Zone
 			if gm_hand and gm_hand.card_ids.size() >= state.get_max_hand_size(player_id, db):
+				continue
+		# Magiskull Cuffs: "[Activate] -> You pay (1) less to play your next
+		# ability this turn." The tap is once per ready, and the untargeted
+		# else-branch below would spend it every turn for nothing, so gate it on
+		# the discount being CASHABLE this turn: we must hold an Ability card we
+		# can actually afford once the discount lands, and the discount must
+		# still be ours to improve on (a bigger grant already live makes the tap
+		# a no-op). The ability is not played here - this only taps the cuffs,
+		# and the ordinary play branch spends the grant on its own turn.
+		if ap.get("effect", "") == "next_ability_cost_mod":
+			if not _next_ability_discount_cashable(state, db, player_id,
+					-abs(int(ap.get("amount", 1)))):
+				continue
+		# Moonstrider Boots: "(1), [Activate] -> Your hero has stealth this
+		# turn." Purely an OFFENSIVE enabler, and the untargeted else-branch
+		# below would tap the boots and pay 1 every turn regardless — so this is
+		# Jin'lak Nightfang's protect-lock reasoning aimed at our OWN hero
+		# instead of at a body of theirs: stealth is worth paying for only when
+		# it clears something that would otherwise intercept our hero's attack.
+		#
+		# Three gates, all provable wastes: the hero must already HAVE the
+		# keyword from no route (one _has_keyword call — the same funnel
+		# get_legal_protectors asks, so a printed keyword, an aura, a form grant
+		# and an earlier tap this turn all count), our hero must be a productive
+		# attacker right now, and the opponent must actually have a legal
+		# protector for the grant to turn off. Probing the real rule is what
+		# makes Hannah's aura and an already-stealthed attacker count for free.
+		#
+		# Only STEALTH is modelled. A future keyword on this key falls through
+		# to the generic untargeted branch rather than being held — a gate we
+		# have no reasoning for should not make the card dead.
+		if ap.get("effect", "") == "hero_grant_keyword" 				and str(ap.get("dmg_type", "")).strip_edges() == "stealth":
+			var ms_ps := state.players.get(player_id) as PlayerState
+			var ms_hero: String = ms_ps.hero_instance_id if ms_ps else ""
+			if ms_hero == "":
+				continue
+			if StackResolver._has_keyword(state.get_card(ms_hero), "stealth", db, state):
+				continue
+			if not (ms_hero in productive_attackers(state, player_id, db)):
+				continue
+			var ms_opp := _other_player_id(state, player_id)
+			var ms_opp_ps := state.players.get(ms_opp) as PlayerState
+			if not ms_opp_ps or ms_opp_ps.hero_instance_id == "":
+				continue
+			if StackResolver.get_legal_protectors(
+					state, ms_hero, ms_opp_ps.hero_instance_id, db).is_empty():
 				continue
 		# Ramstein's Lightning Bolts: the AoE is SYMMETRIC (it hits our own hero
 		# and allies too) and destroying the item is the cost, so firing it on a

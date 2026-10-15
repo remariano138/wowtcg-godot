@@ -188,6 +188,50 @@ static func move_card(state: GameState, card_id: String, to_zone_id: String) -> 
 	return events
 
 
+# ESTABLISH a borrowed-control link (rule 401.3) — the one place a card is
+# recorded as HELD by a thief, the mirror of _check_borrowed_control below,
+# which is the one place a link is broken. Every steal goes through here
+# (Nyn'jah's equipment, Helwen's ally, Mind Control's host), so the invariant
+# that makes the whole family work is enforced in one spot rather than at each
+# effect:
+#
+#   A card has AT MOST ONE claimant, and `stolen_by` and the holder's
+#   `stolen_ids` always agree.
+#
+# That matters as soon as a card can be stolen from a THIEF — P1's Nyn'jah takes
+# P2's weapon, P2's own Nyn'jah takes it straight back — because the second steal
+# must RELEASE the first thief's claim. Without that release both thieves believe
+# they hold it, and the first one to leave play then walks the stale entry and
+# severs the *live* link (it has no way to tell whose claim it is looking at).
+# The claim is released here rather than at the reversion end because only the
+# new steal knows the old one is over: the card never moved out of play, so
+# nothing else fires. Chains of any length collapse to a single claimant by
+# induction — each steal releases exactly its predecessor.
+#
+# The CONTROLLER change, the move into the new controller's row and the
+# control_changed event stay with the caller: the destination row and whether
+# `just_summoned` is set differ per card, while the link bookkeeping does not.
+static func set_borrowed_control(state: GameState, card_id: String,
+		thief_id: String, condition: String = "in_party") -> void:
+	var held := state.get_card(card_id)
+	var thief := state.get_card(thief_id)
+	if not held or not thief:
+		return
+
+	# Release the previous claimant, if any — including the degenerate case of
+	# the same thief re-taking a card it already holds, where the erase below is
+	# undone by the append and the net effect is a condition refresh.
+	if held.stolen_by != "":
+		var prev := state.get_card(held.stolen_by)
+		if prev:
+			prev.stolen_ids.erase(card_id)
+
+	held.stolen_by = thief_id
+	held.stolen_condition = condition
+	if card_id not in thief.stolen_ids:
+		thief.stolen_ids.append(card_id)
+
+
 # Re-check the borrowed-control links touching `card` after it moved.
 # Two directions, both settled here so no caller has to know about either:
 #   • `card` is a THIEF — every card it holds reverts to its owner unless the

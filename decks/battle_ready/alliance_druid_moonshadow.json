@@ -70,7 +70,7 @@
     },
     {
       "card_def_id": "azeroth_194",
-      "count": 2,
+      "count": 1,
       "_card_name": "Lady Courtney Noel"
     },
     {
@@ -114,9 +114,9 @@
       "_card_name": "Primal Mending"
     },
     {
-      "card_def_id": "dark_portal_195",
-      "count": 3,
-      "_card_name": "Vindicator Enkallus"
+      "card_def_id": "dark_portal_156",
+      "count": 4,
+      "_card_name": "Bretander of the Claw"
     },
     {
       "card_def_id": "azeroth_210",

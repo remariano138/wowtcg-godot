@@ -510,6 +510,13 @@ self-discard. If a discard-synergy card ever appears, generalize
 drop this deviation. Enforcement site: `_resolve_use_ally_power`
 ("discard_opponent" branch) in `game_logic/stack_resolver.gd`.
 
+**Predatory Gloves** (`outland_203`) carries the same deviation on the
+enter-play path — "target opponent discards a card and you draw a card", where
+the printed text names an opponent rather than any player, so in a duel the
+choice is degenerate by construction. Nothing is announced, 706 Untargetable is
+irrelevant, and the trigger can never fizzle. Enforcement site:
+`_fire_enter_play_discard_draw` in `game_logic/stack_resolver.gd`.
+
 ---
 
 ## Vestia Abiectus — the optional return is a direct-call point, not a chain link

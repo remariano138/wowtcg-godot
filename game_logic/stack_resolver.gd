@@ -51,6 +51,14 @@ static func submit_action(state: GameState, action: PendingAction,
 				# card that RESOLVES — or fizzles — keeps it spent: it was played.
 				var ncd_ps := state.players.get(action.source_player) as PlayerState
 				var ncd_spent: int = ncd_ps.next_card_cost_mod if ncd_ps else 0
+				# Magiskull Cuffs' grant is restricted to "your next ABILITY", so a
+				# card of another type must neither benefit from it (GameState's
+				# _next_card_discount makes the same check) nor consume it — the
+				# grant waits for a matching card, or expires with the turn.
+				if ncd_spent != 0 and ncd_ps and ncd_ps.next_card_cost_mod_type != "":
+					var ncd_def := db.get_def(state.get_card(card_id).card_def_id) as CardDef if db else null
+					if not ncd_def or ncd_def.card_type != ncd_ps.next_card_cost_mod_type:
+						ncd_spent = 0
 				# Shield Bash: "You may exhaust one of your Shields RATHER THAN
 				# pay [the] cost." An ALTERNATIVE cost, so it replaces _pay_cost
 				# entirely — and, being an exhaust rather than a destroy, it is
@@ -65,6 +73,8 @@ static func submit_action(state: GameState, action: PendingAction,
 				if ncd_spent != 0 and ncd_ps:
 					ncd_ps.next_card_cost_mod = 0
 					action.params["_next_card_cost_mod"] = ncd_spent
+					action.params["_next_card_cost_mod_type"] = ncd_ps.next_card_cost_mod_type
+					ncd_ps.next_card_cost_mod_type = ""
 					events.append(GameEvent.next_card_discount_spent(
 						action.source_player, card_id, ncd_spent))
 				# Sever the Cord: "As an additional cost to play [this], destroy an
@@ -1591,7 +1601,7 @@ static func _targeted_play_has_legal_target(state: GameState, def: CardDef, db,
 		return _has_two_legal_hero_or_ally_targets(state, db)
 	# Crushing Blow: lit while EITHER pool (armor / weapon) has a candidate.
 	if is_choose_destroy_def(def):
-		return _any_choose_destroy_candidate(state, def, db)
+		return _any_choose_destroy_candidate(state, def, db, player_id)
 	# Cleave: lit while at least one legal ally target exists (a weapon is not
 	# required to ANNOUNCE it — with no Melee weapon it just deals its flat 1).
 	if is_cleave_def(def):
@@ -2465,10 +2475,11 @@ static func _can_play_choose_destroy(state: GameState, def: CardDef,
 
 # Highlight probe: lit while ANY of the card's kinds has a legal candidate
 # anywhere on the board (706-filtered) — dark only when both pools are empty.
-static func _any_choose_destroy_candidate(state: GameState, def: CardDef, db) -> bool:
+static func _any_choose_destroy_candidate(state: GameState, def: CardDef, db,
+		player_id := "") -> bool:
 	for kind in choose_destroy_kinds(def):
 		for cid in get_destroy_kind_candidates(state, db, kind):
-			if _is_legal_target(state, cid, db):
+			if _is_legal_target(state, cid, db, false, player_id):
 				return true
 	return false
 
@@ -3785,7 +3796,7 @@ static func _is_legal_target(state: GameState, target_id: String, db,
 		if card and not card.face_down \
 				and _has_keyword(card, "untargetable", db, state):
 			return false
-	if by_player != "" and target_locked_from(state, target_id, by_player):
+	if by_player != "" and target_locked_from(state, target_id, by_player, db):
 		return false
 	return true
 
@@ -3805,14 +3816,49 @@ static func _is_legal_target(state: GameState, target_id: String, db,
 # The Buff has duration `turns`:1, so the end-of-turn sweep gives "this turn"
 # for free — correct even when the card is played on the opponent's turn, which
 # instant speed makes the common case.
+#
+# Stronghold Gauntlets (azeroth_300) is the AURA flavour of the same lock, and
+# the reason this takes an optional trailing `db`: "your weapons … can't be
+# targeted by opponents" is a continuous modifier on cards OTHER than its
+# source, so there is no Buff to hang on them — it is read live off the TARGET's
+# own controller's hero_row, exactly like the `weapon_atk_bonus` half of the
+# same card. Being live is what makes it cover weapons equipped after the
+# gauntlets and lift the instant they leave play. `db` is optional so a call
+# site without one degrades to the Buff check rather than crashing (the
+# get_strike_cost precedent).
 static func target_locked_from(state: GameState, target_id: String,
-		by_player: String) -> bool:
+		by_player: String, db = null) -> bool:
 	if by_player == "":
 		return false
 	var card := state.get_card(target_id)
 	if not card or card.controller == by_player:
 		return false
-	return card.has_restriction("untargetable_by_opponents")
+	if card.has_restriction("untargetable_by_opponents"):
+		return true
+	return _weapon_targeting_locked(state, target_id, db)
+
+
+# Stronghold Gauntlets' half: is this card a WEAPON whose controller has an
+# in-play `weapon_untargetable_by_opponents` source? Read through effective_def,
+# so a blanked source (Polymorph, 700.3) grants nothing. Armor and an Item are
+# Equipment but are not weapons (rule 303), so neither is protected — and
+# neither is the gauntlets' own controller's HERO, which is not a weapon either.
+static func _weapon_targeting_locked(state: GameState, target_id: String,
+		db) -> bool:
+	if not db:
+		return false
+	var card := state.get_card(target_id)
+	if not card or not _is_weapon_equipment(state, target_id, db):
+		return false
+	for c in state.cards_in_zone(card.controller + "_hero_row"):
+		var a_def: CardDef = state.effective_def(c.instance_id, db)
+		if not a_def or a_def.effects == "":
+			continue
+		for seg in a_def.effects.split("|"):
+			if seg.strip_edges().split(":")[0].strip_edges() \
+					== "weapon_untargetable_by_opponents":
+				return true
+	return false
 
 
 # Chain Lightning (azeroth_106): up to 3 announced targets, in printed order.
@@ -4435,6 +4481,63 @@ static func _resolve_play_equipment(state: GameState,
 					card_id, "heal", heal_amount))
 				break
 
+		# Predatory Gloves: "When Predatory Gloves enters play, target opponent
+		# discards a card and you draw a card."
+		events.append_array(_fire_enter_play_discard_draw(state, card_id, eq_def, db))
+
+	return events
+
+
+# ── Predatory Gloves (outland_203) ───────────────────────────────────────────
+# "When Predatory Gloves enters play, target opponent discards a card and you
+# draw a card."
+#
+# Recipe `on_enter:discard_opponent_draw:DISCARD:DRAW` — Mugger's Belt's payload
+# reached from an ENTER-PLAY trigger instead of from the combat conclusion, so
+# the card pays off the turn it lands and never again, where the belt pays off
+# every time the hero connects.
+#
+# MANDATORY and CHOICELESS, so it resolves INLINE here rather than going on the
+# chain (the Watcher Mal'wi / create_token convention) — nothing is announced,
+# and "target opponent" is auto-chosen because a duel has exactly one, the same
+# deviation Hypnotic Blade's `discard_opponent` already carries. 706 Untargetable
+# is therefore irrelevant and the trigger can never fizzle.
+#
+# The two clauses are joined by "and", NOT by an "if you do" (709.2f): an
+# EMPTY opposing hand makes the discard a no-op and the DRAW still happens, so
+# the card is never dead. The discard reuses the ordinary pending-discard
+# machinery (the Mias the Putrid pattern) and accumulates rather than replacing
+# a count already pending (`_fire_shadow_bolt`'s precedent); the draw goes
+# through GameLogic.draw_one, so the decked rule (410.6b), Brain Freeze's lock
+# (415.9f) and Forbidden Knowledge's replacement all apply to it.
+static func _fire_enter_play_discard_draw(state: GameState, card_id: String,
+		eq_def: CardDef, db) -> Array[GameEvent]:
+	var events: Array[GameEvent] = []
+	if not eq_def:
+		return events
+	var card := state.get_card(card_id)
+	if not card:
+		return events
+	for entry in eq_def.effects.split("|"):
+		var parts := entry.strip_edges().split(":")
+		if parts.size() < 2 or parts[0].strip_edges() != "on_enter":
+			continue
+		if parts[1].strip_edges() != "discard_opponent_draw":
+			continue
+		var n_discard := int(parts[2]) if parts.size() > 2 else 1
+		var n_draw := int(parts[3]) if parts.size() > 3 else 1
+		var discarder := _other_player(state, card.controller)
+		if n_discard > 0 and discarder != "" 				and not state.cards_in_zone(discarder + "_hand").is_empty():
+			if state.pending_discard_player == discarder:
+				state.pending_discard_count += n_discard
+			else:
+				state.pending_discard_player = discarder
+				state.pending_discard_count = n_discard
+			events.append(GameEvent.discard_choice_opened(discarder,
+					state.pending_discard_count, "card_effect"))
+		for _i in range(n_draw):
+			events.append_array(_draw_one(state, card.controller, db))
+		break
 	return events
 
 
@@ -4941,10 +5044,8 @@ static func _resolve_attach(state: GameState, action: PendingAction,
 			and host.controller != card.controller:
 		var mc_old := host.controller
 		host.controller       = card.controller
-		host.stolen_by        = card.instance_id
-		host.stolen_condition = "in_party"
 		host.just_summoned    = true
-		card.stolen_ids.append(target_id)
+		GameLogic.set_borrowed_control(state, target_id, card.instance_id)
 		events.append_array(GameLogic.move_card(
 				state, target_id, card.controller + "_ally_row"))
 		events.append(GameEvent.control_changed(target_id, mc_old, card.controller))
@@ -5572,6 +5673,26 @@ static func _resolve_play_instant(state: GameState,
 								# before every shield and consumes none of them.
 								"unpreventable": _has_effect_flag(
 										def, "damage_unpreventable"),
+								# Shiv: "That damage counts as combat damage."
+								# A bare rider on an ordinary targeted burn, and
+								# the first time a packet created OUTSIDE the
+								# combat conclusion carries the `combat` opt. It
+								# is not a replacement effect and changes neither
+								# the amount nor the type (408.3a still gives it
+								# `melee` from the segment) — it changes only what
+								# the damage COUNTS AS, which is read in exactly
+								# two places and both cut in opposite directions:
+								# the turn log's `is_combat` (so the Poison pair's
+								# "dealt combat damage by your hero this turn"
+								# attach line is satisfied without ever attacking,
+								# which is the card), and the combat-ONLY
+								# prevention shields (Katsin Bloodoath, Kayleitha),
+								# which can now eat a ping they would otherwise
+								# look straight past. 602 is untouched: nothing
+								# here is a combat STEP, so no attacker, no
+								# defender, and no conclusion trigger fires.
+								"combat": _has_effect_flag(
+										def, "counts_as_combat_damage"),
 							}]))
 					"deal_damage_weapon_atk":
 						# Mortal Strike: "Your hero deals X melee damage to target
@@ -5905,6 +6026,10 @@ static func _resolve_play_instant(state: GameState,
 						if ncd_ps3 and ncd_amt != 0:
 							if ncd_amt < ncd_ps3.next_card_cost_mod:
 								ncd_ps3.next_card_cost_mod = ncd_amt
+								# This grant names "your next CARD", so it carries
+								# no type filter and clears any (Magiskull Cuffs')
+								# narrower one it just outbid.
+								ncd_ps3.next_card_cost_mod_type = ""
 							events.append(GameEvent.next_card_discount_gained(
 								action.source_player, ncd_amt))
 					"weapon_atk_this_turn":
@@ -6670,8 +6795,12 @@ static func get_strike_cost(state: GameState, player_id: String, def: CardDef,
 		return -1
 	var cost: int = info.get("strike_cost", 0)
 	var ps := state.players.get(player_id) as PlayerState
+	# Every modifier is summed FIRST and the total floored ONCE. Flooring the
+	# melee discount on its own would let an opposing strike-cost tax (Margaret
+	# Fowl) charge for a strike the sum had already reduced to free: strike 2,
+	# Gorebelly's -3, Fowl's +1 is 0, not 1.
 	if ps and ps.melee_strike_discount > 0 and def.dmg_type.to_lower() == "melee":
-		cost = max(0, cost - ps.melee_strike_discount)
+		cost -= ps.melee_strike_discount
 	cost += _strike_cost_aura(state, player_id, db)
 	return max(0, cost)
 
@@ -7375,7 +7504,11 @@ static func _open_or_apply_next_group(state: GameState, db) -> Array[GameEvent]:
 			var o := _prevention_offer(state, db,
 				p.get("target", ""), int(p.get("amount", 0)), p.get("source", ""),
 				bool(p.get("unpreventable", false))
-					or GameLogic.is_damage_unpreventable(state, db, p.get("source", ""), false))
+					or GameLogic.is_damage_unpreventable(state, db, p.get("source", ""), false),
+				# Shiv: a packet that counts as combat damage must ask the
+				# combat-only shields here too, or the point would be offered for
+				# damage Katsin's or Kayleitha's grant is about to eat whole.
+				bool(p.get("combat", false)))
 			if not o.is_empty():
 				offers.append(o)
 		if offers.is_empty():
@@ -7410,6 +7543,10 @@ static func _apply_packet_group(state: GameState, db,
 		group: Dictionary) -> Array[GameEvent]:
 	var events: Array[GameEvent] = []
 	var recursive: bool = group.get("recursive_destroy", true)
+	# Skorn's watchers must be sampled BEFORE any of this group's packets land —
+	# see collect_skorn_watchers (703.3c). A packet that kills her is exactly the
+	# case the snapshot exists for.
+	var skorn_watchers := collect_skorn_watchers(state, db)
 	for p in group.get("packets", []):
 		var target_id: String = p.get("target", "")
 		var source_id: String = p.get("source", "")
@@ -7424,6 +7561,24 @@ static func _apply_packet_group(state: GameState, db,
 		# silently override Lionheart Helm / Annihilator.
 		if bool(p.get("unpreventable", false)):
 			dd_opts["unpreventable"] = true
+		# Shiv: "That damage counts as combat damage." Only set when TRUE, like
+		# `unpreventable` above — the combat conclusion has its own path, so a
+		# deferred packet is non-combat unless its builder said otherwise.
+		# `target_stealthed` rides along for the same reason it does in combat:
+		# Kayleitha's shield is gated on stealth, which is read through
+		# _has_keyword (the ONE funnel) and which the primitives must not call.
+		# It is asked HERE, at the moment the packet is dealt, so it agrees with
+		# what _prevention_offer suppressed when the group's offers were built.
+		var is_combat_packet := bool(p.get("combat", false))
+		# Trigger key facts, captured BEFORE the packet lands — the victim's zone
+		# and role change the moment it dies (the combat conclusion samples the
+		# same two for the same reason).
+		var t_was_ally := is_combat_packet and _is_ally(state, target_id)
+		var t_was_hero := is_combat_packet and _is_hero(state, target_id)
+		if is_combat_packet:
+			dd_opts["combat"] = true
+			dd_opts["target_stealthed"] = _has_keyword(
+				state.get_card(target_id), "stealth", db, state)
 		var dd_events := GameLogic.deal_damage(
 			state, source_id, target_id, int(p.get("amount", 0)), db, dd_opts)
 		events.append_array(dd_events)
@@ -7453,6 +7608,14 @@ static func _apply_packet_group(state: GameState, db,
 		elif str(p.get("riders", "")) != "" and state.is_in_play(target_id):
 			events.append_array(_apply_damage_riders(
 				state, target_id, source_id, str(p.get("riders", ""))))
+		# Shiv: a packet flagged "counts as combat damage" (408.3b) IS combat
+		# damage, so the hero-sourced conclusion triggers that ask only for
+		# combat damage fire off it too. Fired here, after this packet's own
+		# destruction check, which is the conclusion's own ordering.
+		if is_combat_packet:
+			events.append_array(_fire_flagged_combat_damage_triggers(
+				state, source_id, target_id, t_was_ally, t_was_hero,
+				dd_events, db))
 	_clear_damage_prevention(state)   # 717.2c: excess DEF beyond the packet is wasted
 	# Cold Blood: any ally this group's hero damage landed on is destroyed.
 	events.append_array(_fire_cold_blood(state, db))
@@ -7468,9 +7631,12 @@ static func _apply_packet_group(state: GameState, db,
 	# back at the character it was warding against.
 	events.append_array(_drain_shield_reflects(state, db))
 	# Skorn: any ally this group damaged reflects that amount onto its own
-	# party's hero. Last, so the destroy bookkeeping above is settled first — the
-	# reflect reads the log's snapshot, not the board, so a dead ally still pays.
-	events.append_array(_fire_skorn(state, db))
+	# party's hero. Fired last, so the destroy bookkeeping above is settled
+	# first — neither end of the reflect has to still be on the board, the
+	# victim coming from the log's snapshot and the watchers from the one taken
+	# before the packets landed (703.3c), so a burn that killed Skorn herself
+	# still pays out.
+	events.append_array(_fire_skorn(state, db, skorn_watchers))
 	return events
 
 
@@ -8058,6 +8224,74 @@ static func _resolve_use_ally_power(state: GameState, action: PendingAction,
 			var n: int = int(ap.get("amount", 1))
 			for _i in n:
 				events.append_array(_draw_one(state, card.controller, db))
+		"hero_grant_keyword":
+			# Moonstrider Boots: "(1), [Activate] -> Your hero has stealth this
+			# turn." Warrax's timed keyword grant reached from an EQUIPMENT
+			# activated power instead of from a hero flip, and that is the whole
+			# difference: the Buff is identical (stat "grant_<kw>", duration
+			# turns:1, read by the ONE _has_keyword funnel, so 602.2a's stealth
+			# gate at the top of get_legal_protectors needed no combat code), and
+			# the end-of-turn sweep gives "this turn" for free -- correct even
+			# when used on the OPPONENT's turn.
+			#
+			# Non-targeted and choiceless -- the card names "your hero", which is
+			# always in play -- so nothing is announced, 706 Untargetable is
+			# irrelevant, and it can never fizzle. Per 707.3 the source is not
+			# re-checked either: destroying the boots in the response window does
+			# NOT take the grant back.
+			#
+			# "Your hero" is the LINK's controller (action.source_player, pinned
+			# at announcement), deliberately never re-read off the source card --
+			# an effect belongs to whoever controlled its source when it was
+			# created, so neither a dead source (707.3) nor one that changed
+			# control mid-chain (401.3) may move the grant to another player's
+			# hero.
+			#
+			# The KEYWORD rides the DMG_TYPE slot (field 4) -- the power
+			# grammar's existing string argument -- so no new field was needed
+			# and AMOUNT stays an int for every other power.
+			var hgk_kw: String = str(ap.get("dmg_type", "")).strip_edges()
+			var hgk_ps := state.players.get(action.source_player) as PlayerState
+			var hgk_hero_id: String = hgk_ps.hero_instance_id if hgk_ps else ""
+			var hgk_hero := state.get_card(hgk_hero_id)
+			if hgk_kw != "" and hgk_hero:
+				hgk_hero.active_buffs.append(Buff.make(
+					"hero_grant_" + hgk_kw, hgk_hero_id,
+					"grant_" + hgk_kw, 1, "turns", 1))
+				events.append(GameEvent.keyword_granted(
+					hgk_hero_id, hgk_kw, card_id))
+		"next_ability_cost_mod":
+			# Magiskull Cuffs: "[Activate] -> You pay (1) less to play your next
+			# ability this turn." Nature's Swiftness' one-shot, player-wide,
+			# this-turn discount reached from an [Activate] tap power instead of
+			# from a hand card, and RESTRICTED to Ability cards — so it lives on
+			# the same PlayerState pair (next_card_cost_mod plus the type filter
+			# next_card_cost_mod_type) and is read in the same one choke point,
+			# GameState.get_play_cost, which every cost path already goes through
+			# (affordability gating, payment, refund, the AI's cost math, the
+			# router's preview).
+			#
+			# The TYPE is a filter on BOTH ends: a non-ability play neither
+			# benefits from the grant nor consumes it (see submit_action), so the
+			# grant waits for the next ABILITY or expires with the turn. "Ability"
+			# is the parsed CardDef.card_type, so an INSTANT Ability counts (its
+			# type line parses to Ability) while an ally, equipment or quest never
+			# does.
+			#
+			# The AMOUNT is printed as a positive "pay (1) less" and stored as the
+			# negative delta the discount field holds. Forward-looking like every
+			# grant of this shape: abilities already played this turn are past.
+			# The BEST (largest) discount wins if granted twice; they don't stack,
+			# each grant being about "your next ability". Nothing is announced, so
+			# 706 is irrelevant and the power can never fizzle.
+			var nac_amt: int = -abs(int(ap.get("amount", 1)))
+			var nac_ps := state.players.get(card.controller) as PlayerState
+			if nac_ps and nac_amt != 0:
+				if nac_amt < nac_ps.next_card_cost_mod:
+					nac_ps.next_card_cost_mod = nac_amt
+					nac_ps.next_card_cost_mod_type = "Ability"
+				events.append(GameEvent.next_card_discount_gained(
+					card.controller, nac_amt))
 		"hand_to_deck_draw":
 			# Ilandre Moonspear: "[Activate] → Put your hand on the bottom of
 			# your deck, then draw that many cards." Same effect as Crown of the
@@ -8141,10 +8375,8 @@ static func _resolve_use_ally_power(state: GameState, action: PendingAction,
 				return events   # already ours: nothing to change (a legal, wasted use)
 			var hw_old := hw_ally.controller
 			hw_ally.controller      = hw_thief.controller
-			hw_ally.stolen_by       = card_id
-			hw_ally.stolen_condition = "source_exhausted"
 			hw_ally.just_summoned   = true
-			hw_thief.stolen_ids.append(hw_target)
+			GameLogic.set_borrowed_control(state, hw_target, card_id, "source_exhausted")
 			events.append_array(GameLogic.move_card(
 				state, hw_target, hw_thief.controller + "_ally_row"))
 			events.append(GameEvent.control_changed(hw_target, hw_old, hw_thief.controller))
@@ -10115,6 +10347,11 @@ static func _do_combat_conclusion(state: GameState, db = null) -> Array[GameEven
 	# left to read by the time the trigger fires.
 	var attacker_thorns := state.attachment_reflect_specs(attacker_id, db)
 	var defender_thorns := state.attachment_reflect_specs(defender_id, db)
+	# Skorn: her watchers are sampled here for the same reason, and 703.3c is
+	# explicit about it — a Skorn killed by the very combat damage that triggered
+	# her power still reflects it, her own damage included. See
+	# collect_skorn_watchers.
+	var skorn_watchers := collect_skorn_watchers(state, db)
 
 	# Apply both damage packets first (deal_damage no longer auto-destroys),
 	# then check fatalities on both after — true simultaneity.
@@ -10166,6 +10403,16 @@ static func _do_combat_conclusion(state: GameState, db = null) -> Array[GameEven
 			# "destroyed by <itself>" in the log.
 			var killer := attacker_id if cid == defender_id else defender_id
 			events.append_array(_check_destroyed_trigger(state, cid, killer, db))
+
+	# Skorn: consume the log entries for THIS combat's damage now, while the
+	# pre-damage watcher snapshot is still the right answer (703.3c) and the
+	# destroy bookkeeping above is settled. The packets are deferred at the very
+	# end of the conclusion, not here — a deferred group can open an armor
+	# prevention point, and the choice points below must not have to share one.
+	# Consuming here is also what stops a nested defer_packets (Thorns, Holy
+	# Shield's reflect, Flame Wrath) sweeping these entries with a watcher list
+	# taken after the deaths.
+	var skorn_reflects := collect_skorn_reflects(state, db, skorn_watchers)
 
 	# Green Whelp Armor (rule 305.2 triggered equipment power): when an attacking
 	# ally deals combat damage to the wielder's hero, the wielder MAY pay to bounce
@@ -10334,7 +10581,10 @@ static func _do_combat_conclusion(state: GameState, db = null) -> Array[GameEven
 	# damage to target hero in that ally's party." Off the turn event log, so a
 	# trade reflects BOTH allies' damage — attacker and defender packets have
 	# both landed by now — without either combat role being spelled out here.
-	events.append_array(_fire_skorn(state, db))
+	# The watchers come from the pre-damage snapshot, so a Skorn that died in
+	# this very combat still pays (703.3c / 707.3).
+	if not skorn_reflects.is_empty():
+		events.append_array(defer_packets(state, db, skorn_reflects))
 
 	return events
 
@@ -11326,8 +11576,60 @@ static func _drain_shield_reflects(state: GameState, db) -> Array[GameEvent]:
 	return defer_packets(state, db, packets)
 
 
-static func _fire_skorn(state: GameState, db) -> Array[GameEvent]:
+# Skorn's watcher snapshot. Rule 703.3 makes a triggered power active while its
+# card is face up in play, and 703.3c is explicit that a power which becomes
+# INACTIVE at the same time as the trigger event it watches for still triggers —
+# so the watchers must be sampled at the moment the damage is DEALT, not after
+# the destruction bookkeeping. Combat damage is simultaneous (603.1) and fatal
+# damage leads to a state-based destruction that happens afterwards, so a Skorn
+# killed by the very hit that triggered her power still reflects it (and "an
+# ally" includes herself, so she reflects her OWN damage too). Per 707.3 the
+# effect is then independent of its source, which is why the reflect packets are
+# built from this snapshot rather than from the board.
+#
+# This is Thorns' rule, for the same reason — see `attacker_thorns` in
+# _do_combat_conclusion.
+static func collect_skorn_watchers(state: GameState, db) -> Array:
+	var watchers: Array = []
 	if db == null:
+		return watchers
+	for pid in state.players:
+		for card in state.cards_in_play(pid):
+			var def := state.effective_def(card.instance_id, db)
+			if not def or def.effects == "":
+				continue
+			for segment in def.effects.split("|"):
+				var parts := segment.strip_edges().split(":")
+				if parts[0].strip_edges() != "ally_damaged_reflect_hero":
+					continue
+				watchers.append({
+					"source": card.instance_id,
+					"dmg_type": parts[1].strip_edges() if parts.size() > 1 else "shadow",
+				})
+	return watchers
+
+
+# `watchers` is collect_skorn_watchers' snapshot, taken before the damage this
+# sweep is reacting to landed (see that function). The VICTIM is read from the
+# turn event log's snapshot for the same reason — by now it may be in a
+# graveyard — so neither end of the reflect needs to still be on the board.
+static func _fire_skorn(state: GameState, db, watchers: Array) -> Array[GameEvent]:
+	var pending := collect_skorn_reflects(state, db, watchers)
+	if pending.is_empty():
+		return []
+	return defer_packets(state, db, pending)
+
+
+# The sweep half of _fire_skorn, split out so a caller can CONSUME the log
+# entries at the right moment (with the right watcher snapshot) and defer the
+# packets later — see _do_combat_conclusion, where other conclusion triggers
+# call defer_packets in between and would otherwise consume the combat-damage
+# entries themselves, with a watcher list taken after the deaths.
+static func collect_skorn_reflects(state: GameState, db, watchers: Array) -> Array:
+	if db == null or watchers.is_empty():
+		# Still advance the cursor: the entries were offered to whatever was in
+		# play at the time, so a Skorn arriving later must not fire on them.
+		state.damage_watch_index = state.turn_events.size()
 		return []
 	var pending: Array = []
 	while state.damage_watch_index < state.turn_events.size():
@@ -11345,27 +11647,14 @@ static func _fire_skorn(state: GameState, db) -> Array[GameEvent]:
 		if not vps or vps.hero_instance_id == "" \
 				or not state.is_in_play(vps.hero_instance_id):
 			continue
-		# Live board scan: every watcher in play RIGHT NOW reacts, so a Skorn that
-		# arrived after an earlier hit this turn doesn't retroactively fire, and
-		# one that has left play doesn't fire at all.
-		for pid in state.players:
-			for card in state.cards_in_play(pid):
-				var def := state.effective_def(card.instance_id, db)
-				if not def or def.effects == "":
-					continue
-				for segment in def.effects.split("|"):
-					var parts := segment.strip_edges().split(":")
-					if parts[0].strip_edges() != "ally_damaged_reflect_hero":
-						continue
-					pending.append({
-						"source": card.instance_id,
-						"target": vps.hero_instance_id,
-						"amount": amount,
-						"dmg_type": parts[1].strip_edges() if parts.size() > 1 else "shadow",
-					})
-	if pending.is_empty():
-		return []
-	return defer_packets(state, db, pending)
+		for w in watchers:
+			pending.append({
+				"source": str(w.get("source", "")),
+				"target": vps.hero_instance_id,
+				"amount": amount,
+				"dmg_type": str(w.get("dmg_type", "shadow")),
+			})
+	return pending
 
 
 # Operation Recombobulation: "When an opposing non-token ally is destroyed this
@@ -11792,6 +12081,57 @@ static func get_recomb_candidates(state: GameState, player_id: String, db) -> Ar
 
 
 # Total combat damage from a deal_damage event list that landed on target_id.
+# ── "Counts as combat damage" outside the combat step (408.3b) ────────────────
+# Rule 408.3b gives a packet a combat damage flag "if the packet was created
+# during combat conclusion, OR if a modifier specifies that it 'counts as combat
+# damage'", and the glossary (Combat Damage, 603.1) says the same: any other
+# damage is not combat damage. So a Shiv packet is combat damage for every
+# purpose, not merely for the turn log and the combat-only shields — and a
+# triggered power whose condition is "when your hero deals combat damage" is one
+# of those purposes.
+#
+# WHICH triggers that covers is decided by what else their text demands, and the
+# split is the whole of this function:
+#   FIRES — the weapon-agnostic, hero-sourced ones: Mugger's Belt (to a hero),
+#           Wraith Scythe (any victim), Devilsaur Leggings and Iceblade Hacker
+#           (to an ally). None names a weapon and none names a combat ROLE, so
+#           a packet dealt outside the combat step satisfies them in full.
+#   DOESN'T — anything naming a weapon (Brain Hacker, The Shatterer, Flame
+#           Wrath, Thrash Blade, Anger Management), since the damage is not
+#           dealt "with" a weapon; anything sourced from an ALLY's own power
+#           (Brigg, Zy'lah, Plagueborn Meatwall, Vestia, Maxum, Randipan /
+#           Samuel Grey), the source here being the hero; and Green Whelp
+#           Armor, which needs an ATTACKING ally. Rule 602 is untouched — there
+#           is no attacker, no defender and no conclusion.
+#   NOT MODELLED — Feral Rage, the one trigger keyed on a hero BEING dealt
+#           combat damage. Reaching it would mean opening a pay/decline point
+#           in the middle of a packet group (which may still have armor
+#           prevention points of its own to drain), for the sake of a player
+#           pointing a Shiv at their own bear-form hero.
+#
+# The per-side functions are reused as-is rather than reimplemented: the packet
+# source stands in for the attacker and its target for the defender, and the
+# empty def_events array makes each one's "other direction" branch a no-op, so
+# there is exactly one copy of each trigger's condition.
+static func _fire_flagged_combat_damage_triggers(state: GameState,
+		source_id: String, target_id: String,
+		target_was_ally: bool, target_was_hero: bool,
+		dd_events: Array, db) -> Array[GameEvent]:
+	var events: Array[GameEvent] = []
+	if db == null or not _is_hero(state, source_id):
+		return events
+	var none: Array[GameEvent] = []
+	events.append_array(_fire_hero_combat_dmg_hero_discard_draw(
+		state, source_id, target_id, false, target_was_hero, dd_events, none, db))
+	events.append_array(_fire_hero_combat_dmg_heals_hero(
+		state, source_id, target_id, dd_events, none, db))
+	events.append_array(_fire_hero_combat_dmg_destroys_ally(
+		state, source_id, target_id, false, target_was_ally, dd_events, none, db))
+	events.append_array(_fire_hero_combat_dmg_locks_ally_ready(
+		state, source_id, target_id, false, target_was_ally, dd_events, none, db))
+	return events
+
+
 static func _combat_dmg_landed(dmg_events: Array, target_id: String) -> int:
 	var total := 0
 	for ev in dmg_events:
@@ -14250,6 +14590,8 @@ static func retract_last(state: GameState, player_id: String,
 		var ncd_ps2 := state.players.get(player_id) as PlayerState
 		if ncd_ps2:
 			ncd_ps2.next_card_cost_mod = ncd_back
+			ncd_ps2.next_card_cost_mod_type = String(
+				top.params.get("_next_card_cost_mod_type", ""))
 	# Shield Bash: the Shield was exhausted INSTEAD of paying resources, so
 	# readying it back is the whole refund — the resource loop below must not
 	# also run, or retraction would hand back resources that were never spent.
@@ -15043,8 +15385,7 @@ static func _resolve_choose_enter_play_target_inner(state: GameState,
 			# on deckbuilding restrictions, so that falls out for free.
 			var old_ctrl := eq.controller
 			eq.controller = thief.controller
-			eq.stolen_by  = source_id
-			thief.stolen_ids.append(target_id)
+			GameLogic.set_borrowed_control(state, target_id, source_id)
 			events.append_array(GameLogic.move_card(
 				state, target_id, thief.controller + "_hero_row"))
 			events.append(GameEvent.control_changed(target_id, old_ctrl, thief.controller))
@@ -15569,12 +15910,18 @@ static func _resolve_turn_start_trigger(state: GameState, action: PendingAction,
 		# response window can still pay it. 709.2c: an attachment that left play
 		# in that window (or whose host did — 400.5 takes it along) has nothing
 		# to exhaust and nothing worth paying for, hence the is_in_play guard and
-		# the host re-read. Exhausting an already-exhausted host is a legal
-		# no-op, so the tax still has to be paid on a host that is already tapped.
+		# the host re-read.
+		#
+		# An ALREADY-EXHAUSTED host opens no point at all: exhausting it is a
+		# legal no-op, so the consequence of declining is nothing and paying
+		# would buy nothing — the choice is not a choice. Resolving it as an
+		# automatic decline is the same rules outcome and spares both players a
+		# prompt every single turn the host stays tapped (and it matches what
+		# BaseAI.choose_upkeep already answered here).
 		"attached_exhaust_each_turn_unless_pay":
 			if source and state.is_in_play(source_id) and source.attached_to != "":
 				var cp_host := state.get_card(source.attached_to)
-				if cp_host and state.is_in_play(cp_host.instance_id):
+				if cp_host and state.is_in_play(cp_host.instance_id) and not cp_host.is_exhausted:
 					var cp_cost := int(args[0]) if args.size() > 0 else 0
 					var cp_payer := cp_host.controller
 					if state.get_available_resources(cp_payer) < cp_cost:

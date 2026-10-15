@@ -22,6 +22,10 @@ const SOUND_SETS := {
 		"res://assets/sword_sounds/SwordSwingA2.ogg",
 		"res://assets/sword_sounds/SwordSwingA3.ogg",
 	],
+	"equipment_destroyed": [
+		"res://assets/sword_sounds/SwordDropOnWoodA1.ogg",
+		"res://assets/sword_sounds/SwordDropOnWoodA2.ogg",
+	],
 }
 
 var _players: Array[AudioStreamPlayer] = []

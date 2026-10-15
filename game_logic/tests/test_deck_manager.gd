@@ -36,6 +36,9 @@ func _ready() -> void:
 	_test_gift_of_the_elven_magi_recipe()
 	_test_the_shatterer_recipe()
 	_test_muggers_belt_recipe()
+	_test_magiskull_cuffs_recipe()
+	_test_moonstrider_boots_recipe()
+	_test_predatory_gloves_recipe()
 	_test_flame_wrath_recipe()
 	_test_graccus_recipe()
 	_test_hammer_of_justice_recipe()
@@ -82,6 +85,9 @@ func _ready() -> void:
 	_test_forbidden_knowledge_recipe()
 	_test_kayleitha_recipe()
 	_test_curse_of_agony_recipe()
+	_test_stronghold_gauntlets_recipe()
+	_test_shiv_recipe()
+	_test_timeslicer_recipe()
 
 	print("\n=== %d passed, %d failed ===" % [_pass, _fail])
 	get_tree().quit(0 if _fail == 0 else 1)
@@ -439,6 +445,27 @@ func _test_holy_light_recipe() -> void:
 # to fail on. The STRIKE COST is pinned beside it because it is the other number
 # a weapon row gets wrong silently (the type-line "Melee (1)" is slot
 # uniqueness, NOT the bottom-right strike circle).
+# Timeslicer is PURE CSV — wielding:dual_wield is read live off the hero row,
+# so a typo in it leaves a silent vanilla 1-ATK dagger with nothing to fail on.
+func _test_timeslicer_recipe() -> void:
+	var db := _make_db()
+	var ts := db.get_def("outland_225") as CardDef
+	_check(ts != null, "outland_225 (Timeslicer) resolves in the database")
+	if ts == null:
+		return
+	_check(ts.card_type == "Equipment", "Timeslicer is Equipment")
+	_check(ts.cost == 3 and ts.printed_atk == 1, "...costs 3, 1 printed ATK")
+	_check(ts.dmg_type == "Melee" and ts.card_subtype == "Dagger",
+		"...a Melee Dagger")
+	var segs := ts.effects.split("|")
+	_check("equipment:melee_weapon:0" in segs, "...melee_weapon slot, DEF 0")
+	_check("strike_cost:0" in segs, "...strike cost 0 — free to swing")
+	_check("wielding:dual_wield" in segs,
+		"...carries wielding:dual_wield (the whole card)")
+	_check(not ts.effects.contains("two_handed"),
+		"...and is NOT two_handed — it must cost one hand to be its own second weapon")
+
+
 func _test_barman_shanker_recipe() -> void:
 	var db := _make_db()
 	var bs := db.get_def("azeroth_315") as CardDef
@@ -1319,6 +1346,39 @@ func _test_muggers_belt_recipe() -> void:
 		"…and is Rogue-restricted (100.2a)")
 
 
+func _test_magiskull_cuffs_recipe() -> void:
+	var db := _make_db()
+	var mc := db.get_def("dark_portal_255") as CardDef
+	_check(mc != null, "dark_portal_255 (Magiskull Cuffs) resolves in the database")
+	if mc == null:
+		return
+	var segs := Array(mc.effects.split("|"))
+	_check(mc.card_type == "Equipment", "Magiskull Cuffs is Equipment (304)")
+	_check(mc.cost == 3, "…costing 3")
+	# Wrist is a new slot string; capacity defaults to 1, which is what the type
+	# line prints. DEF 0 blocks nothing on its own, so the power is the card.
+	_check(segs.has("equipment:wrist:0"), "…in the Wrist slot at DEF 0")
+	# The power is the whole card and is pure CSV on the data side — a typo in
+	# the effect key leaves a 3-cost do-nothing with nothing to fail on, and a
+	# wrong amount is just as silent.
+	_check(segs.has("activated_power:0:next_ability_cost_mod:1"),
+		"…with a free [Activate] power granting a (1) ability discount")
+	# No no_activate token: the printed cost DOES carry the tap symbol, so the
+	# cuffs exhaust and the discount is once per ready. Losing that token would
+	# make it free and repeatable every window.
+	var has_no_activate := false
+	var has_strike := false
+	for seg in segs:
+		if String(seg).contains("no_activate"):
+			has_no_activate = true
+		if String(seg).begins_with("strike_cost:"):
+			has_strike = true
+	_check(not has_no_activate, "…keeping the [Activate] tap symbol (no no_activate)")
+	_check(not has_strike, "…and is armor, not a weapon: no strike_cost")
+	_check(mc.has_class("Mage") and mc.has_class("Priest") and mc.has_class("Warlock"),
+		"…restricted to Mage / Priest / Warlock (100.2a)")
+
+
 func _test_flame_wrath_recipe() -> void:
 	var db := _make_db()
 	var fw := db.get_def("azeroth_321") as CardDef
@@ -1937,6 +1997,42 @@ func _test_deathdealer_breastplate_recipe() -> void:
 			"…and Eye of Rend sits in a DIFFERENT slot, so the two coexist")
 
 
+func _test_stronghold_gauntlets_recipe() -> void:
+	# Half the card is pure CSV (Eye of Rend's aura) and the other half is a bare
+	# flag with no argument, which is the one that fails SILENTLY: a mistyped
+	# `weapon_untargetable_by_opponents` leaves a 3-cost DEF 1 glove that boosts
+	# ATK and protects nothing, with no symptom to fail on.
+	var db := _make_db()
+	var sg := db.get_def("azeroth_300") as CardDef
+	_check(sg != null, "azeroth_300 (Stronghold Gauntlets) resolves in the database")
+	if sg == null:
+		return
+	_check(sg.card_type == "Equipment" and sg.cost == 3,
+		"Stronghold Gauntlets is a 3-cost Equipment")
+	var info: Dictionary = StackResolver._equipment_info(sg)
+	_check(info.get("slot", "") == "hands",
+		"…in the HANDS slot, which it shares with Edgemaster's Handguards")
+	_check(int(info.get("def", -1)) == 1, "…with DEF 1")
+	_check(int(info.get("capacity", 0)) == 1, "…Hands (1), the default capacity")
+	# Armor, not an Off-Hand or a weapon, so it costs no hands (406) and
+	# coexists with a Two-Handed weapon.
+	_check(StackResolver.equipment_hand_cost(sg) == 0, "…costing 0 hands")
+	_check(StackResolver._effect_flag_arg(sg, "weapon_atk_bonus") == "1",
+		"…granting +1 ATK — the argument a typo would silently blank")
+	_check(StackResolver._has_effect_flag(sg, "weapon_untargetable_by_opponents"),
+		"…and the scoped targeting lock, the half that fails silently")
+	# NOT the Untargetable keyword: that one is absolute and would block the
+	# controller's own Windfury Weapon / Rockbiter Weapon attachments too.
+	_check(not ("untargetable" in sg.keywords),
+		"…and NOT the absolute Untargetable keyword")
+	_check(sg.card_subtype == "Plate", "…printed Armor - Plate")
+	_check(sg.rarity == "Epic", "…Epic (purple set symbol)")
+	for cls in ["Paladin", "Warrior"]:
+		_check(sg.has_class(cls), "…legal for %s" % cls)
+	for cls in ["Druid", "Hunter", "Mage", "Priest", "Rogue", "Shaman", "Warlock"]:
+		_check(not sg.has_class(cls), "…NOT legal for %s" % cls)
+
+
 func _test_herods_shoulder_recipe() -> void:
 	# Pure CSV on the new on_enter:search_deck_to_top key — a typo in the
 	# CARD_TYPE argument would silently leave an enter-play trigger that opens
@@ -2262,3 +2358,95 @@ func _test_kayleitha_recipe() -> void:
 	# would quietly gut the card.
 	_check(not ("require_turn_player" in segments),
 		"...with no turn restriction — it is flipped on the OPPONENT's turn")
+
+
+# Shiv (dark_portal_87): "Your hero deals 1 melee damage to target hero or ally.
+# That damage counts as combat damage."
+#
+# Pinned against the REAL database because the second sentence is a BARE rider:
+# a typo leaves a perfectly working 1-damage ping that quietly stops being
+# combat damage, so the Poison pair simply never finds a host and nothing fails.
+# The SORCERY speed is pinned in the other direction, as for Holy Light: the
+# printed type line really does say "Ability", so "fixing" it to Instant would
+# turn a main-phase setup card into a combat trick it is not.
+func _test_shiv_recipe() -> void:
+	var db := _make_db()
+	var shiv := db.get_def("dark_portal_87") as CardDef
+	_check(shiv != null, "dark_portal_87 (Shiv) resolves")
+	if shiv == null:
+		return
+	_check(shiv.cost == 1, "Shiv costs 1")
+	_check(shiv.card_type == "Ability" and not shiv.is_instant,
+		"...is a plain (sorcery-speed) Ability, NOT an Instant")
+	_check("Combo" in shiv.tags, "...carries the Combo tag (Premeditation/Eviscerate)")
+	_check(shiv.has_class("Rogue"), "...is a Rogue card")
+	var segs := shiv.effects.split("|")
+	_check("deal_damage_to_target:1:melee" in segs,
+		"...deals 1 MELEE damage to a target")
+	_check("counts_as_combat_damage" in segs,
+		"...and carries the counts_as_combat_damage rider")
+
+
+# Moonstrider Boots (outland_201) — "(1), [Activate] -> Your hero has stealth
+# this turn." The grant is Warrax's `hero_grant_keyword` Buff reached from an
+# equipment power, so the KEYWORD rides the DMG_TYPE slot (field 4) and a typo
+# there is COMPLETELY SILENT: the arm grants nothing and the boots are a vanilla
+# 2-cost DEF 1 with nothing to fail on. Pin it against the real database.
+
+func _test_predatory_gloves_recipe() -> void:
+	var db := _make_db()
+	var pg := db.get_def("outland_203") as CardDef
+	_check(pg != null, "outland_203 (Predatory Gloves) resolves in the database")
+	if pg == null:
+		return
+	var segs := Array(pg.effects.split("|"))
+	_check(pg.card_type == "Equipment", "Predatory Gloves is Equipment (304)")
+	_check(pg.cost == 3, "…costing 3")
+	_check(segs.has("equipment:hands:1"),
+		"…in the Hands slot at DEF 1 — the same slot as Edgemaster's Handguards / Stronghold Gauntlets")
+	# The whole card. The trigger key fails SILENTLY if mistyped: the gloves
+	# would still enter play as a vanilla DEF 1 armor with nothing to fail on.
+	_check(segs.has("on_enter:discard_opponent_draw:1:1"),
+		"…with the enter-play 'opponent discards 1, you draw 1' trigger")
+	var has_strike := false
+	for seg in segs:
+		if String(seg).begins_with("strike_cost:"):
+			has_strike = true
+	_check(not has_strike, "…and is armor, not a weapon: no strike_cost")
+	_check(pg.has_class("Druid") and pg.has_class("Rogue"),
+		"…restricted to Druid / Rogue (100.2a)")
+
+func _test_moonstrider_boots_recipe() -> void:
+	var db := _make_db()
+	var mb := db.get_def("outland_201") as CardDef
+	_check(mb != null, "outland_201 (Moonstrider Boots) resolves in the database")
+	if mb == null:
+		return
+	var segs := Array(mb.effects.split("|"))
+	_check(mb.card_type == "Equipment", "Moonstrider Boots is Equipment (304)")
+	_check(mb.cost == 2, "…costing 2")
+	_check(segs.has("equipment:feet:1"),
+		"…in the Feet slot at DEF 1 — the same slot as Pads of the Dread Wolf")
+	_check(segs.has("activated_power:1:hero_grant_keyword:0:stealth"),
+		"…with a (1) [Activate] power granting the hero STEALTH this turn")
+	# No no_activate: the printed cost carries the tap symbol, so the boots
+	# exhaust and the grant is once per ready. Losing that token would make it
+	# free and repeatable at every priority window.
+	var has_no_activate := false
+	var has_strike := false
+	var has_break := false
+	for seg in segs:
+		if String(seg).contains("no_activate"):
+			has_no_activate = true
+		if String(seg).begins_with("strike_cost:"):
+			has_strike = true
+		if String(seg).strip_edges() == "destroy_self_on_hero_damage":
+			has_break = true
+	_check(not has_no_activate, "…keeping the [Activate] tap symbol (no no_activate)")
+	_check(not has_strike, "…and is armor, not a weapon: no strike_cost")
+	# THE CARD: unlike Stealth (azeroth_103) there is NO break clause, so
+	# connecting with the hero costs nothing and the boots come back next ready.
+	# A stray flag here would quietly turn them into a one-shot.
+	_check(not has_break, "…and has NO destroy_self_on_hero_damage break clause")
+	_check(mb.has_class("Druid") and mb.has_class("Rogue"),
+		"…restricted to Druid / Rogue (100.2a)")

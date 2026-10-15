@@ -36,6 +36,8 @@ func _ready() -> void:
 		_test_goldenmoon_leaves_play,
 		_test_mooncloth_robe_power,
 		_test_mooncloth_robe_hero_exhausted,
+		_test_predatory_gloves,
+		_test_predatory_gloves_empty_hand_still_draws,
 		_test_herods_shoulder_finds_weapon,
 		_test_herods_shoulder_no_weapon_still_shuffles,
 		_test_herods_shoulder_decline_and_ai,
@@ -48,6 +50,7 @@ func _ready() -> void:
 		_test_dual_wield_uniqueness,
 		_test_dual_wield_second_strike,
 		_test_dual_wield_atk_stacking,
+		_test_timeslicer,
 		_test_immovable_unstoppable_scope,
 		_test_ai_immovable_unstoppable,
 		_test_trinket_slot_capacity_two,
@@ -387,12 +390,16 @@ func _ready() -> void:
 		_test_eye_of_rend_weapon_atk_aura,
 		_test_eye_of_rend_stacking_and_kris_free_strike,
 		_test_deathdealer_breastplate,
+		_test_stronghold_gauntlets,
 		_test_weapon_defend_strike,
 		_test_margaret_fowl_strike_cost_aura,
 		_test_edgemasters_handguards,
 		_test_elemental_focus_cost_aura,
 		_test_diplomacy_ally_cost_aura,
 		_test_natures_swiftness_discount,
+		_test_magiskull_cuffs,
+		_test_moonstrider_boots,
+		_test_moonstrider_boots_scope,
 		_test_natures_swiftness_ai_gate,
 		_test_heroic_strike_weapon_bonus,
 		_test_lightning_storm_divided_damage,
@@ -404,6 +411,7 @@ func _ready() -> void:
 		_test_bestial_wrath_targeting_and_ai,
 		_test_skorn_reflects_ally_damage,
 		_test_skorn_combat_scope_and_gates,
+		_test_skorn_killed_by_the_damage_still_reflects,
 		_test_circle_of_life_replaces_destroyed_ally,
 		_test_circle_of_life_is_symmetric_and_optional,
 		_test_circle_of_life_scope_and_copies,
@@ -603,6 +611,7 @@ func _ready() -> void:
 		_test_karkas_self_bounce_decline_and_fizzle,
 		_test_nynjah_steals_equipment,
 		_test_nynjah_control_reverts,
+		_test_borrowed_control_restealing,
 		_test_nynjah_targeting_and_slot_conflict,
 		_test_uniqueness_is_state_based,
 		_test_mya_creates_token,
@@ -627,6 +636,9 @@ func _ready() -> void:
 		_test_intercept,
 		_test_intercept_scope,
 		_test_ai_intercept,
+		_test_shiv_counts_as_combat_damage,
+		_test_shiv_combat_shields,
+		_test_shiv_fires_conclusion_triggers,
 		_test_poison_attach_condition,
 		_test_deadly_poison,
 		_test_crippling_poison,
@@ -3269,6 +3281,72 @@ func _test_mooncloth_robe_power() -> void:
 		"mr-h: robe power not reusable while exhausted")
 
 
+# ── Predatory Gloves (outland_203) ───────────────────────────────────────────
+
+func _gloves_db() -> MockDB:
+	var db := MockDB.new()
+	db.hero("p1_hero", 30)
+	db.hero("p2_hero", 30)
+	db.equipment("gloves_def", 3,
+		"equipment:hands:1|on_enter:discard_opponent_draw:1:1", "Leather")
+	db.ally("dud_def", 1, 1, [], 1)
+	return db
+
+
+func _play_gloves(state: GameState, db: MockDB) -> void:
+	var play := PendingAction.make("play_equipment", "p1", {"card_id": "gloves_inst"})
+	StackResolver.submit_action(state, play, db)
+	StackResolver.pass_priority(state, db)
+	StackResolver.pass_priority(state, db)
+
+
+func _test_predatory_gloves() -> void:
+	_buf.append("
+-- Predatory Gloves: enter play → opponent discards, you draw --")
+	var db := _gloves_db()
+	var state := _base_state(db, "p1_hero", "p2_hero")
+	_add_resources(state, "p1", 3)
+	state.players["p1"].resource_placed_this_turn = true
+	_add_card_to_hand(state, "gloves_inst", "gloves_def", "p1")
+	_add_card_to_hand(state, "victim_inst", "dud_def", "p2")
+	_add_card_to_deck(state, "draw_inst", "dud_def", "p1")
+
+	_play_gloves(state, db)
+
+	eq(state.get_card("gloves_inst").zone_id, "p1_hero_row",
+		"pg-a: the gloves enter the hero row")
+	eq(state.pending_discard_player, "p2",
+		"pg-b: 'target opponent' is auto-chosen — the duel's only opponent discards")
+	eq(state.pending_discard_count, 1, "pg-c: one card")
+	eq(state.get_card("draw_inst").zone_id, "p1_hand",
+		"pg-d: the controller drew — the draw is NOT gated on the discard")
+
+	# The ordinary pending-discard point (the Mias pattern) — like Mugger's Belt
+	# it resolves inline and does NOT hard-block priority.
+	StackResolver.choose_discard(state, "victim_inst", db)
+	eq(state.get_card("victim_inst").zone_id, "p2_graveyard", "pg-f: the card is discarded")
+	eq(state.pending_discard_player, "", "pg-g: choice closed")
+
+
+func _test_predatory_gloves_empty_hand_still_draws() -> void:
+	_buf.append("
+-- Predatory Gloves: empty opposing hand is a no-op, the draw still happens --")
+	var db := _gloves_db()
+	var state := _base_state(db, "p1_hero", "p2_hero")
+	_add_resources(state, "p1", 3)
+	state.players["p1"].resource_placed_this_turn = true
+	_add_card_to_hand(state, "gloves_inst", "gloves_def", "p1")
+	_add_card_to_deck(state, "draw_inst", "dud_def", "p1")
+	# p2 holds nothing.
+
+	_play_gloves(state, db)
+
+	eq(state.pending_discard_player, "",
+		"pg-h: no discard point opens against an empty hand")
+	eq(state.get_card("draw_inst").zone_id, "p1_hand",
+		"pg-i: the clauses are joined by 'and', not 'if you do' — the draw still happens")
+
+
 func _herod_db() -> MockDB:
 	var db := MockDB.new()
 	db.hero("p1_hero", 30)
@@ -3918,6 +3996,66 @@ func _test_dual_wield_second_strike() -> void:
 	solo.combat_struck_weapons["p1_hero"] = ["sword3"]
 	eq(StackResolver.get_strikeable_weapons(solo, "p1", "p1_hero", db).size(), 0,
 		"ds-f: one weapon per combat without a wielding keyword")
+
+
+# Timeslicer (outland_225) — the dual wield grant printed on a WEAPON rather
+# than on an ongoing Ability. Pure CSV, so what is worth pinning is the
+# self-reference: the dagger occupies one of the two Melee slots its own grant
+# opens, and it costs a hand like any other one-hander.
+func _test_timeslicer() -> void:
+	_buf.append("
+-- Timeslicer: a weapon that grants its own dual wield --")
+	var db := _wield_db()
+	# 3-cost 1 ATK / strike 0 Dagger, Melee (1), granting dual wield.
+	db.weapon("outland_225", 3, 1, 0, "Melee", "melee_weapon", "wielding:dual_wield")
+
+	eq(StackResolver.equipment_hand_cost(db.get_def("outland_225")), 1,
+		"ts-a: it is a one-hander like any other 1H Melee weapon")
+
+	# It raises its OWN controller's caps, from inside the hero row.
+	var st := _base_state(db, "p1_hero", "p2_hero")
+	_put_in_hero_row(st, "ts", "outland_225", "p1")
+	eq(int(StackResolver.get_wielding_limits(st, "p1", db).get("melee_capacity", 0)), 2,
+		"ts-b: the grant is live off the weapon in play")
+	eq(int(StackResolver.get_wielding_limits(st, "p2", db).get("melee_capacity", 0)), 1,
+		"ts-b2: controller-scoped — the opponent is unaffected")
+
+	# Self-enabling: it fills one of the two Melee slots it just opened.
+	_put_in_hero_row(st, "sword", "sword_def", "p1")
+	eq(_wield_ids(st, db).size(), 0, "ts-c: Timeslicer + a 1H Melee weapon is legal")
+
+	# ...and two is still the cap, so a third Melee weapon violates.
+	_put_in_hero_row(st, "dagger", "dagger_def", "p1")
+	eq(_wield_ids(st, db).size(), 3, "ts-c2: a third Melee weapon violates Melee (2)")
+
+	# It does not lift the hands cap any more than Dual Wield does.
+	var mixed := _base_state(db, "p1_hero", "p2_hero")
+	_put_in_hero_row(mixed, "ts2", "outland_225", "p1")
+	_put_in_hero_row(mixed, "maul", "maul_def", "p1")
+	eq(_wield_ids(mixed, db).size(), 2, "ts-d: Timeslicer + Two-Handed is 3 hands — violation")
+
+	# 406.6: the second strike comes with it, and at strike 0 it is free.
+	var fight := _base_state(db, "p1_hero", "p2_hero")
+	_put_in_hero_row(fight, "ts3", "outland_225", "p1")
+	_put_in_hero_row(fight, "sword3", "sword_def", "p1")   # 3 ATK, strike 1
+	_add_resources(fight, "p1", 1)
+	eq(StackResolver.get_strikeable_weapons(fight, "p1", "p1_hero", db).size(), 2,
+		"ts-e: both weapons are on offer")
+	fight.combat_struck_weapons["p1_hero"] = ["sword3"]
+	var left := StackResolver.get_strikeable_weapons(fight, "p1", "p1_hero", db)
+	eq(left.size(), 1, "ts-e2: a second Melee strike is allowed")
+	ok("ts3" in left, "ts-e3: and it is the weapon that hasn't struck")
+
+	# Strike 0 means it is offered with an empty resource row — nothing else in
+	# the turn ever competes with swinging it.
+	var broke := _base_state(db, "p1_hero", "p2_hero")
+	_put_in_hero_row(broke, "ts4", "outland_225", "p1")
+	eq(StackResolver.get_strikeable_weapons(broke, "p1", "p1_hero", db).size(), 1,
+		"ts-f: strike cost 0 is affordable at zero resources")
+
+	# 303.2b sums every struck weapon into the one conclusion packet.
+	fight.combat_struck_weapons["p1_hero"] = ["sword3", "ts3"]
+	eq(fight.get_atk("p1_hero", db), 4, "ts-g: 3 + 1 = 4 ATK from two struck weapons")
 
 
 # Dual Wield stacks WEAPONS, not hero ATK bonuses. Combat deals ONE packet per
@@ -18186,6 +18324,100 @@ func _test_natures_swiftness_discount() -> void:
 	eq(state.players["p1"].next_card_cost_mod, 0, "ns-f: grant cleared at turn start")
 
 
+func _test_magiskull_cuffs() -> void:
+	_buf.append("
+-- Magiskull Cuffs: next ABILITY costs (1) less this turn --")
+	var db := MockDB.new()
+	db.hero("p1_hero", 30)
+	db.hero("p2_hero", 30)
+	db.equipment("dark_portal_255", 3,
+		"equipment:wrist:0|activated_power:0:next_ability_cost_mod:1", "Cloth")
+	db.ability("spell_def", 4, "draw:1", "Arcane")
+	db.ability("spell2_def", 4, "draw:1", "Arcane")
+	db.ally("body_def", 2, 2, [], 4)
+
+	var state := _base_state(db, "p1_hero", "p2_hero")
+	_add_card_to_hand(state, "cuffs", "dark_portal_255", "p1")
+	_add_card_to_hand(state, "spell", "spell_def", "p1")
+	_add_card_to_hand(state, "spell2", "spell2_def", "p1")
+	_add_card_to_hand(state, "body", "body_def", "p1")
+	_add_card_to_hand(state, "opp_spell", "spell_def", "p2")
+	_add_resources(state, "p1", 12)
+	_add_resources(state, "p2", 12)
+	_stock_deck(state, "p1", "body_def", 6)
+
+	# mc-a: the cuffs enter the hero row like any equipment.
+	StackResolver.submit_action(state, PendingAction.make("play_equipment", "p1",
+		{"card_id": "cuffs"}), db)
+	StackResolver.pass_priority(state, db)
+	StackResolver.pass_priority(state, db)
+	eq(state.get_card("cuffs").zone_id, "p1_hero_row", "mc-a: cuffs in the hero row")
+	eq(state.get_play_cost("spell", db), 4, "mc-a2: no grant yet")
+
+	# mc-b: the power is usable the turn it lands (equipment has no summoning
+	# sickness) and exhausts at announcement, so it is once per ready.
+	StackResolver.submit_action(state, PendingAction.make("use_ally_power", "p1",
+		{"card_id": "cuffs"}), db)
+	ok(state.get_card("cuffs").is_exhausted, "mc-b: [Activate] exhausts at announcement")
+	StackResolver.pass_priority(state, db)
+	StackResolver.pass_priority(state, db)
+	eq(state.players["p1"].next_card_cost_mod, -1, "mc-b2: the grant is live")
+	eq(state.players["p1"].next_card_cost_mod_type, "Ability",
+		"mc-b3: and it is restricted to abilities")
+
+	# mc-c: it shows on abilities only — not on an ally, and never on the opponent.
+	eq(state.get_play_cost("spell", db), 3, "mc-c: 4 -> 3 on an ability")
+	eq(state.get_play_cost("body", db), 4, "mc-c2: an ally pays full price")
+	eq(state.get_play_cost("opp_spell", db), 4, "mc-c3: opponent unaffected")
+
+	# mc-d: playing a NON-ability neither benefits from the grant nor consumes it
+	# — "your next ability" waits for a matching card.
+	var before := state.get_available_resources("p1")
+	StackResolver.submit_action(state, PendingAction.make("play_ally", "p1",
+		{"card_id": "body"}), db)
+	eq(before - state.get_available_resources("p1"), 4, "mc-d: the ally paid full price")
+	StackResolver.pass_priority(state, db)
+	StackResolver.pass_priority(state, db)
+	eq(state.players["p1"].next_card_cost_mod, -1, "mc-d2: the grant survived the ally")
+	eq(state.players["p1"].next_card_cost_mod_type, "Ability", "mc-d3: still typed")
+
+	# mc-e: retracting an ability announcement puts the whole grant back.
+	before = state.get_available_resources("p1")
+	StackResolver.submit_action(state, PendingAction.make("play_ability", "p1",
+		{"card_id": "spell"}), db)
+	eq(before - state.get_available_resources("p1"), 3, "mc-e: paid 3, not 4")
+	eq(state.players["p1"].next_card_cost_mod, 0, "mc-e2: consumed on chain entry")
+	StackResolver.retract_last(state, "p1", db)
+	eq(state.get_available_resources("p1"), before, "mc-e3: retraction refunds exactly 3")
+	eq(state.players["p1"].next_card_cost_mod, -1, "mc-e4: grant restored")
+	eq(state.players["p1"].next_card_cost_mod_type, "Ability", "mc-e5: with its type")
+
+	# mc-f: the next ABILITY spends it; the one after pays full price.
+	StackResolver.submit_action(state, PendingAction.make("play_ability", "p1",
+		{"card_id": "spell"}), db)
+	StackResolver.pass_priority(state, db)
+	StackResolver.pass_priority(state, db)
+	eq(state.players["p1"].next_card_cost_mod, 0, "mc-f: grant spent")
+	eq(state.players["p1"].next_card_cost_mod_type, "", "mc-f2: type cleared with it")
+	eq(state.get_play_cost("spell2", db), 4, "mc-f3: the next ability pays full price")
+
+	# mc-g: once per ready — the cuffs are still exhausted from mc-b, so the
+	# power is illegal until they ready again.
+	ok(not StackResolver.can_submit(state, PendingAction.make("use_ally_power",
+		"p1", {"card_id": "cuffs"}), db),
+		"mc-g: exhausted cuffs can't fire the power again this turn")
+	GameLogic.ready_card(state, "cuffs")
+	StackResolver.submit_action(state, PendingAction.make("use_ally_power", "p1",
+		{"card_id": "cuffs"}), db)
+	StackResolver.pass_priority(state, db)
+	StackResolver.pass_priority(state, db)
+	eq(state.players["p1"].next_card_cost_mod, -1, "mc-g2: granted again once ready")
+	state.phase = "end"
+	_advance_phase(state, db)   # end -> next turn (ready)
+	eq(state.players["p1"].next_card_cost_mod, 0, "mc-g3: grant cleared at turn start")
+	eq(state.players["p1"].next_card_cost_mod_type, "", "mc-g4: and so is its type")
+
+
 func _test_heroic_strike_weapon_bonus() -> void:
 	_buf.append("\n-- Heroic Strike: your weapons have +3 ATK this turn --")
 	var db := MockDB.new()
@@ -18592,6 +18824,23 @@ func _test_strike_gates_and_gorebelly_discount() -> void:
 		"sg-b4: discounted strike cost is 0")
 	ok("gorebelly_def" in BaseAI.productive_attackers(state, "p1", db),
 		"sg-b5: worth attacking with once the discount lands")
+
+	# sg-b6: every modifier is summed and the total floored ONCE. An opposing
+	# strike-cost tax (Margaret Fowl) must not charge for a strike the discount
+	# had already OVERSHOT to free: 2 - 3 + 1 is 0, not 1. (The 3-cost axe is
+	# not the case -- 3 - 3 doesn't overshoot, so it correctly pays the tax.)
+	db.weapon("dagger_def", 5, 1, 2)   # strike cost 2, Melee
+	db.ally("margaret_def", 5, 3, [], 4, "strike_cost_mod:-1:1")
+	var fowl := CardInstance.create("fowl", "margaret_def", "p2", "p2_ally_row")
+	state.cards["fowl"] = fowl
+	state.zones["p2_ally_row"].card_ids.append("fowl")
+	eq(StackResolver.get_strike_cost(state, "p1", db.get_def("dagger_def"), db), 0,
+		"sg-b6: opposing tax can't un-free an over-discounted strike")
+	eq(StackResolver.get_strike_cost(state, "p1", db.get_def("bigaxe_def"), db), 1,
+		"sg-b7: a discount that doesn't overshoot still pays the tax")
+	GameLogic.destroy_card(state, "fowl")
+	eq(StackResolver.get_strike_cost(state, "p1", db.get_def("bigaxe_def"), db), 0,
+		"sg-b8: tax gone -> 0 again")
 
 	# Attack and strike for free.
 	StackResolver.submit_action(state, PendingAction.make("propose_combat", "p1",
@@ -29508,6 +29757,240 @@ func _test_ai_waylay() -> void:
 # Three clauses, each tested below: COMBAT damage (an ability doesn't open a
 # target), by YOUR HERO (an ally of ours doesn't), and THIS TURN (free -- the
 # log is cleared at turn start).
+
+# ---------------------------------------------------------------------------
+# Shiv (dark_portal_87, 1, Ability - Combat Combo, Rogue)
+#   "Your hero deals 1 melee damage to target hero or ally. That damage counts
+#    as combat damage."
+#   deal_damage_to_target:1:melee|counts_as_combat_damage
+#
+# The first packet created OUTSIDE the combat conclusion that carries the
+# `combat` opt. It is not a replacement effect: the amount and the type are
+# untouched, only what the damage COUNTS AS changes - and that is read in
+# exactly two places, which this pair covers in turn.
+# ---------------------------------------------------------------------------
+
+# (1) The turn log. `is_combat` on the damage_dealt entry is what the Poison
+# pair's attach line asks about, so Shiv opens a Poison host without the hero
+# ever attacking - which is the whole card. The control is the same 1 melee
+# from the same hero WITHOUT the rider, which opens nothing.
+func _test_shiv_counts_as_combat_damage() -> void:
+	_buf.append("\n-- Shiv: 1 melee that counts as combat damage --")
+	var db := MockDB.new()
+	db.hero("p1_hero", 30)
+	db.hero("p2_hero", 30)
+	db.ability("shiv_def", 1, "deal_damage_to_target:1:melee|counts_as_combat_damage")
+	db.ability("zap_def", 1, "deal_damage_to_target:1:melee")
+	db.instant("deadly_def", 1,
+		"ongoing|attach:hero_or_ally|attach_target_combat_damaged_by_hero"
+		+ "|attached_damage_turn_start:2:nature")
+	db.ally("bear_def", 2, 6)
+
+	var st := _base_state(db, "p1_hero", "p2_hero")
+	_add_resources(st, "p1", 6)
+	var theirs := _add_ally(st, "theirs", "bear_def", "p2")
+	theirs.just_summoned = false
+	var other := _add_ally(st, "other", "bear_def", "p2")
+	other.just_summoned = false
+	_add_hand_card(st, "shiv", "shiv_def", "p1")
+	_add_hand_card(st, "zap", "zap_def", "p1")
+	_add_hand_card(st, "poison", "deadly_def", "p1")
+
+	# Control first: plain melee damage from the same hero is NOT combat damage.
+	StackResolver.submit_action(st, PendingAction.make("play_ability", "p1",
+		{"card_id": "zap", "target_id": "other"}), db)
+	StackResolver.pass_priority(st, db)
+	StackResolver.pass_priority(st, db)
+	eq(st.get_card("other").damage_taken, 1, "sv-a: the control spell dealt 1")
+	ok(not StackResolver.combat_damaged_by_hero_this_turn(st, "p1", "other"),
+		"sv-b: ...but without the rider it is not COMBAT damage")
+
+	st.priority_player = "p1"
+	StackResolver.submit_action(st, PendingAction.make("play_ability", "p1",
+		{"card_id": "shiv", "target_id": "theirs"}), db)
+	StackResolver.pass_priority(st, db)
+	StackResolver.pass_priority(st, db)
+	eq(st.get_card("theirs").damage_taken, 1, "sv-c: Shiv dealt its 1 damage")
+	ok(StackResolver.combat_damaged_by_hero_this_turn(st, "p1", "theirs"),
+		"sv-d: ...and it counts as combat damage from our hero")
+
+	# The payoff: a Poison may now attach, with no attack having happened.
+	ok(StackResolver.can_submit(st, PendingAction.make("play_ability", "p1",
+			{"card_id": "poison", "target_id": "theirs"}), db),
+		"sv-e: the Poison attach is legal on the Shivved character")
+	ok(not StackResolver.can_submit(st, PendingAction.make("play_ability", "p1",
+			{"card_id": "poison", "target_id": "other"}), db),
+		"sv-f: ...and only on that one - the control target is still no host")
+
+	# No combat STEP happened: nothing is attacking, nothing exhausted.
+	eq(st.combat_attacker, "", "sv-g: no attacker - this is not a combat step")
+	ok(not st.get_card("p1_hero").is_exhausted, "sv-h: our hero never exhausted")
+
+
+# (3) The hero-sourced conclusion triggers. 408.3b makes the packet combat
+# damage for EVERY purpose, so a trigger whose condition is only "when your hero
+# deals combat damage" fires off a Shiv with no combat step at all. What must
+# NOT fire is anything naming a weapon (the damage isn't dealt "with" one) or an
+# ATTACKING ally, and rule 602 stays untouched: no attacker, no exhaust.
+func _test_shiv_fires_conclusion_triggers() -> void:
+	_buf.append("
+-- Shiv: the weapon-agnostic hero combat-damage triggers fire --")
+	var db := MockDB.new()
+	db.hero("p1_hero", 30)
+	db.hero("p2_hero", 30)
+	db.ability("shiv_def", 1, "deal_damage_to_target:1:melee|counts_as_combat_damage")
+	db.ability("zap_def", 1, "deal_damage_to_target:1:melee")
+	db.equipment("belt_def", 6, "equipment:waist:1|hero_combat_dmg_hero_discard_draw:1:1")
+	db.equipment("scythe_def", 4,
+		"equipment:melee_weapon:0|strike_cost:2|hero_combat_dmg_heals_hero")
+	db.equipment("legs_def", 3, "equipment:legs:1|hero_combat_dmg_destroys_ally")
+	# Named-weapon trigger: Brain Hacker. The damage is dealt with no weapon at
+	# all, so it must stay silent.
+	db.equipment("hacker_def", 4,
+		"equipment:melee_weapon:0|strike_cost:2|hero_combat_dmg_named_weapon_discard:1")
+	db.ally("body_def", 2, 6)
+
+	# ── (a) Mugger's Belt: hero -> HERO. The belt names no weapon and no role.
+	var s1 := _base_state(db, "p1_hero", "p2_hero")
+	_add_resources(s1, "p1", 6)
+	_sh_put(s1, "belt", "belt_def", "p1", "p1_hero_row")
+	_sh_put(s1, "hacker", "hacker_def", "p1", "p1_hero_row")
+	_add_card_to_hand(s1, "h1", "body_def", "p2")
+	_mb_stock_deck(s1, "p1", 2, "body_def")
+	_add_hand_card(s1, "shiv", "shiv_def", "p1")
+	_add_hand_card(s1, "zap", "zap_def", "p1")
+	var hand_before: int = s1.zones["p1_hand"].card_ids.size()
+
+	StackResolver.submit_action(s1, PendingAction.make("play_ability", "p1",
+		{"card_id": "shiv", "target_id": "p2_hero"}), db)
+	StackResolver.pass_priority(s1, db)
+	StackResolver.pass_priority(s1, db)
+	eq(s1.get_card("p2_hero").damage_taken, 1, "svt-a: Shiv landed on their hero")
+	eq(s1.pending_discard_player, "p2", "svt-b: Mugger's Belt fired -- 408.3b")
+	eq(s1.pending_discard_count, 1, "svt-b2: ...exactly one card, once")
+	StackResolver.choose_discard(s1, "h1", db)
+	# -1 for the Shiv that left the hand, +1 for the belt's draw.
+	eq(s1.zones["p1_hand"].card_ids.size(), hand_before,
+		"svt-c: ...and the wielder drew its card")
+	eq(s1.combat_attacker, "", "svt-d: rule 602 untouched -- no attacker")
+	ok(not s1.get_card("p1_hero").is_exhausted, "svt-d2: ...and the hero never exhausted")
+
+	# The control: no rider, no trigger. Brain Hacker sat in the row the whole
+	# time and fired nothing either way -- the damage is dealt with no weapon.
+	s1.priority_player = "p1"
+	StackResolver.submit_action(s1, PendingAction.make("play_ability", "p1",
+		{"card_id": "zap", "target_id": "p2_hero"}), db)
+	StackResolver.pass_priority(s1, db)
+	StackResolver.pass_priority(s1, db)
+	eq(s1.get_card("p2_hero").damage_taken, 2, "svt-e: the control spell landed")
+	eq(s1.pending_discard_player, "",
+		"svt-f: ...without the rider nothing fires, and the named weapon never does")
+
+	# ── (b) Wraith Scythe (any victim) + Devilsaur Leggings (an ally victim).
+	var s2 := _base_state(db, "p1_hero", "p2_hero")
+	_add_resources(s2, "p1", 6)
+	_sh_put(s2, "scythe", "scythe_def", "p1", "p1_hero_row")
+	_sh_put(s2, "legs", "legs_def", "p1", "p1_hero_row")
+	s2.get_hero("p1").damage_taken = 5
+	var theirs := _add_ally(s2, "theirs", "body_def", "p2")
+	theirs.just_summoned = false
+	_add_hand_card(s2, "shiv", "shiv_def", "p1")
+
+	StackResolver.submit_action(s2, PendingAction.make("play_ability", "p1",
+		{"card_id": "shiv", "target_id": "theirs"}), db)
+	StackResolver.pass_priority(s2, db)
+	StackResolver.pass_priority(s2, db)
+	eq(s2.get_hero("p1").damage_taken, 4,
+		"svt-g: Wraith Scythe healed the 1 that was dealt")
+	ok(not s2.is_in_play("theirs"),
+		"svt-h: Devilsaur Leggings destroyed the ally the ping only chipped")
+
+
+# (2) The combat-only prevention shields, which now see a ping they would
+# otherwise look straight past - the cost of the rider. Both halves of each
+# shield must agree: the damage is eaten AND the armor point is never offered,
+# since _prevention_offer is told `is_combat` from the same packet field.
+func _test_shiv_combat_shields() -> void:
+	_buf.append("\n-- Shiv: combat-only shields eat it, and suppress the armor point --")
+	var db := MockDB.new()
+	db.hero("p1_hero", 30)
+	db.hero("p2_hero", 30)
+	db.ability("shiv_def", 1, "deal_damage_to_target:1:melee|counts_as_combat_damage")
+	db.ability("zap_def", 1, "deal_damage_to_target:1:melee")
+	db.ally("grunt_def", 2, 2, [], 2)
+
+	var st := _base_state(db, "p1_hero", "p2_hero")
+	st.turn_player     = "p1"
+	st.priority_player = "p1"
+	_add_resources(st, "p1", 6)
+	var grunt := _add_ally(st, "grunt", "grunt_def", "p2")
+	grunt.just_summoned = false
+	# Katsin's grant, applied directly: "prevent all combat damage dealt to and
+	# dealt by this ally this turn".
+	grunt.active_buffs.append(Buff.make("shiv_shield", "katsin", "prevent_combat_damage", 1, "turns", 1))
+	_add_hand_card(st, "shiv", "shiv_def", "p1")
+	_add_hand_card(st, "zap", "zap_def", "p1")
+
+	StackResolver.submit_action(st, PendingAction.make("play_ability", "p1",
+		{"card_id": "shiv", "target_id": "grunt"}), db)
+	StackResolver.pass_priority(st, db)
+	StackResolver.pass_priority(st, db)
+	eq(st.get_card("grunt").damage_taken, 0,
+		"sv-i: a combat shield eats Shiv - the rider cuts both ways")
+	ok(not StackResolver.combat_damaged_by_hero_this_turn(st, "p1", "grunt"),
+		"sv-j: ...and prevented damage was never dealt, so no Poison host (717.2b)")
+
+	# Control: the same spell without the rider is not combat damage and lands.
+	st.priority_player = "p1"
+	StackResolver.submit_action(st, PendingAction.make("play_ability", "p1",
+		{"card_id": "zap", "target_id": "grunt"}), db)
+	StackResolver.pass_priority(st, db)
+	StackResolver.pass_priority(st, db)
+	eq(st.get_card("grunt").damage_taken, 1,
+		"sv-k: control - without the rider the combat shield looks past it")
+
+	# The armor point must agree with the shield. A stealthed Kayleitha shields
+	# herself against COMBAT damage only, so Shiv at her opens no point and
+	# lands nothing, while the plain ping opens the point as usual.
+	var db2 := MockDB.new()
+	db2.hero("p1_hero", 30)
+	db2.hero("kay_def", 27, 2, "hero_prevent_combat_damage_if_stealthed")
+	db2.ability("shiv_def", 1, "deal_damage_to_target:1:melee|counts_as_combat_damage")
+	db2.ability("zap_def", 1, "deal_damage_to_target:1:melee")
+	db2.equipment("pads_def", 1, PADS_EFFECTS, "Leather")
+
+	var st2 := _base_state(db2, "p1_hero", "kay_def")
+	st2.turn_player     = "p1"
+	st2.priority_player = "p1"
+	_add_resources(st2, "p1", 6)
+	var kay := st2.get_hero("p2")
+	kay.granted_keywords.append("stealth")
+	kay.active_buffs.append(Buff.make("kay_shield", kay.instance_id,
+		"prevent_combat_damage_if_stealthed", 1, "turns", 1))
+	var pads := CardInstance.create("pads_inst", "pads_def", "p2", "p2_hero_row")
+	st2.cards["pads_inst"] = pads
+	st2.zones["p2_hero_row"].card_ids.append("pads_inst")
+	_add_hand_card(st2, "shiv", "shiv_def", "p1")
+	_add_hand_card(st2, "zap", "zap_def", "p1")
+
+	StackResolver.submit_action(st2, PendingAction.make("play_ability", "p1",
+		{"card_id": "shiv", "target_id": kay.instance_id}), db2)
+	StackResolver.pass_priority(st2, db2)
+	StackResolver.pass_priority(st2, db2)
+	eq(st2.pending_prevention_player, "",
+		"sv-l: no armor point - the shield already covers the whole packet")
+	eq(kay.damage_taken, 0, "sv-m: ...and it eats the damage, as it must")
+	ok(not st2.get_card("pads_inst").is_exhausted,
+		"sv-n: ...with the armor still ready, never spent")
+
+	st2.priority_player = "p1"
+	StackResolver.submit_action(st2, PendingAction.make("play_ability", "p1",
+		{"card_id": "zap", "target_id": kay.instance_id}), db2)
+	StackResolver.pass_priority(st2, db2)
+	StackResolver.pass_priority(st2, db2)
+	eq(st2.pending_prevention_player, "p2",
+		"sv-o: control - non-combat damage opens the point as usual")
+
 func _test_poison_attach_condition() -> void:
 	_buf.append("\n-- Poisons: attach only to what your hero combat-damaged --")
 	var db := MockDB.new()
@@ -29732,6 +30215,26 @@ func _test_crippling_poison_scope() -> void:
 	_ready_step(st2, db)
 	eq(st2.pending_upkeep_player, "", "cps-b: unaffordable -- no choice point opens")
 	ok(st2.get_card("host").is_exhausted, "cps-b2: ...the host is simply exhausted")
+
+	# (b2) An ALREADY-EXHAUSTED host opens no point either: the exhaust is a
+	# no-op, so declining costs nothing and paying buys nothing.
+	var st2b := _base_state(db, "p1_hero", "p2_hero")
+	_add_resources(st2b, "p2", 6)
+	var h2b := _add_ally(st2b, "host", "bear_def", "p2")
+	h2b.just_summoned = false
+	h2b.is_exhausted = true
+	var a2b := CardInstance.create("poison", "crippling_def", "p1", "attached")
+	a2b.attached_to = "host"
+	h2b.attachments.append("poison")
+	st2b.cards["poison"] = a2b
+	st2b.zones["attached"].card_ids.append("poison")
+	st2b.turn_player = "p1"               # NOT their ready step -- stays exhausted
+	var res2b: int = st2b.get_available_resources("p2")
+	_ready_step(st2b, db)
+	eq(st2b.pending_upkeep_player, "",
+		"cps-b3: already exhausted -- no choice point opens")
+	eq(st2b.get_available_resources("p2"), res2b,
+		"cps-b4: ...and nothing was paid for nothing")
 
 	# (c) "EACH turn" -- it ticks on the ATTACHMENT controller's turn too.
 	var st3 := _base_state(db, "p1_hero", "p2_hero")
@@ -34235,6 +34738,85 @@ func _test_skorn_combat_scope_and_gates() -> void:
 	eq(s4.get_card("p2_hero").damage_taken, 0,
 		"sk-n: no Skorn in play → no reflect")
 
+# Skorn dying to the damage that triggered her power (703.3 / 703.3c / 707.3).
+#
+# 703.3 makes a triggered power active while its card is face up in play, and
+# 703.3c is explicit that a power which becomes INACTIVE at the same time as the
+# trigger event it watches for still triggers. Combat damage is dealt
+# simultaneously (603.1) and fatal damage leads to a state-based destruction
+# that happens AFTERWARDS, so at the instant the damage is dealt Skorn is still
+# in play and her power is active — her own death does not swallow the reflect,
+# and per 707.3 the effect is then independent of its source.
+#
+# This is why her watchers are SAMPLED before the damage lands
+# (StackResolver.collect_skorn_watchers), exactly as Thorns' grants are. A live
+# board scan after the destruction bookkeeping finds her in the graveyard and
+# silently drops the whole power.
+func _test_skorn_killed_by_the_damage_still_reflects() -> void:
+	_buf.append("\n-- Skorn: dying to the triggering damage still reflects --")
+	var db := _skorn_db()
+
+	# ── (a) COMBAT. Skorn (3/2) attacks a 2/5 tank: she deals 3 and takes 2,
+	# which is lethal on her 2 health. Both allies were dealt damage while she
+	# was in play, so BOTH reflects happen — their hero for the tank's 3, and
+	# OUR hero for the 2 she herself took ("an ally" includes her).
+	var s1 := _base_state(db, "p1_hero", "p2_hero")
+	var skorn := _add_ally(s1, "skorn", "skorn_def", "p1")
+	skorn.just_summoned = false
+	var tank := _add_ally(s1, "tank", "tank_def", "p2")
+	tank.just_summoned = false
+
+	StackResolver.submit_action(s1, PendingAction.make("propose_combat", "p1",
+		{"attacker_id": "skorn", "defender_id": "tank"}), db)
+	for _i in 6:
+		StackResolver.pass_priority(s1, db)
+
+	ok(not s1.is_in_play("skorn"), "sk-o: Skorn died to the retaliation")
+	eq(s1.get_card("tank").damage_taken, 3, "sk-p: the tank took her 3")
+	eq(s1.get_card("p2_hero").damage_taken, 3,
+		"sk-q: the damaged tank still reflected 3 onto its own hero")
+	eq(s1.get_card("p1_hero").damage_taken, 2,
+		"sk-r: her OWN damage reflected onto her own hero as she died")
+
+	# ── (b) A BURN PACKET. Same rule outside combat: a bolt that kills her is
+	# still damage dealt to an ally while her power was active.
+	var s2 := _base_state(db, "p1_hero", "p2_hero")
+	_add_resources(s2, "p2", 4)
+	_add_ally(s2, "skorn2", "skorn_def", "p1")
+	_add_card_to_hand(s2, "bolt4", "bolt4_def", "p2")
+	s2.turn_player = "p2"
+	s2.priority_player = "p2"
+
+	StackResolver.submit_action(s2, PendingAction.make("play_instant", "p2",
+		{"card_id": "bolt4", "target_id": "skorn2"}), db)
+	StackResolver.pass_priority(s2, db)
+	StackResolver.pass_priority(s2, db)
+
+	ok(not s2.is_in_play("skorn2"), "sk-s: the bolt killed Skorn")
+	# 405.2: 4 was DEALT even though only 2 fit on her body, so 4 is reflected.
+	eq(s2.get_card("p1_hero").damage_taken, 4,
+		"sk-t: a burn that killed her still reflects, overkill in full")
+	eq(s2.get_card("p2_hero").damage_taken, 0,
+		"sk-u: the reflect goes to the DAMAGED ally's own hero, not the caster's")
+
+	# ── (c) The other direction is unchanged: a Skorn that was ALREADY gone when
+	# the damage was dealt reflects nothing (703.3 — the power was inactive).
+	var s3 := _base_state(db, "p1_hero", "p2_hero")
+	_add_resources(s3, "p1", 4)
+	_add_ally(s3, "tank3", "tank_def", "p2")
+	_add_card_to_hand(s3, "bolt3", "bolt1_def", "p1")
+	var dead := _add_ally(s3, "skorn3", "skorn_def", "p1")
+	GameLogic.move_card(s3, "skorn3", "p1_graveyard")
+	ok(dead != null and not s3.is_in_play("skorn3"), "sk-v: Skorn is in the graveyard")
+
+	StackResolver.submit_action(s3, PendingAction.make("play_instant", "p1",
+		{"card_id": "bolt3", "target_id": "tank3"}), db)
+	StackResolver.pass_priority(s3, db)
+	StackResolver.pass_priority(s3, db)
+
+	eq(s3.get_card("p2_hero").damage_taken, 0,
+		"sk-w: a Skorn already out of play when the damage landed reflects nothing")
+
 
 # ══════════════════════════════════════════════════════════════════════════════
 # Bestial Wrath (azeroth_35) — 1, Instant Ability — Beast Mastery Talent, Hunter:
@@ -34683,6 +35265,80 @@ func _test_nynjah_control_reverts() -> void:
 	GameLogic.destroy_card(s2, "krol2")
 	eq(krol2.zone_id, "p2_graveyard", "nynr-f: a destroyed stolen card goes to its OWNER's graveyard")
 	ok(s2.get_card("nynjah2").stolen_ids.is_empty(), "nynr-g: the thief's link is cleared")
+
+
+func _test_borrowed_control_restealing() -> void:
+	_buf.append("
+-- Borrowed control: stealing from a thief releases his claim (401.3) --")
+	var db := MockDB.new()
+	db.hero("p1_hero", 30)
+	db.hero("p2_hero", 30)
+	db.ally("nynjah_def", 3, 3, [], 4, "on_enter:steal_equipment")
+	db.weapon("krol_def", 3, 3, 1)
+
+	var state := _base_state(db, "p1_hero", "p2_hero")
+	_add_resources(state, "p1", 12)
+	_add_resources(state, "p2", 12)
+	_add_card_to_hand(state, "nyn_a", "nynjah_def", "p1")
+	_add_card_to_hand(state, "nyn_b", "nynjah_def", "p2")
+	_add_card_to_hand(state, "nyn_c", "nynjah_def", "p1")
+	# The weapon is OWNED by p2 throughout; only control moves.
+	var krol := CardInstance.create("krol", "krol_def", "p2", "p2_hero_row")
+	state.cards["krol"] = krol
+	state.zones["p2_hero_row"].card_ids.append("krol")
+
+	# Chain of three steals: p1 takes it, p2 takes it back, p1 takes it again.
+	# Each steal must leave EXACTLY ONE claimant, so the two spent thieves hold
+	# nothing and killing either is inert.
+	_steal_with_nynjah(state, db, "nyn_a", "p1", "krol")
+	eq(krol.controller, "p1", "bcr-a: p1's first Nyn'jah has it")
+
+	_steal_with_nynjah(state, db, "nyn_b", "p2", "krol")
+	eq(krol.controller, "p2", "bcr-b: p2 stole it back")
+	eq(krol.stolen_by, "nyn_b", "bcr-c: the link points at the new thief")
+	ok(state.get_card("nyn_a").stolen_ids.is_empty(),
+		"bcr-d: the SUPERSEDED thief's claim was released")
+
+	_steal_with_nynjah(state, db, "nyn_c", "p1", "krol")
+	eq(krol.controller, "p1", "bcr-e: p1 took it a second time")
+	eq(krol.stolen_by, "nyn_c", "bcr-f: link points at the newest thief")
+	ok(state.get_card("nyn_b").stolen_ids.is_empty(),
+		"bcr-g: the middle thief's claim was released too")
+	eq(state.get_card("nyn_c").stolen_ids, ["krol"] as Array[String],
+		"bcr-h: exactly one claimant holds it")
+
+	# Killing a SPENT thief is inert. Before the release existed, its stale entry
+	# severed the live link and handed the weapon home for free — which in a duel
+	# is a real bug, not merely untidy bookkeeping.
+	GameLogic.destroy_card(state, "nyn_b")
+	eq(krol.controller, "p1",       "bcr-i: killing a spent thief does NOT recover it")
+	eq(krol.zone_id, "p1_hero_row", "bcr-j: it stays in the holder's hero row")
+	eq(krol.stolen_by, "nyn_c",     "bcr-k: the live link survives")
+	GameLogic.destroy_card(state, "nyn_a")
+	eq(krol.controller, "p1", "bcr-l: killing the other spent thief is inert too")
+
+	# Killing the CURRENT holder is what reverts it — to the OWNER, not to the
+	# previous thief: a borrowed link is never inherited.
+	GameLogic.destroy_card(state, "nyn_c")
+	eq(krol.controller, "p2",       "bcr-m: control reverts to the owner")
+	eq(krol.zone_id, "p2_hero_row", "bcr-n: back in the owner's hero row")
+	eq(krol.stolen_by, "",          "bcr-o: no link left")
+
+
+# Play a Nyn'jah from `player`'s hand and take `target_id` with her enter-play
+# trigger. Folded up because the re-steal test runs the whole flow three times.
+func _steal_with_nynjah(state: GameState, db, card_id: String, player: String,
+		target_id: String) -> void:
+	state.turn_player = player
+	state.priority_player = player
+	StackResolver.submit_action(state, PendingAction.make("play_ally", player,
+		{"card_id": card_id}), db)
+	StackResolver.pass_priority(state, db)
+	StackResolver.pass_priority(state, db)
+	StackResolver.submit_action(state, PendingAction.make("choose_enter_play_target",
+		player, {"source_card_id": card_id, "target_id": target_id}), db)
+	StackResolver.pass_priority(state, db)
+	StackResolver.pass_priority(state, db)
 
 
 func _test_nynjah_targeting_and_slot_conflict() -> void:
@@ -38467,6 +39123,102 @@ func _test_eye_of_rend_weapon_atk_aura() -> void:
 	GameLogic.move_card(st, "eye", "p1_graveyard")
 	eq(st.get_atk("kris", db), 1, "er-d: back to the printed 1 with the helm gone")
 	eq(st.get_atk("bow", db), 2, "er-d2: …and so is the bow")
+
+
+# Stronghold Gauntlets (azeroth_300): "Your weapons have +1 ATK and can't be
+# targeted by opponents." Eye of Rend's ATK aura (pure CSV) plus the engine's
+# first SCOPED targeting lock read as an AURA rather than as a Buff -- Veil of
+# Night's half, pointed at cards OTHER than the source, which is why
+# target_locked_from now takes a db.
+func _test_stronghold_gauntlets() -> void:
+	_buf.append("
+-- Stronghold Gauntlets: +1 ATK and opponents can't target your weapons --")
+	var db := MockDB.new()
+	db.hero("p1_hero", 30)
+	db.hero("p2_hero", 30)
+	db.equipment("sg_def", 3,
+		"equipment:hands:1|weapon_atk_bonus:1|weapon_untargetable_by_opponents",
+		"Plate")
+	db.weapon("kris_def", 2, 1, 0, "Melee", "melee_weapon")
+	db.weapon("bow_def", 3, 2, 1, "Ranged", "ranged_weapon")
+	# An instant "Destroy target equipment" (Shattering Blow's pool).
+	db.instant("dis_def", 2, "destroy_target:equipment")
+
+	var st := _base_state(db, "p1_hero", "p2_hero")
+	_add_resources(st, "p1", 10)
+	_add_resources(st, "p2", 10)
+	for pair in [["kris", "kris_def"], ["bow", "bow_def"]]:
+		var w := CardInstance.create(pair[0], pair[1], "p1", "p1_hero_row")
+		st.cards[pair[0]] = w
+		st.zones["p1_hero_row"].card_ids.append(pair[0])
+	var theirs := CardInstance.create("theirs", "kris_def", "p2", "p2_hero_row")
+	st.cards["theirs"] = theirs
+	st.zones["p2_hero_row"].card_ids.append("theirs")
+
+	# sg-a: before the gauntlets land, their removal may name our weapon.
+	_add_card_to_hand(st, "their_dis", "dis_def", "p2")
+	st.priority_player = "p2"
+	ok(StackResolver.can_submit(st, PendingAction.make("play_instant", "p2",
+		{"card_id": "their_dis", "target_id": "kris"}), db),
+		"sg-a: their Dismantle can name our weapon before the gauntlets")
+	st.priority_player = "p1"
+
+	_add_card_to_hand(st, "sg", "sg_def", "p1")
+	StackResolver.submit_action(st, PendingAction.make("play_equipment", "p1",
+		{"card_id": "sg"}), db)
+	StackResolver.pass_priority(st, db)
+	StackResolver.pass_priority(st, db)
+	eq(st.get_card("sg").zone_id, "p1_hero_row", "sg-b0: the gauntlets are in play")
+
+	# sg-b: the ATK half -- Eye of Rend's aura, untyped, controller-scoped.
+	eq(st.get_atk("kris", db), 2, "sg-b: the Melee weapon gained +1")
+	eq(st.get_atk("bow", db), 3, "sg-b2: the RANGED weapon gained it too (untyped)")
+	eq(st.get_atk("theirs", db), 1,
+		"sg-b3: controller-scoped -- an opposing weapon gains nothing")
+
+	# sg-c: the LOCK, and it is SCOPED -- opponents only.
+	ok(StackResolver.target_locked_from(st, "kris", "p2", db),
+		"sg-c: locked against the opponent")
+	ok(not StackResolver.target_locked_from(st, "kris", "p1", db),
+		"sg-c2: NOT locked against its own controller")
+	st.priority_player = "p2"
+	ok(not StackResolver.can_submit(st, PendingAction.make("play_instant", "p2",
+		{"card_id": "their_dis", "target_id": "kris"}), db),
+		"sg-c3: their Dismantle can no longer name our weapon")
+	st.priority_player = "p1"
+
+	# sg-d: the difference from the Untargetable keyword -- our OWN cards still
+	# reach our own weapons (Windfury Weapon, Rockbiter Weapon).
+	_add_card_to_hand(st, "our_dis", "dis_def", "p1")
+	ok(StackResolver.can_submit(st, PendingAction.make("play_instant", "p1",
+		{"card_id": "our_dis", "target_id": "kris"}), db),
+		"sg-d: our own card still targets our own weapon")
+
+	# sg-e: scope. The gauntlets protect WEAPONS -- not armor (themselves
+	# included), not the hero, and never the opponent's side.
+	ok(not StackResolver.target_locked_from(st, "sg", "p2", db),
+		"sg-e: the armor granting it is not itself protected")
+	ok(not StackResolver.target_locked_from(st, "p1_hero", "p2", db),
+		"sg-e2: the hero is not a weapon")
+	ok(not StackResolver.target_locked_from(st, "theirs", "p1", db),
+		"sg-e3: their weapon is not protected by OUR gauntlets")
+
+	# sg-e4: with their own weapon gone, our protected weapons are the only
+	# equipment left they could name -- so their card goes DARK (706.2). The
+	# no-target probe threads the caster through _is_legal_target, so the lock
+	# reaches it; the gauntlets themselves are armor and are not protected,
+	# hence removing them from the board too.
+	GameLogic.move_card(st, "theirs", "p2_graveyard")
+	st.priority_player = "p2"
+	ok(StackResolver.can_play_instant_no_target_check(st, "their_dis", "p2", db),
+		"sg-e4: still lit -- the gauntlets themselves are a legal target")
+	st.priority_player = "p1"
+
+	# sg-f: both halves are LIVE -- they lift the instant the gauntlets go.
+	GameLogic.move_card(st, "sg", "p1_graveyard")
+	eq(st.get_atk("kris", db), 1, "sg-f: back to the printed 1")
+	ok(not StackResolver.target_locked_from(st, "kris", "p2", db),
+		"sg-f2: …and the lock is gone with it")
 
 
 # Deathdealer Breastplate (azeroth_283): "Your weapons have +2 ATK." Eye of
@@ -45791,3 +46543,141 @@ func _test_kayleitha_scope() -> void:
 	ok(StackResolver._prevention_offer(st3, db, hero3.instance_id, 4,
 			"brute", false, true).is_empty(),
 		"ky-l: no armor point opens for a combat packet the shield fully covers")
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Moonstrider Boots (outland_201) — Armor — Leather, Feet (1), DEF 1, DrRo
+# "(1), [Activate] ➜ Your hero has stealth this turn."
+#
+# Warrax's `hero_grant_keyword` timed Buff reached from an EQUIPMENT activated
+# power instead of a hero flip. The grant is identical (stat "grant_stealth",
+# duration turns:1, read by the ONE _has_keyword funnel), so 602.2a's gate at
+# the top of get_legal_protectors needed no combat code, and the end-of-turn
+# sweep gives "this turn" for free.
+#
+# The contrast with Stealth (azeroth_103) is the card: no
+# `destroy_self_on_hero_damage`, so connecting breaks nothing and the boots come
+# back next ready step — a repeatable unblockable swing for 1 a turn.
+# ══════════════════════════════════════════════════════════════════════════════
+
+func _moonstrider_db() -> MockDB:
+	var db := MockDB.new()
+	db.hero("p1_hero", 30)
+	db.hero("p2_hero", 30)
+	db.equipment("outland_201", 2,
+		"equipment:feet:1|activated_power:1:hero_grant_keyword:0:stealth", "Leather")
+	# Pads of the Dread Wolf — the other Feet (1) card, for 414.3b.
+	db.equipment("dark_portal_260", 2, "equipment:feet:1", "Leather")
+	db.ally("prot_def", 2, 4, ["protector"], 2)
+	db.instant("burn_def", 1, "deal_damage_to_target:2:melee")
+	db.instant("smash_def", 1, "destroy_target:equipment")
+	return db
+
+
+func _test_moonstrider_boots() -> void:
+	_buf.append("\n-- Moonstrider Boots: (1), [Activate] -> hero has stealth this turn --")
+	var db := _moonstrider_db()
+	var st := _base_state(db, "p1_hero", "p2_hero")
+	_add_resources(st, "p1", 10)
+	_add_resources(st, "p2", 10)
+	st.players["p1"].resource_placed_this_turn = true
+	var prot := _add_ally(st, "prot", "prot_def", "p2")
+	prot.just_summoned = false
+
+	# mb-a: equipment has no summoning sickness, so the power is usable the turn
+	# the boots land; the [Activate] tap and the 1 are both paid at ANNOUNCEMENT
+	# (412.2 / 707.1e).
+	_add_card_to_hand(st, "boots", "outland_201", "p1")
+	StackResolver.submit_action(st, PendingAction.make("play_equipment", "p1",
+		{"card_id": "boots"}), db)
+	StackResolver.pass_priority(st, db)
+	StackResolver.pass_priority(st, db)
+	eq(st.get_card("boots").zone_id, "p1_hero_row", "mb-a: boots in the hero row")
+	ok("prot" in StackResolver.get_legal_protectors(st, "p1_hero", "p2_hero", db),
+		"mb-a2: their Protector answers our hero before the tap")
+
+	var before := st.get_available_resources("p1")
+	var act := PendingAction.make("use_ally_power", "p1", {"card_id": "boots"})
+	ok(StackResolver.can_submit(st, act, db), "mb-a3: untargeted — no target to announce")
+	StackResolver.submit_action(st, act, db)
+	ok(st.get_card("boots").is_exhausted, "mb-a4: [Activate] exhausts at announcement")
+	eq(before - st.get_available_resources("p1"), 1, "mb-a5: the (1) is paid at announcement")
+	StackResolver.pass_priority(st, db)
+	StackResolver.pass_priority(st, db)
+
+	# mb-b: THE CARD — 602.2a, nothing may protect against the stealthed hero.
+	ok(StackResolver._has_keyword(st.get_card("p1_hero"), "stealth", db, st),
+		"mb-b: the hero is stealthed")
+	ok(StackResolver.get_legal_protectors(st, "p1_hero", "p2_hero", db).is_empty(),
+		"mb-b2: no legal protectors against it")
+
+	# mb-c: HERO-only and controller-scoped, like every keyword grant.
+	var mine := _add_ally(st, "mine", "prot_def", "p1")
+	mine.just_summoned = false
+	ok("prot" in StackResolver.get_legal_protectors(st, "mine", "p2_hero", db),
+		"mb-c: our ALLY does not get the keyword")
+	ok(not StackResolver._has_keyword(st.get_card("p2_hero"), "stealth", db, st),
+		"mb-c2: the opposing hero is never granted it")
+
+	# mb-d: once per ready — the boots are still exhausted.
+	ok(not StackResolver.can_submit(st, PendingAction.make("use_ally_power", "p1",
+		{"card_id": "boots"}), db), "mb-d: exhausted boots can't fire again this turn")
+
+	# mb-e: no break clause. Our hero deals damage — Stealth (azeroth_103) would
+	# be destroyed here; this grant has nothing watching for it and survives.
+	_add_card_to_hand(st, "burn", "burn_def", "p1")
+	StackResolver.submit_action(st, PendingAction.make("play_instant", "p1",
+		{"card_id": "burn", "target_id": "p2_hero"}), db)
+	StackResolver.pass_priority(st, db)
+	StackResolver.pass_priority(st, db)
+	eq(st.get_current_hp("p2_hero", db), 28, "mb-e: the hero dealt damage")
+	ok(StackResolver._has_keyword(st.get_card("p1_hero"), "stealth", db, st),
+		"mb-e2: ...and the hero is STILL stealthed — no break clause")
+
+	# mb-f: "this turn" — the end-of-turn sweep clears it for free.
+	_end_turn_sweep(st, db)
+	ok(not StackResolver._has_keyword(st.get_card("p1_hero"), "stealth", db, st),
+		"mb-f: the grant expired with the turn")
+	ok("prot" in StackResolver.get_legal_protectors(st, "p1_hero", "p2_hero", db),
+		"mb-f2: ...and their Protector answers again")
+
+
+func _test_moonstrider_boots_scope() -> void:
+	_buf.append("\n-- Moonstrider Boots: 707.3, the Feet slot, and no fizzle --")
+	var db := _moonstrider_db()
+	var st := _base_state(db, "p1_hero", "p2_hero")
+	_add_resources(st, "p1", 10)
+	_add_resources(st, "p2", 10)
+	st.players["p1"].resource_placed_this_turn = true
+	_add_equipment_in_play(st, "boots", "outland_201", "p1")
+
+	# mb-g: 707.3 — the source is not re-checked. Destroying the boots in the
+	# response window does NOT take the grant back.
+	StackResolver.submit_action(st, PendingAction.make("use_ally_power", "p1",
+		{"card_id": "boots"}), db)
+	StackResolver.pass_priority(st, db)   # the proposer keeps priority until it passes
+	_add_card_to_hand(st, "smash", "smash_def", "p2")
+	var smash_act := PendingAction.make("play_instant", "p2",
+		{"card_id": "smash", "target_id": "boots"})
+	ok(StackResolver.can_submit(st, smash_act, db), "mb-g0: the destroy is a legal response")
+	StackResolver.submit_action(st, smash_act, db)
+	# The destroy sits ON TOP of the grant, so it resolves FIRST; the grant then
+	# resolves under it with its source already in the graveyard.
+	for _i in 6:
+		StackResolver.pass_priority(st, db)
+	eq(st.get_card("boots").zone_id, "p1_graveyard", "mb-g: the boots were destroyed")
+	ok(StackResolver._has_keyword(st.get_card("p1_hero"), "stealth", db, st),
+		"mb-g2: 707.3 — the grant lands with the source already gone")
+
+	# mb-h: Feet (1) — a second Feet card opens the 414.3b sacrifice choice.
+	var st2 := _base_state(db, "p1_hero", "p2_hero")
+	_add_resources(st2, "p1", 10)
+	st2.players["p1"].resource_placed_this_turn = true
+	_add_equipment_in_play(st2, "pads", "dark_portal_260", "p1")
+	_add_card_to_hand(st2, "boots2", "outland_201", "p1")
+	StackResolver.submit_action(st2, PendingAction.make("play_equipment", "p1",
+		{"card_id": "boots2"}), db)
+	StackResolver.pass_priority(st2, db)
+	StackResolver.pass_priority(st2, db)
+	eq(st2.pending_equip_sacrifice_player, "p1",
+		"mb-h: Pads + Boots both claim Feet (1)")

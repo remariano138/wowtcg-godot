@@ -6,6 +6,24 @@ extends Node
 const SOUND_ROOT := "res://assets/card_sounds/"
 const POOL_SIZE := 8  # concurrent players, so overlapping sounds don't cut each other
 
+## Named sound SETS, for a sound whose variations are NOT a whole folder.
+## `play_random(folder)` covers the card_sounds convention — one folder of
+## interchangeable takes of one sound. A pack like assets/sword_sounds/ is a
+## flat folder of MANY different sounds instead, so the set names the exact
+## files that are interchangeable for one game event. Paths are res:// absolute,
+## so a set may draw from any folder.
+##
+## Attack sets: "attack" is the neutral default. A future typed attack (fire,
+## ranged) adds its own set here and the EVENT picks the set — nothing else
+## about the wiring changes.
+const SOUND_SETS := {
+	"attack": [
+		"res://assets/sword_sounds/SwordSwingA1.ogg",
+		"res://assets/sword_sounds/SwordSwingA2.ogg",
+		"res://assets/sword_sounds/SwordSwingA3.ogg",
+	],
+}
+
 var _players: Array[AudioStreamPlayer] = []
 var _next_player := 0
 var _cache: Dictionary = {}  # folder name -> Array[AudioStream]
@@ -19,7 +37,34 @@ func _ready() -> void:
 
 ## Play a random clip from res://assets/card_sounds/<folder>/.
 func play_random(folder: String, volume_db: float = 0.0) -> void:
-	var streams := _get_streams(folder)
+	_play_stream(_get_streams(folder), volume_db)
+
+## Play a random clip from a named set in SOUND_SETS.
+func play_set(set_name: String, volume_db: float = 0.0) -> void:
+	if not SOUND_SETS.has(set_name):
+		push_warning("SoundManager: unknown sound set: " + set_name)
+		return
+	_play_stream(_set_streams(set_name), volume_db)
+
+
+func _set_streams(set_name: String) -> Array:
+	var key := "set:" + set_name
+	if _cache.has(key):
+		return _cache[key]
+	var streams: Array = []
+	for path in SOUND_SETS[set_name] as Array:
+		var res := load(path)
+		if res is AudioStream:
+			streams.append(res)
+		else:
+			# Most likely cause: the file has never been imported by the Godot
+			# editor, so there is no .import sidecar and load() returns null.
+			push_warning("SoundManager: not an AudioStream (imported?): " + str(path))
+	_cache[key] = streams
+	return streams
+
+
+func _play_stream(streams: Array, volume_db: float) -> void:
 	if streams.is_empty():
 		return
 	var stream: AudioStream = streams[randi() % streams.size()]
@@ -28,6 +73,7 @@ func play_random(folder: String, volume_db: float = 0.0) -> void:
 	player.stream = stream
 	player.volume_db = volume_db
 	player.play()
+
 
 func _get_streams(folder: String) -> Array:
 	if _cache.has(folder):

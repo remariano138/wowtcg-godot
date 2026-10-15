@@ -4116,6 +4116,15 @@ func _on_game_event(event: GameEvent, replay: bool = false) -> void:
 		"combat_cancelled":
 			_show_combat_cancelled_notice(event.payload)
 		"combat_concluded":
+			# Sound: the attack swing goes on the CONCLUSION, not the proposal —
+			# this is the moment the renderer plays the lunge (_animate_attack),
+			# and a proposal can still be fizzled at the 601.3 recheck. The
+			# `cancelled` guard mirrors the renderer's: 603.1b dealt no damage and
+			# a combatant is gone, so there is no lunge to score either.
+			# "attack" is the neutral default set; a typed attack (fire, ranged)
+			# picks a different set HERE and needs no other change.
+			if not event.payload.get("cancelled", false):
+				SoundManager.play_set("attack")
 			# F's auto-pass is a ONE-SHOT for the combat it was armed in. Clearing
 			# it only in _drain_passes' event scan leaked it across combats: a
 			# conclusion reached from choose_protector / choose_prevention emits

@@ -22,6 +22,11 @@ const SOUND_SETS := {
 		"res://assets/sword_sounds/SwordSwingA2.ogg",
 		"res://assets/sword_sounds/SwordSwingA3.ogg",
 	],
+	"blade_played": [
+		"res://assets/sword_sounds/SwordHitRingA1.ogg",
+		"res://assets/sword_sounds/SwordHitRingA2.ogg",
+		"res://assets/sword_sounds/SwordHitRingA3.ogg",
+	],
 	"equipment_destroyed": [
 		"res://assets/sword_sounds/SwordDropOnWoodA1.ogg",
 		"res://assets/sword_sounds/SwordDropOnWoodA2.ogg",

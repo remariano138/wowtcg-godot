@@ -3963,6 +3963,21 @@ func _drain_deferred_choice_events() -> void:
 		_on_game_event(ev, true)
 
 
+## True for a bladed WEAPON (rule 303) — the subtypes that ring rather than
+## thud. Printed subtype, so it answers the same for a card in hand, on the
+## chain or in play.
+const BLADE_SUBTYPES := ["dagger", "sword"]
+
+func _blade_subtype(card_id: String) -> bool:
+	var card := _state.get_card(card_id)
+	if not card:
+		return false
+	var def: CardDef = _db.get_def(card.card_def_id)
+	if not def or def.card_type != "Equipment":
+		return false
+	return def.card_subtype.to_lower().strip_edges() in BLADE_SUBTYPES
+
+
 func _on_game_event(event: GameEvent, replay: bool = false) -> void:
 	if not replay:
 		_log_event(event)
@@ -4031,7 +4046,16 @@ func _on_game_event(event: GameEvent, replay: bool = false) -> void:
 			if from_zone.ends_with("_deck") and to_zone.ends_with("_hand"):
 				SoundManager.play_random("SFX_CardGrab")
 			elif from_zone.ends_with("_hand") and not to_zone.ends_with("_hand"):
-				SoundManager.play_random("SFX_CardMoveFast")
+				# A card leaving a hand for anywhere else is it being PLAYED (412.1a
+				# announces it onto the chain, so this fires at the announcement, not
+				# at resolution). A bladed weapon rings instead of the generic card
+				# slide: printed `card_subtype` (`db.get_def`, never `effective_def`
+				# — the card isn't in play, and a type line is a printed read anyway),
+				# so Dagger and Sword only, never an Axe, Mace, Staff or Polearm.
+				if _blade_subtype(moved_id):
+					SoundManager.play_set("blade_played")
+				else:
+					SoundManager.play_random("SFX_CardMoveFast")
 			elif from_zone.ends_with("_deck") and not to_zone.ends_with("_hand") \
 					and to_zone != from_zone:
 				SoundManager.play_random("SFX_CardMoveFast")

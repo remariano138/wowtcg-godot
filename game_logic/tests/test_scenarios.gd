@@ -195,6 +195,8 @@ func _ready() -> void:
 		_test_seraph_cap_gates_and_ai,
 		_test_vexra_darkfall_death_burn,
 		_test_vexra_hand_read_at_resolution_and_ai,
+		_test_erytheis_death_burn,
+		_test_erytheis_scope_and_ai,
 		_test_lady_jaina_aura,
 		_test_lady_jaina_unique,
 		_test_hannah_cant_protect_aura,
@@ -393,6 +395,7 @@ func _ready() -> void:
 		_test_stronghold_gauntlets,
 		_test_weapon_defend_strike,
 		_test_margaret_fowl_strike_cost_aura,
+		_test_warpwood_binding,
 		_test_edgemasters_handguards,
 		_test_elemental_focus_cost_aura,
 		_test_diplomacy_ally_cost_aura,
@@ -509,6 +512,7 @@ func _ready() -> void:
 		_test_moira_killed_in_response_and_ai,
 		_test_dispel_magic_instant_destroy_ability,
 		_test_sunder_armor_destroys_armor,
+		_test_sky_hunter_swift_boots,
 		_test_crushing_blow_choose_one_or_both,
 		_test_crushing_blow_scope_fizzle_and_highlight,
 		_test_ai_crushing_blow,
@@ -18792,6 +18796,89 @@ func _test_edgemasters_handguards() -> void:
 	# ed-i: read live -- the discount lifts the moment the armor leaves play.
 	GameLogic.destroy_card(state, "e1")
 	eq(StackResolver.get_strike_cost(state, "p1", axe, db), 3, "ed-i: aura gone -> 3")
+
+
+# Warpwood Binding (outland_207, 2, Armor - Mail, Waist (1), DEF 1, Hunter):
+# "You pay (1) less to strike with Ranged weapons." Edgemaster's Handguards'
+# discount with the optional 4th field of `strike_cost_mod` doing the one new
+# piece of work -- a weapon dmg_type FILTER. The whole point is the pair of
+# asserts wb-b/wb-c: a Ranged weapon is discounted and a Melee one is NOT,
+# which is what separates this card from Edgemaster's untyped "weapons".
+func _test_warpwood_binding() -> void:
+	_buf.append("
+-- Warpwood Binding: Ranged-only strike discount --")
+	var db := MockDB.new()
+	db.hero("p1_hero", 30)
+	db.hero("p2_hero", 30)
+	db.weapon("axe_def", 5, 4, 3)                                  # Melee, strike 3
+	db.weapon("bow_def", 5, 2, 3, "Ranged", "ranged_weapon")       # Ranged, strike 3
+	db.weapon("freebow_def", 1, 1, 0, "Ranged", "ranged_weapon")   # Ranged, strike 0
+	db.equipment("warp_def", 2, "equipment:waist:1|strike_cost_mod:-1:0:Ranged", "Mail")
+	db.equipment("edge_def", 3, "equipment:hands:1|strike_cost_mod:-1:0", "Mail")
+	db.weapon("greataxe_def", 5, 5, 3, "Melee", "melee_weapon", "two_handed")
+
+	var state := _base_state(db, "p1_hero", "p2_hero")
+	var axe := db.get_def("axe_def")
+	var bow := db.get_def("bow_def")
+
+	# wb-a: nothing in play -> printed strike costs.
+	eq(StackResolver.get_strike_cost(state, "p1", bow, db), 3, "wb-a: ranged printed 3")
+
+	var w1 := CardInstance.create("w1", "warp_def", "p1", "p1_hero_row")
+	state.cards["w1"] = w1
+	state.zones["p1_hero_row"].card_ids.append("w1")
+
+	# wb-b / wb-c: the filter is the card. Ranged discounted, Melee untouched.
+	eq(StackResolver.get_strike_cost(state, "p1", bow, db), 2, "wb-b: ranged pays 2")
+	eq(StackResolver.get_strike_cost(state, "p1", axe, db), 3,
+		"wb-c: MELEE is untouched -- unlike Edgemaster's untyped aura")
+
+	# wb-d: the opposing half is 0 -- no tax on them, on either weapon type.
+	eq(StackResolver.get_strike_cost(state, "p2", bow, db), 3, "wb-d: opponent untaxed")
+
+	# wb-e: floors at 0, never negative.
+	eq(StackResolver.get_strike_cost(state, "p1", db.get_def("freebow_def"), db), 0,
+		"wb-e: strike cost floors at 0")
+
+	# wb-f: an untyped aura stacks with it on a Ranged weapon, and carries the
+	# Melee one alone -- the filter narrows that segment only.
+	var e1 := CardInstance.create("e1", "edge_def", "p1", "p1_hero_row")
+	state.cards["e1"] = e1
+	state.zones["p1_hero_row"].card_ids.append("e1")
+	eq(StackResolver.get_strike_cost(state, "p1", bow, db), 1, "wb-f: both auras on ranged -> 1")
+	eq(StackResolver.get_strike_cost(state, "p1", axe, db), 2, "wb-f2: untyped alone on melee -> 2")
+	GameLogic.destroy_card(state, "e1")
+
+	# wb-g: it is ARMOR, so 0 hands (406) -- coexists with a Two-Handed weapon.
+	var ga := CardInstance.create("ga", "greataxe_def", "p1", "p1_hero_row")
+	state.cards["ga"] = ga
+	state.zones["p1_hero_row"].card_ids.append("ga")
+	ok(StackResolver.get_wielding_violation(state, "p1", db).is_empty(),
+		"wb-g: Waist armor + Two-Handed weapon is legal")
+
+	# wb-h: the discount gates who may strike -- 2 resources can't afford a
+	# printed-3 ranged strike, but CAN afford the discounted one.
+	var b1 := CardInstance.create("b1", "bow_def", "p1", "p1_hero_row")
+	state.cards["b1"] = b1
+	state.zones["p1_hero_row"].card_ids.append("b1")
+	GameLogic.destroy_card(state, "ga")
+	_add_resources(state, "p1", 2)
+	ok("b1" in StackResolver.get_strikeable_weapons(state, "p1", "p1_hero", db),
+		"wb-h: discounted ranged strike is affordable at 2 resources")
+
+	# wb-i: read live -- the discount lifts the moment the armor leaves play.
+	GameLogic.destroy_card(state, "w1")
+	eq(StackResolver.get_strike_cost(state, "p1", bow, db), 3, "wb-i: aura gone -> 3")
+
+	# wb-j: Waist (1) is real -- a second Waist card violates slot capacity.
+	var w2 := CardInstance.create("w2", "warp_def", "p1", "p1_hero_row")
+	state.cards["w2"] = w2
+	state.zones["p1_hero_row"].card_ids.append("w2")
+	var w3 := CardInstance.create("w3", "warp_def", "p1", "p1_hero_row")
+	state.cards["w3"] = w3
+	state.zones["p1_hero_row"].card_ids.append("w3")
+	var violation := StackResolver.get_wielding_violation(state, "p1", db)
+	ok("w2" in violation and "w3" in violation, "wb-j: two Waist cards violate Waist (1)")
 
 
 # Declining, affordability gates, and the melee strike discount (Gorebelly).
@@ -38004,6 +38091,105 @@ func _test_ai_crushing_blow() -> void:
 	eq(acts3[0].params.get("target_id_2", ""), "sword3", "cbai-c3: weapon half filled")
 
 
+# Sky-Hunter Swift Boots (outland_204, 3, Armor - Mail, Feet (1), DEF 2, HuSh):
+# "Untargetable". Pure CSV on an EXISTING keyword, so the whole test is a proof
+# that _is_legal_target is card-type agnostic -- it had only ever been exercised
+# on allies and heroes, never on equipment. The two asserts that carry the card
+# are shsb-c (an OPPOSING targeted destroy is refused) and shsb-d (so is the
+# CONTROLLER's own -- the keyword is absolute, unlike Stronghold Gauntlets'
+# scoped lock), plus shsb-h, where a NON-targeted sweep still eats it.
+func _test_sky_hunter_swift_boots() -> void:
+	_buf.append("
+-- Sky-Hunter Swift Boots: Untargetable armor --")
+	var db := MockDB.new()
+	db.hero("p1_hero", 30)
+	db.hero("p2_hero", 30)
+	db.equipment("boots_def", 3, "equipment:feet:2", "Mail")
+	(db._defs["boots_def"] as CardDef).keywords.append("untargetable")
+	db.equipment("plate_def", 3, "equipment:head:2", "Plate")
+	db.equipment("pads_def", 2, "equipment:feet:1", "Leather")
+	db.instant("azeroth_149", 1, "destroy_target:armor")   # Sunder Armor
+
+	var state := _base_state(db, "p1_hero", "p2_hero")
+	_add_resources(state, "p1", 4)
+	_add_resources(state, "p2", 4)
+	for spec in [["boots", "boots_def", "p2"], ["plate", "plate_def", "p2"],
+			["own_boots", "boots_def", "p1"]]:
+		var inst := CardInstance.create(spec[0], spec[1], spec[2], spec[2] + "_hero_row")
+		state.cards[spec[0]] = inst
+		state.zones[spec[2] + "_hero_row"].card_ids.append(spec[0])
+	_add_card_to_hand(state, "sa1", "azeroth_149", "p1")
+	_add_card_to_hand(state, "sa2", "azeroth_149", "p2")
+
+	# shsb-a: the keyword is read off an EQUIPMENT def like any other card.
+	ok(StackResolver._has_keyword(state.get_card("boots"), "untargetable", db, state),
+		"shsb-a: the boots carry untargetable")
+
+	# shsb-b: the CANDIDATE POOL is not 706-filtered -- the submission gate is,
+	# which is the division of labour every destroy card already relies on.
+	var cands := StackResolver.get_destroy_kind_candidates(state, db, "armor")
+	ok(cands.has("boots") and cands.has("plate"),
+		"shsb-b: the raw armor pool still lists them (706 lives in the gate)")
+
+	# shsb-c: ...and the gate refuses them. A plain Head armor beside them is
+	# the control, so this is the keyword and not a broken pool.
+	ok(not StackResolver.can_submit(state, PendingAction.make("play_instant", "p1",
+			{"card_id": "sa1", "target_id": "boots"}), db),
+		"shsb-c: Sunder Armor can't target the boots")
+	ok(StackResolver.can_submit(state, PendingAction.make("play_instant", "p1",
+			{"card_id": "sa1", "target_id": "plate"}), db),
+		"shsb-c2: ...but CAN target ordinary armor beside them")
+
+	# shsb-d: ABSOLUTE, not scoped -- the controller's own targeted destroy is
+	# refused too. This is the whole difference from Stronghold Gauntlets.
+	ok(not StackResolver.can_submit(state, PendingAction.make("play_instant", "p1",
+			{"card_id": "sa1", "target_id": "own_boots"}), db),
+		"shsb-d: the CONTROLLER can't target their own boots either")
+
+	# shsb-e: and it protects against the other player symmetrically.
+	ok(not StackResolver.can_submit(state, PendingAction.make("play_instant", "p2",
+			{"card_id": "sa2", "target_id": "own_boots"}), db),
+		"shsb-e: p2 can't target p1's boots")
+
+	# shsb-f: Gartok's attack-exhaust pool is 706-filtered, so it skips them.
+	state.pending_attack_exhaust_kind = "armor"
+	state.pending_attack_exhaust_player = "p1"
+	var ex := StackResolver.get_attack_exhaust_targets(state, db)
+	ok(not ex.has("boots") and ex.has("plate"),
+		"shsb-f: Gartok's armor pool skips them")
+	state.pending_attack_exhaust_kind = ""
+	state.pending_attack_exhaust_player = ""
+
+	# shsb-g: Nyn'jah's steal pool is 706-filtered at the choose gate.
+	ok(not StackResolver._is_legal_target(state, "boots", db),
+		"shsb-g: _is_legal_target refuses them for any announcement")
+
+	# shsb-h: NON-targeted effects still reach them -- 706 restricts the targets
+	# of links and nothing else. Destroying them directly is the answer.
+	GameLogic.destroy_card(state, "boots")
+	eq(state.get_card("boots").zone_id, "p2_graveyard",
+		"shsb-h: a non-targeted destroy still gets them")
+
+	# shsb-i: DEF 2 makes them a real shielder at the prevention point (717.2c),
+	# and an unanswerable one -- which is the point of the card.
+	eq(StackResolver.get_armor_def(state, "own_boots", db), 2, "shsb-i: DEF 2")
+	var ready_armor := StackResolver.get_ready_def_armor(state, "p1", db)
+	ok(ready_armor.has("own_boots"),
+		"shsb-i2: ...and they are offered at the prevention point")
+
+	# shsb-j: Feet (1) is real -- they share the slot with Pads of the Dread Wolf.
+	var pads := CardInstance.create("pads", "pads_def", "p1", "p1_hero_row")
+	state.cards["pads"] = pads
+	state.zones["p1_hero_row"].card_ids.append("pads")
+	var violation := StackResolver.get_wielding_violation(state, "p1", db)
+	ok("own_boots" in violation and "pads" in violation,
+		"shsb-j: two Feet cards violate Feet (1)")
+
+	# shsb-k: armor costs 0 hands (406), so they never fight a weapon for room.
+	eq(StackResolver.equipment_hand_cost(db.get_def("boots_def")), 0,
+		"shsb-k: 0 hands")
+
+
 func _test_sunder_armor_destroys_armor() -> void:
 	_buf.append("
 -- Sunder Armor: destroy target armor --")
@@ -46684,6 +46870,99 @@ func _test_moonstrider_boots_scope() -> void:
 	StackResolver.pass_priority(st2, db)
 	eq(st2.pending_equip_sacrifice_player, "p1",
 		"mb-h: Pads + Boots both claim Feet (1)")
+
+
+const ERYTHEIS_FX := "on_destroyed:deal_damage_to_target:1:arcane"
+
+
+func _test_erytheis_death_burn() -> void:
+	_buf.append("\n-- Erytheis: 1 arcane to target hero or ally on destruction --")
+	var db := MockDB.new()
+	db.hero("p1_hero", 30)
+	db.hero("p2_hero", 30)
+	db.ally("ery_def", 1, 1, [], 1, ERYTHEIS_FX)
+	db.ally("grunt_def", 3, 5, [], 3)
+
+	var state := _base_state(db, "p1_hero", "p2_hero")
+	var ery := _add_ally(state, "ery", "ery_def", "p1")
+	ery.just_summoned = false
+	_add_ally(state, "theirs", "grunt_def", "p2")
+	_add_ally(state, "mine", "grunt_def", "p1")
+
+	var events := StackResolver._destroy_card_trigger(state, "ery", "ery", db)
+	eq(state.pending_death_target_player, "p1",
+		"ery-a: her controller must pick the target")
+	var saw_req := false
+	for e in events:
+		if e.event_type == "death_target_required":
+			saw_req = true
+	ok(saw_req, "ery-b: death_target_required emitted")
+
+	# "Target hero or ally" — BOTH heroes and BOTH parties' allies are legal
+	# (no "opposing" clause), unlike Vexra's hero-only pool.
+	var pool := StackResolver.get_active_death_target_targets(state, db)
+	ok("p1_hero" in pool and "p2_hero" in pool and "theirs" in pool and "mine" in pool,
+		"ery-c: both heroes and both parties' allies are legal")
+
+	# Shared machinery: everything else is blocked while the choice is pending.
+	ok(not StackResolver.can_submit(state,
+		PendingAction.make("place_resource", "p1", {"card_id": "x"}), db),
+		"ery-d: can_submit blocked while the death choice is pending")
+	ok(StackResolver.pass_priority(state, db).is_empty(),
+		"ery-e: pass_priority hard-blocked while pending")
+
+	StackResolver.choose_death_target(state, "theirs", db)
+	eq(state.get_card("theirs").damage_taken, 1, "ery-f: 1 damage lands on the pick")
+	eq(state.get_card("p2_hero").damage_taken, 0, "ery-g: nothing else is touched")
+	eq(state.pending_death_target_player, "", "ery-h: choice resolved")
+
+
+func _test_erytheis_scope_and_ai() -> void:
+	_buf.append("\n-- Erytheis: flat amount, self-target, kill, AI --")
+	var db := MockDB.new()
+	db.hero("p1_hero", 30)
+	db.hero("p2_hero", 30)
+	db.ally("ery_def", 1, 1, [], 1, ERYTHEIS_FX)
+	db.ally("grunt_def", 3, 5, [], 3)
+	db.ally("chump_def", 1, 1, [], 1)
+
+	# The amount is FLAT — unlike Vexra's it reads nothing at resolution, so an
+	# empty hand (or anything else about the board) can't shrink it to 0.
+	var s1 := _base_state(db, "p1_hero", "p2_hero")
+	_add_ally(s1, "e1", "ery_def", "p1")
+	StackResolver._destroy_card_trigger(s1, "e1", "e1", db)
+	StackResolver.choose_death_target(s1, "p2_hero", db)
+	eq(s1.get_card("p2_hero").damage_taken, 1, "ery-i: a flat 1 regardless of hands")
+
+	# A hero is always in play, so the pool is never empty and the trigger can
+	# never fizzle for want of a target — it opens on an otherwise bare board.
+	var s2 := _base_state(db, "p1_hero", "p2_hero")
+	_add_ally(s2, "e2", "ery_def", "p1")
+	StackResolver._destroy_card_trigger(s2, "e2", "e2", db)
+	eq(s2.pending_death_target_player, "p1", "ery-j: the choice opens on a bare board")
+	# ... and the controller may legally be pointed at their OWN board.
+	StackResolver.choose_death_target(s2, "p1_hero", db)
+	eq(s2.get_card("p1_hero").damage_taken, 1, "ery-k: our own hero is a legal pick")
+
+	# AI: takes an opposing ally the ping actually KILLS, dearest first.
+	var ai := BaseAI.new()
+	var s3 := _base_state(db, "p1_hero", "p2_hero")
+	_add_ally(s3, "e3", "ery_def", "p1")
+	_add_ally(s3, "fat", "grunt_def", "p2")
+	_add_ally(s3, "chump", "chump_def", "p2")
+	StackResolver._destroy_card_trigger(s3, "e3", "e3", db)
+	eq(ai.choose_death_target(s3, db, "p1"), "chump",
+		"ery-l: AI finishes the opposing ally it can actually kill")
+
+	# Nothing killable → the opposing hero, never our own board.
+	var s4 := _base_state(db, "p1_hero", "p2_hero")
+	_add_ally(s4, "e4", "ery_def", "p1")
+	_add_ally(s4, "tough", "grunt_def", "p2")
+	_add_ally(s4, "ours", "chump_def", "p1")
+	StackResolver._destroy_card_trigger(s4, "e4", "e4", db)
+	eq(ai.choose_death_target(s4, db, "p1"), "p2_hero",
+		"ery-m: with nothing killable the AI dumps it on the opposing hero")
+
 
 # -- Emerald-Scale Greaves (outland_196) ---------------------------------------
 #

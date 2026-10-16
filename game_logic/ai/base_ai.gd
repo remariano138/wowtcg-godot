@@ -3919,6 +3919,30 @@ func choose_death_target(state: GameState, db, player_id: String) -> String:
 		if opp_ps and opp_ps.hero_instance_id in legal:
 			return opp_ps.hero_instance_id
 		return legal[0]
+	if death_key == "deal_damage_to_target":
+		# Erytheis: a FLAT burn on the generic hero-or-ally pool. The ping is
+		# small, so the only way it does real work is finishing something: take
+		# an OPPOSING ally it actually kills (dearest first), else dump it on
+		# the opposing hero. Never our own board — the choice is mandatory, but
+		# the opposing hero is always legal, so we are never forced to.
+		var burn := 1
+		if not state.pending_death_triggers.is_empty():
+			var t0: Dictionary = state.pending_death_triggers[0]
+			var t_args = t0.get("args", PackedStringArray())
+			if t_args.size() > 0:
+				burn = int(t_args[0])
+		var killable: Array[String] = []
+		for tid in legal:
+			var c := state.get_card(tid)
+			if c and c.controller == opp and StackResolver._is_ally(state, tid) \
+					and state.get_max_hp(tid, db) - c.damage_taken <= burn:
+				killable.append(tid)
+		if not killable.is_empty():
+			return sort_valuable_cards(state, db, killable)[0]
+		var burn_ps := state.players.get(opp) as PlayerState
+		if burn_ps and burn_ps.hero_instance_id in legal:
+			return burn_ps.hero_instance_id
+		return legal[0]
 	var enemy: Array[String] = []
 	var own:   Array[String] = []
 	for tid in legal:

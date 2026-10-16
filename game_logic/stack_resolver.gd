@@ -6801,7 +6801,7 @@ static func get_strike_cost(state: GameState, player_id: String, def: CardDef,
 	# Gorebelly's -3, Fowl's +1 is 0, not 1.
 	if ps and ps.melee_strike_discount > 0 and def.dmg_type.to_lower() == "melee":
 		cost -= ps.melee_strike_discount
-	cost += _strike_cost_aura(state, player_id, db)
+	cost += _strike_cost_aura(state, player_id, db, def.dmg_type)
 	return max(0, cost)
 
 
@@ -6811,9 +6811,19 @@ static func get_strike_cost(state: GameState, player_id: String, def: CardDef,
 # weapons equipped after the aura and lifts the instant the source leaves play.
 # Unlike Gorebelly's melee discount this applies to ANY weapon (the card says
 # "weapons") and is not consumed by striking. Stacks per copy.
-static func _strike_cost_aura(state: GameState, player_id: String, db) -> int:
+#
+# The optional 4th field is a weapon dmg_type FILTER — Warpwood Binding
+# (outland_207) is "You pay (1) less to strike with RANGED weapons"
+# (`strike_cost_mod:-1:0:Ranged`). A segment with only three fields is unfiltered
+# and means "weapons" as printed (Margaret Fowl, Edgemaster's Handguards), so the
+# field is the minority case and nothing existing changes meaning. Matched
+# case-insensitively against the WEAPON's own `dmg_type`, the same read the
+# Melee/Ranged split already uses (Gorebelly's discount, 406.6's no-mixing rule).
+static func _strike_cost_aura(state: GameState, player_id: String, db,
+		weapon_type: String = "") -> int:
 	if not db:
 		return 0
+	var wtype := weapon_type.to_lower()
 	var total := 0
 	for pid in state.players.keys():
 		var is_self: bool = (pid == player_id)
@@ -6826,6 +6836,9 @@ static func _strike_cost_aura(state: GameState, player_id: String, db) -> int:
 					var parts := segment.split(":")
 					if parts[0] != "strike_cost_mod" or parts.size() < 3:
 						continue
+					if parts.size() >= 4 and parts[3].strip_edges() != "":
+						if parts[3].strip_edges().to_lower() != wtype:
+							continue
 					total += int(parts[1]) if is_self else int(parts[2])
 	return total
 
@@ -17487,6 +17500,22 @@ static func _fire_on_destroyed(state: GameState, card_id: String, db,
 						"card_id": card_id, "controller": card.controller,
 						"key": "deal_damage_hero_per_hand", "args": parts.slice(2)})
 					events.append_array(_open_next_death_trigger(state, db))
+			"deal_damage_to_target":
+				# on_destroyed:deal_damage_to_target:AMOUNT:DMG_TYPE (Erytheis:
+				# "When Erytheis is destroyed, she deals 1 arcane damage to
+				# target hero or ally."). Vexra Darkfall's death burn with the
+				# pool widened from heroes to the generic hero-or-ally one and
+				# the amount made FLAT — nothing is counted at resolution, so
+				# unlike hers it can never resolve for 0. A hero is always in
+				# play, so the pool is never empty and the trigger can't fizzle
+				# for want of a target; either party's characters are legal
+				# ("target hero or ally", no "opposing" clause), so a controller
+				# may be forced to point it at their own board.
+				if not get_death_trigger_targets(state, db, "deal_damage_to_target").is_empty():
+					state.pending_death_triggers.append({
+						"card_id": card_id, "controller": card.controller,
+						"key": "deal_damage_to_target", "args": parts.slice(2)})
+					events.append_array(_open_next_death_trigger(state, db))
 			"pay_return_hand":
 				# on_destroyed:pay_return_hand:COST (Bear Form / Cat Form): the
 				# controller may pay COST to return the destroyed card from the
@@ -17543,6 +17572,24 @@ static func choose_death_target(state: GameState, target_id: String, db) -> Arra
 	state.pending_death_target_player = ""
 	var events: Array[GameEvent] = []
 	match key:
+		"deal_damage_to_target":
+			# Erytheis: "she deals AMOUNT damage to target hero or ally." 706
+			# re-check first (a target that left play or became Untargetable
+			# after the pick was offered fizzles the burn), then a FLAT packet —
+			# nothing is read at resolution, so unlike Vexra's it can't shrink.
+			# The source is the ALLY, so the packet is not tagged from_ability
+			# (no Chromatic Cloak) and World in Flames' fire doubling doesn't see
+			# it either; it carries the segment's dmg_type and goes through
+			# defer_packets, so armor prevention opens normally.
+			if _is_legal_target(state, target_id, db, false, chooser) \
+					and _is_hero_or_ally(state, target_id, db):
+				var flat := int(args[0]) if args.size() > 0 else 1
+				var flat_type := str(args[1]) if args.size() > 1 else ""
+				if flat > 0:
+					events.append_array(defer_packets(state, db, [{
+						"source": source_id, "target": target_id,
+						"amount": flat, "dmg_type": flat_type,
+					}], "", false))
 		"deal_damage_hero_per_hand":
 			# Vexra Darkfall: "she deals AMOUNT damage to target hero for each
 			# card in its controller's hand." 706 re-check first (a hero can't
@@ -17595,6 +17642,21 @@ static func get_death_target_targets(state: GameState, db,
 # re-check, the router's target list and the AI — asks the same question.
 static func get_death_trigger_targets(state: GameState, db, key: String,
 		by_player: String = "") -> Array[String]:
+	if key == "deal_damage_to_target":
+		# Erytheis: "target hero or ally", either party's. A hero is always in
+		# play, so this pool is never empty and the trigger never fizzles for
+		# want of a target.
+		var chars: Array[String] = []
+		for pid in state.players:
+			var cps := state.players.get(pid) as PlayerState
+			if cps and cps.hero_instance_id != "" \
+					and state.is_in_play(cps.hero_instance_id) \
+					and _is_legal_target(state, cps.hero_instance_id, db, false, by_player):
+				chars.append(cps.hero_instance_id)
+			for ally in state.cards_in_zone(pid + "_ally_row"):
+				if _is_legal_target(state, ally.instance_id, db, false, by_player):
+					chars.append(ally.instance_id)
+		return chars
 	if key == "deal_damage_hero_per_hand":
 		var heroes: Array[String] = []
 		for pid in state.players:

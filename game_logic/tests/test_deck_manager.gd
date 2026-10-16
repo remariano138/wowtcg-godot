@@ -66,12 +66,15 @@ func _ready() -> void:
 	_test_point_blank_recipe()
 	_test_lokdelar_recipe()
 	_test_wing_clip_recipe()
+	_test_erytheis_recipe()
 	_test_relics_of_wakening_recipe()
 	_test_ghost_wolf_recipe()
 	_test_rockbiter_weapon_recipe()
 	_test_totemic_call_recipe()
 	_test_shaman_ally_recipes()
 	_test_edgemasters_handguards_recipe()
+	_test_warpwood_binding_recipe()
+	_test_sky_hunter_swift_boots_recipe()
 	_test_deathdealer_breastplate_recipe()
 	_test_herods_shoulder_recipe()
 	_test_goldenmoon_recipe()
@@ -1961,6 +1964,69 @@ func _test_edgemasters_handguards_recipe() -> void:
 		_check(not ed.has_class(cls), "…NOT legal for %s" % cls)
 
 
+func _test_sky_hunter_swift_boots_recipe() -> void:
+	# Sky-Hunter Swift Boots is entirely CSV — there is no engine code to fail,
+	# so EVERY part of it fails silently if mistyped. The keyword is the one that
+	# matters: drop it and the card is a plain 3-cost DEF 2 boot with nothing
+	# whatsoever to notice, and the slot would quietly fight Head or Chest.
+	var db := _make_db()
+	var sb := db.get_def("outland_204") as CardDef
+	_check(sb != null, "outland_204 (Sky-Hunter Swift Boots) resolves in the database")
+	if sb == null:
+		return
+	_check(sb.card_type == "Equipment" and sb.cost == 3,
+		"Sky-Hunter Swift Boots is a 3-cost Equipment")
+	var info: Dictionary = StackResolver._equipment_info(sb)
+	_check(info.get("slot", "") == "feet",
+		"…in the FEET slot, shared with Pads of the Dread Wolf and Moonstrider Boots")
+	_check(int(info.get("def", -1)) == 2,
+		"…with DEF 2 — a real shielder at the prevention point, and an unanswerable one")
+	_check(int(info.get("capacity", 0)) == 1, "…Feet (1), the default capacity")
+	_check(StackResolver.equipment_hand_cost(sb) == 0,
+		"…costing 0 hands (it is armor), so a Two-Handed weapon still fits")
+	_check("untargetable" in sb.keywords,
+		"…and carrying the UNTARGETABLE keyword — the whole card, and silent if dropped")
+	_check(sb.effects.strip_edges() == "equipment:feet:2",
+		"…with no effects segment beyond the equipment one (got '%s')" % sb.effects)
+	_check(sb.card_subtype == "Mail", "…printed Armor - Mail")
+	_check(sb.rarity == "Uncommon", "…Uncommon")
+	for cls in ["Hunter", "Shaman"]:
+		_check(sb.has_class(cls), "…legal for %s" % cls)
+	for cls in ["Druid", "Mage", "Paladin", "Priest", "Rogue", "Warlock", "Warrior"]:
+		_check(not sb.has_class(cls), "…NOT legal for %s" % cls)
+
+
+func _test_warpwood_binding_recipe() -> void:
+	# Warpwood Binding is pure CSV on Edgemaster's aura plus one new field, and
+	# the FILTER is what fails silently: drop it and the card quietly becomes a
+	# strictly better Edgemaster's, discounting Melee strikes it should not touch.
+	var db := _make_db()
+	var wb := db.get_def("outland_207") as CardDef
+	_check(wb != null, "outland_207 (Warpwood Binding) resolves in the database")
+	if wb == null:
+		return
+	_check(wb.card_type == "Equipment" and wb.cost == 2,
+		"Warpwood Binding is a 2-cost Equipment")
+	var info: Dictionary = StackResolver._equipment_info(wb)
+	_check(info.get("slot", "") == "waist",
+		"…in the WAIST slot, shared with Mugger's Belt")
+	_check(int(info.get("def", -1)) == 1, "…with DEF 1")
+	_check(int(info.get("capacity", 0)) == 1, "…Waist (1), the default capacity")
+	_check(StackResolver.equipment_hand_cost(wb) == 0,
+		"…costing 0 hands (it is armor), so a Two-Handed weapon still fits")
+	var seg := ""
+	for s2 in wb.effects.split("|"):
+		if s2.begins_with("strike_cost_mod:"):
+			seg = s2
+	_check(seg == "strike_cost_mod:-1:0:Ranged",
+		"…and carrying strike_cost_mod:-1:0:Ranged — a RANGED-only discount for US, no tax on THEM (got '%s')" % seg)
+	_check(wb.card_subtype == "Mail", "…printed Armor - Mail")
+	_check(wb.rarity == "Rare", "…Rare")
+	_check(wb.has_class("Hunter"), "…legal for Hunter")
+	for cls in ["Druid", "Mage", "Paladin", "Priest", "Rogue", "Shaman", "Warlock", "Warrior"]:
+		_check(not wb.has_class(cls), "…NOT legal for %s" % cls)
+
+
 func _test_deathdealer_breastplate_recipe() -> void:
 	# Pure CSV on Eye of Rend's aura, so the AMOUNT is what fails silently: a
 	# mistyped bonus leaves a 5-cost DEF 1 chestpiece that boosts nothing, and a
@@ -2451,6 +2517,29 @@ func _test_moonstrider_boots_recipe() -> void:
 	_check(not has_break, "…and has NO destroy_self_on_hero_damage break clause")
 	_check(mb.has_class("Druid") and mb.has_class("Rogue"),
 		"…restricted to Druid / Rogue (100.2a)")
+
+
+# Erytheis (outland_156), pinned against the REAL database. The effects key is
+# what routes her into the targeted death-trigger queue; a typo would leave a
+# vanilla 1/1 whose death does nothing, with no gate anywhere to fail on. The
+# AMOUNT and the DMG_TYPE are separate silent failures (int("") is 0, and an
+# empty type is simply untyped damage). The key is also one character from
+# Vexra Darkfall's `deal_damage_hero_per_hand`, which has a HERO-ONLY pool, so
+# the two are asserted distinct.
+func _test_erytheis_recipe() -> void:
+	var db := _make_db()
+	var ery := db.get_def("outland_156") as CardDef
+	_check(ery != null, "outland_156 (Erytheis) resolves in the database")
+	if ery == null:
+		return
+	_check(ery.card_type == "Ally" and not ery.is_instant,
+		"Erytheis is a plain (non-Instant) Ally")
+	_check(ery.cost == 1 and ery.printed_atk == 1 and ery.printed_health == 1,
+		"Erytheis is a 1-cost 1/1")
+	_check(ery.effects.find("on_destroyed:deal_damage_to_target:1:arcane") != -1,
+		"...carries the hero-or-ally death burn, amount 1, arcane")
+	_check(ery.effects.find("deal_damage_hero_per_hand") == -1,
+		"...and NOT Vexra Darkfall's hero-only per-hand key")
 
 
 func _test_emerald_scale_greaves_recipe() -> void:

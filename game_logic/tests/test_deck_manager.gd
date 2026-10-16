@@ -88,6 +88,7 @@ func _ready() -> void:
 	_test_stronghold_gauntlets_recipe()
 	_test_shiv_recipe()
 	_test_timeslicer_recipe()
+	_test_emerald_scale_greaves_recipe()
 
 	print("\n=== %d passed, %d failed ===" % [_pass, _fail])
 	get_tree().quit(0 if _fail == 0 else 1)
@@ -2450,3 +2451,43 @@ func _test_moonstrider_boots_recipe() -> void:
 	_check(not has_break, "…and has NO destroy_self_on_hero_damage break clause")
 	_check(mb.has_class("Druid") and mb.has_class("Rogue"),
 		"…restricted to Druid / Rogue (100.2a)")
+
+
+func _test_emerald_scale_greaves_recipe() -> void:
+	# The power is the whole card, and every field of it fails SILENTLY: a
+	# mistyped effect key leaves a 4-cost DEF 2 armor whose power resolves into
+	# nothing, a missing `sacrifice_self` makes it a repeatable [Activate] ready
+	# engine, and a wrong TARGETS kind would let it ready the OPPONENT's allies.
+	var db := _make_db()
+	var g := db.get_def("outland_196") as CardDef
+	_check(g != null, "outland_196 (Emerald-Scale Greaves) resolves in the database")
+	if g == null:
+		return
+	_check(g.card_type == "Equipment" and g.cost == 4,
+		"Emerald-Scale Greaves is a 4-cost Equipment")
+	var info: Dictionary = StackResolver._equipment_info(g)
+	_check(info.get("slot", "") == "legs",
+		"…in the LEGS slot, shared with Devilsaur Leggings")
+	_check(int(info.get("def", -1)) == 2,
+		"…with DEF 2 — a real shielder at the prevention point (717.2c)")
+	_check(int(info.get("capacity", 0)) == 1, "…Legs (1), the default capacity")
+	_check(StackResolver.equipment_hand_cost(g) == 0,
+		"…costing 0 hands (it is armor), so a Two-Handed weapon still fits")
+	var ap: Dictionary = StackResolver._ally_activated_power(g)
+	_check(not ap.is_empty(), "…carrying an activated power")
+	_check(String(ap.get("effect", "")) == "ready_ally_target",
+		"…whose effect is ready_ally_target (got '%s')" % ap.get("effect", ""))
+	_check(String(ap.get("targets", "")) == "friendly_ally",
+		"…aimed at a friendly_ally — the OPPONENT's allies are never legal")
+	_check(StackResolver.power_resource_cost(ap, 0) == 2, "…for 2 resources")
+	_check(StackResolver.power_has_extra_cost(String(ap.get("extra_cost", "")), "sacrifice_self"),
+		"…paid additionally with sacrifice_self — no [Activate] tap symbol, and "
+		+ "the destroy lands at ANNOUNCEMENT (707.1e), so it can't be answered")
+	_check(not StackResolver.power_has_extra_cost(String(ap.get("extra_cost", "")), "no_activate"),
+		"…and NOT no_activate, which sacrifice_self already implies")
+	_check(g.card_subtype == "Mail", "…printed Armor - Mail")
+	_check(g.rarity == "Rare", "…Rare")
+	for cls in ["Hunter", "Shaman"]:
+		_check(g.has_class(cls), "…legal for %s" % cls)
+	for cls in ["Druid", "Mage", "Paladin", "Priest", "Rogue", "Warlock", "Warrior"]:
+		_check(not g.has_class(cls), "…NOT legal for %s" % cls)

@@ -8025,6 +8025,19 @@ static func _can_use_ally_power(state: GameState, action: PendingAction,
 	# "hero_or_ally" needs no such gate: a hero is always in play.
 	if targets_kind == "ally" and not _any_legal_ally_target(state, db):
 		return false
+	# A "friendly_ally" power needs an ally in the SOURCE PLAYER's own party to
+	# point at. On an ALLY body (Bizzik, Katsin) the pool is never empty while
+	# the source is in play, so this never bit before — but on EQUIPMENT
+	# (Emerald-Scale Greaves) an empty party is perfectly possible, and without
+	# this the card would stay green with nothing to ready.
+	if targets_kind == "friendly_ally":
+		var any_friendly := false
+		for f_ally: CardInstance in state.cards_in_zone(action.source_player + "_ally_row"):
+			if _is_legal_target(state, f_ally.instance_id, db, false, action.source_player):
+				any_friendly = true
+				break
+		if not any_friendly:
+			return false
 	# Staff of Dominance: "Gain control of target ally with cost X." As with
 	# "Chipper" Ironbane, X is not a free choice — it must equal the target's
 	# PRINTED cost, so the power is really "pick an ally you can afford, then pay
@@ -8680,6 +8693,23 @@ static func _resolve_use_ally_power(state: GameState, action: PendingAction,
 					and _is_hero_or_ally(state, cp_target, db):
 				events.append_array(_apply_damage_riders(
 					state, cp_target, card_id, "cannot_protect"))
+		"ready_ally_target":
+			# Emerald-Scale Greaves: "(2), Destroy Emerald-Scale Greaves -> Ready
+			# target friendly ally." The engine's first power that readies a TARGET
+			# (Dragonkin Menace's `ready_party_character` is a CHOICE, so 706 never
+			# applies to it, and Galway Steamwhistle's weapon pick is a resolution
+			# choice too). "Friendly ally" is the caster's own ally_row read live,
+			# totems included (305.3a); the opponent's allies are never legal.
+			# Rule 706 / glossary 4217 re-check: an ally that left play, became
+			# Untargetable or CHANGED CONTROL in the response window fizzles the
+			# ready, with the greaves already destroyed (the sacrifice_self cost is
+			# paid at ANNOUNCEMENT, 707.1e). Readying an already-ready ally is a
+			# legal no-op — GameLogic.ready_card returns [] out of play or ready —
+			# so the announcement is never illegal merely for being pointless.
+			var ra_target: String = action.params.get("target_id", "")
+			var ra_card := state.get_card(ra_target)
+			if _is_legal_target(state, ra_target, db, false, action.source_player) 					and _is_ally(state, ra_target) 					and ra_card and ra_card.controller == action.source_player:
+				events.append_array(GameLogic.ready_card(state, ra_target))
 		"prevent_combat_damage_target":
 			# Katsin Bloodoath: "(3) -> Prevent all combat damage that would be
 			# dealt to and dealt by target friendly ally this turn." Bestial

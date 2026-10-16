@@ -764,6 +764,9 @@ func _ready() -> void:
 		_test_frost_nova_instant_speed_and_scope,
 		_test_shadowmeld_hero_elusive_and_untargetable,
 		_test_shadowmeld_expiry_is_respondable,
+		_test_emerald_scale_greaves,
+		_test_emerald_scale_greaves_scope,
+		_test_ai_emerald_scale_greaves,
 	]
 
 	for t in tests:
@@ -46681,3 +46684,178 @@ func _test_moonstrider_boots_scope() -> void:
 	StackResolver.pass_priority(st2, db)
 	eq(st2.pending_equip_sacrifice_player, "p1",
 		"mb-h: Pads + Boots both claim Feet (1)")
+
+# -- Emerald-Scale Greaves (outland_196) ---------------------------------------
+#
+# 4, Armor - Mail, Legs (1), DEF 2, HuSh, Rare:
+#   "(2), Destroy Emerald-Scale Greaves -> Ready target friendly ally."
+#
+# The engine's first power that READIES a target. Dragonkin Menace's
+# `ready_party_character` and Galway Steamwhistle's weapon pick are both
+# CHOICES made at resolution, so 706 never touches either; this one is
+# announced, so it respects Untargetable and fizzles at 4217.
+
+const GREAVES_FX := "equipment:legs:2|activated_power:2:ready_ally_target:0::friendly_ally:sacrifice_self"
+
+
+func _greaves_db() -> MockDB:
+	var db := MockDB.new()
+	db.hero("p1_hero", 30)
+	db.hero("p2_hero", 30)
+	db.equipment("greaves_def", 4, GREAVES_FX, "Mail")
+	db.ally("grunt_def", 3, 3, [], 3)
+	db.ally("ghost_def", 2, 2, ["untargetable"], 2)
+	return db
+
+
+func _greaves_probe(state: GameState, db) -> bool:
+	return StackResolver.can_submit(state, PendingAction.make("use_ally_power", "p1",
+		{"card_id": "greaves", "_skip_target_check": true}), db)
+
+
+func _use_greaves(state: GameState, db, target_id: String) -> void:
+	StackResolver.submit_action(state, PendingAction.make("use_ally_power", "p1",
+		{"card_id": "greaves", "target_id": target_id}), db)
+	StackResolver.pass_priority(state, db)
+	StackResolver.pass_priority(state, db)
+
+
+func _greaves_state(db) -> GameState:
+	var state := _base_state(db, "p1_hero", "p2_hero")
+	state.turn_player = "p1"
+	state.phase = "action"
+	state.priority_player = "p1"
+	_add_resources(state, "p1", 5)
+	_add_equipment_in_play(state, "greaves", "greaves_def", "p1")
+	return state
+
+
+func _test_emerald_scale_greaves() -> void:
+	_buf.append("\n-- Emerald-Scale Greaves: ready target friendly ally --")
+	var db := _greaves_db()
+
+	# eg-a: the ally readies, the greaves are destroyed, 2 resources paid.
+	var st := _greaves_state(db)
+	var g := _add_ally(st, "grunt", "grunt_def", "p1")
+	g.just_summoned = false
+	g.is_exhausted = true
+	_use_greaves(st, db, "grunt")
+	eq(st.get_card("grunt").is_exhausted, false, "eg-a: the target ally readied")
+	eq(st.get_card("greaves").zone_id, "p1_graveyard",
+		"eg-a2: the greaves destroyed themselves as a cost")
+	eq(st.get_available_resources("p1"), 3, "eg-a3: 2 resources paid")
+
+	# eg-b: `sacrifice_self` implies NO [Activate] tap symbol, so the greaves
+	#       work while exhausted and the turn they land.
+	var st2 := _greaves_state(db)
+	st2.get_card("greaves").is_exhausted = true
+	var g2 := _add_ally(st2, "grunt", "grunt_def", "p1")
+	g2.just_summoned = false
+	g2.is_exhausted = true
+	_use_greaves(st2, db, "grunt")
+	eq(st2.get_card("grunt").is_exhausted, false,
+		"eg-b: usable while the greaves themselves are exhausted")
+
+	# eg-c: readying an already-READY ally is a legal no-op - per 707.1 the
+	#       announcement sequence never asks whether an effect does anything.
+	var st3 := _greaves_state(db)
+	var g3 := _add_ally(st3, "grunt", "grunt_def", "p1")
+	g3.just_summoned = false
+	eq(StackResolver.can_submit(st3, PendingAction.make("use_ally_power", "p1",
+		{"card_id": "greaves", "target_id": "grunt"}), db), true,
+		"eg-c: announcing it at a ready ally is legal")
+
+
+func _test_emerald_scale_greaves_scope() -> void:
+	_buf.append("\n-- Emerald-Scale Greaves: pool, 706 and the fizzle --")
+	var db := _greaves_db()
+
+	# eg-d: "friendly ally" - an OPPOSING ally is never legal, and neither is
+	#       our own HERO.
+	var st := _greaves_state(db)
+	var foe := _add_ally(st, "foe", "grunt_def", "p2")
+	foe.just_summoned = false
+	foe.is_exhausted = true
+	eq(StackResolver.can_submit(st, PendingAction.make("use_ally_power", "p1",
+		{"card_id": "greaves", "target_id": "foe"}), db), false,
+		"eg-d: an opposing ally is not a friendly ally")
+	eq(StackResolver.can_submit(st, PendingAction.make("use_ally_power", "p1",
+		{"card_id": "greaves", "target_id": "p1_hero"}), db), false,
+		"eg-d2: a hero is never a legal `friendly_ally` target")
+	eq(_greaves_probe(st, db), false,
+		"eg-d3: the probe is dark - an opposing ally is no candidate")
+
+	# eg-e: 706 - an Untargetable ally of ours can't be chosen.
+	var st2 := _greaves_state(db)
+	var gh := _add_ally(st2, "ghost", "ghost_def", "p1")
+	gh.just_summoned = false
+	gh.is_exhausted = true
+	eq(StackResolver.can_submit(st2, PendingAction.make("use_ally_power", "p1",
+		{"card_id": "greaves", "target_id": "ghost"}), db), false,
+		"eg-e: Untargetable blocks the announcement (706)")
+
+	# eg-f: the no-target probe goes DARK with an empty party. On an ALLY body
+	#       (Bizzik, Katsin) a `friendly_ally` pool can never be empty while the
+	#       source is in play; on EQUIPMENT it can.
+	var st3 := _greaves_state(db)
+	eq(_greaves_probe(st3, db), false, "eg-f: dark with no ally in our own party")
+	var g3 := _add_ally(st3, "grunt", "grunt_def", "p1")
+	g3.just_summoned = false
+	eq(_greaves_probe(st3, db), true, "eg-f2: lit once we control an ally")
+
+	# eg-g: 706 / 4217 - an ally killed in the response window fizzles the
+	#       ready, and the greaves are spent anyway (707.1e: the sacrifice_self
+	#       cost is paid at ANNOUNCEMENT, before anyone gets priority).
+	var st4 := _greaves_state(db)
+	var g4 := _add_ally(st4, "grunt", "grunt_def", "p1")
+	g4.just_summoned = false
+	g4.is_exhausted = true
+	StackResolver.submit_action(st4, PendingAction.make("use_ally_power", "p1",
+		{"card_id": "greaves", "target_id": "grunt"}), db)
+	eq(st4.get_card("greaves").zone_id, "p1_graveyard",
+		"eg-g: the greaves are destroyed at ANNOUNCEMENT")
+	GameLogic.destroy_card(st4, "grunt", "", db)
+	StackResolver.pass_priority(st4, db)
+	StackResolver.pass_priority(st4, db)
+	eq(st4.get_card("grunt").zone_id, "p1_graveyard",
+		"eg-g2: the target is gone, so the ready fizzled with the cost paid")
+
+
+func _test_ai_emerald_scale_greaves() -> void:
+	_buf.append("\n-- Emerald-Scale Greaves: AI gate --")
+	var db := _greaves_db()
+	var ai := BaseAI.new()
+
+	# eg-h: on OUR turn, readying a spent attacker is worth the card.
+	var st := _greaves_state(db)
+	var g := _add_ally(st, "grunt", "grunt_def", "p1")
+	g.just_summoned = false
+	g.is_exhausted = true
+	var found := false
+	for a in ai._get_ally_power_actions(st, db, "p1"):
+		if a.params.get("card_id", "") == "greaves" \
+				and a.params.get("target_id", "") == "grunt":
+			found = true
+	eq(found, true, "eg-h: the AI readies a spent attacker on its own turn")
+
+	# eg-i: nothing exhausted - hold the greaves rather than throwing a 4-cost
+	#       DEF 2 armor away for a no-op.
+	var st2 := _greaves_state(db)
+	var g2 := _add_ally(st2, "grunt", "grunt_def", "p1")
+	g2.just_summoned = false
+	var found2 := false
+	for a in ai._get_ally_power_actions(st2, db, "p1"):
+		if a.params.get("card_id", "") == "greaves":
+			found2 = true
+	eq(found2, false, "eg-i: held with nothing exhausted to ready")
+
+	# eg-j: a SUMMONING-SICK exhausted ally buys no attack either.
+	var st3 := _greaves_state(db)
+	var g3 := _add_ally(st3, "grunt", "grunt_def", "p1")
+	g3.just_summoned = true
+	g3.is_exhausted = true
+	var found3 := false
+	for a in ai._get_ally_power_actions(st3, db, "p1"):
+		if a.params.get("card_id", "") == "greaves":
+			found3 = true
+	eq(found3, false, "eg-j: a summoning-sick ally is not worth the card")

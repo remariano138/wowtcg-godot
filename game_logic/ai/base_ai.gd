@@ -5445,6 +5445,48 @@ func _get_ally_power_actions(state: GameState, db, player_id: String) -> Array[P
 					if StackResolver.can_submit(state, act, db):
 						result.append(act)
 						break
+		elif ap.get("effect", "") == "ready_ally_target":
+			# Emerald-Scale Greaves: "(2), Destroy Emerald-Scale Greaves -> Ready
+			# target friendly ally." The greaves are spent for good, so the generic
+			# friendly-target branch would throw a 4-cost DEF 2 armor away to ready
+			# an ally that then does nothing. It fires only when the ready BUYS
+			# something, and which something depends on whose turn it is:
+			#
+			#   OUR TURN: a second attack. The candidate must be an exhausted ally
+			#     that would be a productive attacker once readied — summoning
+			#     sickness and a 0 forecast ATK both make it pointless — and we take
+			#     the biggest one.
+			#   THEIR TURN: a second block. Dragonkin Menace's heuristic exactly —
+			#     an opposing attack underway and an exhausted PROTECTOR of ours, so
+			#     readying it before the protect point (602.2) blocks this attack.
+			#
+			# Deliberately NOT modeled: refunding a spent [Activate] power for a
+			# second use, the same card-specific judgement left unmade for
+			# Dragonkin Menace.
+			var ry_own_turn: bool = state.turn_player == player_id
+			if not ry_own_turn and not _opposing_attack_underway(state, player_id):
+				continue
+			var ry_target := ""
+			var ry_best := 0
+			for own_ally: CardInstance in state.cards_in_zone(player_id + "_ally_row"):
+				if not own_ally.is_exhausted:
+					continue
+				if ry_own_turn:
+					if own_ally.just_summoned:
+						continue
+				elif not StackResolver._has_keyword(own_ally, "protector", db, state):
+					continue
+				var ry_val := forecast_atk(state, db, own_ally.instance_id, false)
+				if ry_own_turn and ry_val <= 0:
+					continue
+				if ry_target == "" or ry_val > ry_best:
+					ry_best = ry_val
+					ry_target = own_ally.instance_id
+			if ry_target != "":
+				var ry_act := PendingAction.make("use_ally_power", player_id,
+					{"card_id": card.instance_id, "target_id": ry_target})
+				if StackResolver.can_submit(state, ry_act, db):
+					result.append(ry_act)
 		elif ap.get("effect", "") == "cant_protect_target":
 			# Jin'lak Nightfang: "(3) -> Target hero or ally can't protect this
 			# turn." Purely an offensive enabler, so it is worth 3 resources

@@ -396,6 +396,7 @@ static func pass_priority(state: GameState, db = null) -> Array[GameEvent]:
 	# prompt in the same call as the play that caused it, exactly as the old
 	# per-resolution checks did.
 	var events: Array[GameEvent] = []
+	events.append_array(revalidate_death_trigger(state, db))
 	events.append_array(drain_uniqueness_checks(state, db))
 	events.append_array(drain_state_based_deaths(state, db))
 	events.append_array(drain_attachment_host_checks(state, db))
@@ -17555,6 +17556,41 @@ static func _open_next_death_trigger(state: GameState, db) -> Array[GameEvent]:
 			trigger.get("card_id", ""), trigger.get("controller", ""))]
 	state.pending_death_target_player = ""
 	return []
+
+
+# Re-check the pool of the death trigger that is CURRENTLY awaiting a pick, and
+# fizzle it when nothing legal is left (706.2 / glossary 4217 — a target that
+# left play takes the announcement with it).
+#
+# The open/fizzle test in _fire_on_destroyed happens at QUEUE time, and targets
+# can leave play AFTERWARDS without anything re-asking: the destruction that
+# fired the trigger is often one of several landing together (combat's
+# simultaneous packets, an AoE, a chain of death triggers), and each is destroyed
+# in its own step. So a Boneshanks that dies alongside the board's last other
+# ally queues a trigger with a legal pool and then has none, which left the
+# choice point open with nothing to click — a hard stall, since it hard-blocks
+# can_submit and pass_priority.
+#
+# Called from the priority gate (the leading drain in pass_priority, so a stuck
+# point clears itself before the pass is even judged) and from the scene right
+# before it prompts. Returns the death_target_required event for whichever
+# trigger is open after the sweep, or [] when the queue has emptied.
+static func revalidate_death_trigger(state: GameState, db) -> Array[GameEvent]:
+	if state.pending_death_target_player == "":
+		return []
+	if state.pending_death_triggers.is_empty():
+		state.pending_death_target_player = ""
+		return []
+	var trigger: Dictionary = state.pending_death_triggers[0]
+	if not get_death_trigger_targets(state, db,
+			str(trigger.get("key", "destroy_target")),
+			state.pending_death_target_player).is_empty():
+		return []
+	# The front trigger has run out of legal targets: drop it and let
+	# _open_next_death_trigger either open the next one or clear the marker.
+	state.pending_death_triggers.pop_front()
+	state.pending_death_target_player = ""
+	return _open_next_death_trigger(state, db)
 
 
 # Resolve the active death trigger (Boneshanks): destroy the chosen ally, then

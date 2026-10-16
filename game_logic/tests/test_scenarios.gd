@@ -11907,6 +11907,29 @@ func _test_boneshanks_death_trigger() -> void:
 	ok(not st5.is_in_play("victim"), "sc40i-n: p2 forced to destroy its remaining ally")
 	eq(st5.pending_death_target_player, "", "sc40i-o: queue fully drained")
 
+	# ── Case F: the last legal target dies AFTER the trigger was queued ──
+	# Combat's packets land simultaneously but each destruction is its own step,
+	# so Boneshanks' trigger can be queued while the board's only other ally is
+	# still in play and then have nothing left to point at. That used to leave
+	# the choice point open with nothing to click — a hard stall, since it blocks
+	# both can_submit and pass_priority.
+	var st6 := _base_state(db, "p1_hero", "p2_hero")
+	_add_ally(st6, "bone6", "bone_def", "p1")
+	_add_ally(st6, "other6", "wisp_def", "p2")
+	StackResolver._destroy_card_trigger(st6, "bone6", "bone6", db)
+	eq(st6.pending_death_target_player, "p1",
+		"sc40i-p: trigger queued while the other ally is still in play")
+	# That ally now dies too (the other half of the same combat).
+	GameLogic.destroy_card(st6, "other6", "bone6")
+	eq(StackResolver.get_active_death_target_targets(st6, db).size(), 0,
+		"sc40i-q: no legal target remains")
+	StackResolver.revalidate_death_trigger(st6, db)
+	eq(st6.pending_death_target_player, "",
+		"sc40i-r: the trigger fizzles instead of stalling")
+	ok(st6.pending_death_triggers.is_empty(), "sc40i-s: queue drained")
+	ok(not StackResolver.pass_priority(st6, db).is_empty(),
+		"sc40i-t: priority moves again")
+
 
 # ══════════════════════════════════════════════════════════════════════════════
 # SCENARIO 40e — Lady Jaina Proudmoore: "Opposing allies can't attack." A live

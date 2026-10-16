@@ -5483,6 +5483,20 @@ func _handle_deck_search_choice(payload: Dictionary) -> void:
 
 
 func _handle_death_target(payload: Dictionary) -> void:
+	# The pool was tested when the trigger was QUEUED, and the destruction that
+	# fired it is often one of several landing together (combat's simultaneous
+	# packets, an AoE), so the last legal target may have died in between. Ask
+	# again before prompting, or the choice opens with nothing to click (706.2).
+	var reval := StackResolver.revalidate_death_trigger(_state, _db)
+	if _state.pending_death_target_player == "":
+		EventBus.emit_events(reval)
+		_refresh_ui()
+		_schedule_next_turn()
+		return
+	if not reval.is_empty():
+		# A different trigger is open now; its own event drives the prompt.
+		EventBus.emit_events(reval)
+		return
 	var card_id: String = payload.get("card_id", "")
 	var ctrl: String    = payload.get("player", "")
 	var ctrl_type := _p1_type if ctrl == "p1" else _p2_type

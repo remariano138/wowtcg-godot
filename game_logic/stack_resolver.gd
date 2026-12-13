@@ -9908,6 +9908,16 @@ static func _hero_keyword_aura(state: GameState, player_id: String,
 			if parts[0].strip_edges() == "hero_keyword" \
 					and parts.size() > 1 and parts[1].strip_edges() == keyword:
 				return true
+			# Prowl (outland_25): "Your hero has stealth while in cat form" =
+			# `hero_keyword_in_form:FORMS:KEYWORD`, FORMS a `+`-joined list. The
+			# form is read LIVE off the form name (hero_form_states), so the grant
+			# lifts the instant the form leaves play.
+			if parts[0].strip_edges() == "hero_keyword_in_form" \
+					and parts.size() > 2 and parts[2].strip_edges() == keyword:
+				var forms := state.hero_form_states(player_id, db)
+				for f in parts[1].strip_edges().split("+"):
+					if f.strip_edges().to_lower() in forms:
+						return true
 	return false
 
 
@@ -11542,10 +11552,20 @@ static func _fire_stealth_break(state: GameState, db) -> Array[GameEvent]:
 			# already left play is never asked.
 			for card in state.cards_in_play(pid):
 				var def := state.effective_def(card.instance_id, db)
-				if not def or not _has_effect_flag(def, "destroy_self_on_hero_damage"):
+				if not def:
 					continue
-				events.append_array(_destroy_card_trigger(
-						state, card.instance_id, source_id, db))
+				if _has_effect_flag(def, "destroy_self_on_hero_damage"):
+					events.append_array(_destroy_card_trigger(
+							state, card.instance_id, source_id, db))
+				elif _has_effect_flag(def, "return_self_on_hero_damage"):
+					# Prowl (outland_25): "When your hero deals damage, put Prowl
+					# into its owner's hand." Same sweep and scope as Stealth's
+					# break, but a bounce — not a destruction, so no on_destroyed
+					# trigger and no ally_destroyed log entry. Owner's hand (415.9d).
+					events.append_array(GameLogic.move_card(
+							state, card.instance_id, card.owner + "_hand"))
+					events.append(GameEvent.card_returned_to_hand(
+							card.instance_id, source_id))
 	return events
 
 

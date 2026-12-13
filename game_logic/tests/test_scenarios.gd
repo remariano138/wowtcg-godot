@@ -352,6 +352,7 @@ func _ready() -> void:
 		_test_master_of_deception,
 		_test_stealth_breaks_on_hero_damage,
 		_test_stealth_break_scope,
+		_test_prowl,
 		_test_stealth_combat_break,
 		_test_form_uniqueness_shapeshift,
 		_test_bash_freezes_and_grants_bear_form,
@@ -25646,6 +25647,53 @@ func _test_stealth_breaks_on_hero_damage() -> void:
 	StackResolver.pass_priority(st, db)
 	eq(st.get_card("sn").zone_id, "p1_hero_row",
 		"st-h: replayed after this turn's damage — it survives")
+
+
+func _test_prowl() -> void:
+	_buf.append("\n-- Prowl: stealth while in cat form; hero damage returns it to hand --")
+	var db := _stealth_db()
+	db.instant("outland_25", 1, "ongoing|hero_keyword_in_form:cat:stealth|return_self_on_hero_damage", "Feral")
+	db.instant("cat_def", 1, "ongoing|form:1|form_state:cat")
+	db.instant("bearf_def", 1, "ongoing|form:1|form_state:bear")
+	var st := _base_state(db, "p1_hero", "p2_hero")
+	_add_resources(st, "p1", 10)
+	st.players["p1"].resource_placed_this_turn = true
+	_add_form_in_play(st, "pr", "outland_25", "p1")
+	var hero := st.get_card("p1_hero")
+	ok(not StackResolver._has_keyword(hero, "stealth", db, st), "pr-a: no form -> no stealth")
+	_add_form_in_play(st, "bf", "bearf_def", "p1")
+	ok(not StackResolver._has_keyword(hero, "stealth", db, st), "pr-b: bear form -> no stealth")
+	GameLogic.move_card(st, "bf", "p1_graveyard")
+	_add_form_in_play(st, "cf", "cat_def", "p1")
+	ok(StackResolver._has_keyword(hero, "stealth", db, st), "pr-c: cat form -> stealth")
+	ok(not StackResolver._has_keyword(st.get_card("p2_hero"), "stealth", db, st),
+		"pr-d: opposing hero unaffected")
+	# Protectors can't protect against a stealthed attacker (602.2a).
+	_add_ally(st, "prot", "prot_def", "p2")
+	eq(StackResolver.get_legal_protectors(st, "p1_hero", "p2_hero", db).size(), 0,
+		"pr-e: no protectors vs stealthed hero")
+	# Hero damage returns Prowl to its owner's hand (not destroyed).
+	_add_card_to_hand(st, "burn", "burn_def", "p1")
+	StackResolver.submit_action(st, PendingAction.make("play_instant", "p1",
+		{"card_id": "burn", "target_id": "p2_hero"}), db)
+	StackResolver.pass_priority(st, db)
+	StackResolver.pass_priority(st, db)
+	eq(st.get_card("pr").zone_id, "p1_hand", "pr-f: Prowl returned to hand")
+	eq(st.pending_form_return_player, "", "pr-g: no destroy/pay-return point")
+	ok(not StackResolver._has_keyword(hero, "stealth", db, st), "pr-h: stealth gone with it")
+	# Opponent's hero damage does not return it.
+	var st2 := _base_state(db, "p1_hero", "p2_hero")
+	_add_resources(st2, "p2", 10)
+	st2.players["p2"].resource_placed_this_turn = true
+	_add_form_in_play(st2, "pr2", "outland_25", "p1")
+	st2.turn_player = "p2"
+	st2.priority_player = "p2"
+	_add_card_to_hand(st2, "burn2", "burn_def", "p2")
+	StackResolver.submit_action(st2, PendingAction.make("play_instant", "p2",
+		{"card_id": "burn2", "target_id": "p1_hero"}), db)
+	StackResolver.pass_priority(st2, db)
+	StackResolver.pass_priority(st2, db)
+	eq(st2.get_card("pr2").zone_id, "p1_hero_row", "pr-i: opposing hero damage leaves it")
 
 
 func _test_stealth_break_scope() -> void:

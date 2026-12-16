@@ -259,6 +259,10 @@ var _x_max:          int = 0
 var _gy_dialog:        Panel
 var _gy_dimmer:        ColorRect
 var _gy_title:         Label
+var _gy_subtitle:      Label
+# Source card of the chain link currently resolving ("link_resolving" event), so
+# a choice its resolution opens (reveal-pick, deck search) can name its origin.
+var _gy_link_source:   String = ""
 var _gy_scroll:        ScrollContainer
 var _gy_body:          VBoxContainer   # holds one (optionally labelled) grid per section
 var _gy_confirm_nodes: Array = []      # the "are you sure?" popup, when the search asks for one
@@ -4437,6 +4441,8 @@ func _show_mulligan_panel() -> void:
 	if _turn_info_window and is_instance_valid(_turn_info_window):
 		_set_window_open(_turn_info_window, false)
 	_mulligan_awaiting_ack     = false
+		"link_resolving":
+			_gy_link_source = String(event.payload.get("source_id", ""))
 	_mulligan_btn.visible      = true
 	_mulligan_btn.disabled     = false
 	_mulligan_ready_btn.text   = "Ready  (keep hand)"
@@ -4953,10 +4959,11 @@ func _handle_reveal_pick(payload: Dictionary) -> void:
 		elif not has_pick:
 			title = "Revealed top %d — no %scard to keep (all go to bottom of deck)" \
 					% [revealed.size(), type_label]
-		_open_gy_dialog(revealed, false, title, 1 if has_pick else 0, 1)
+		_open_gy_dialog(revealed, false, title, 1 if has_pick else 0, 1, true, [],
+				_gy_card_name(_gy_link_source))
 		_gy_reveal_mode = true
 		_gy_cancel_btn.visible = false
-		_gy_confirm_btn.text = "OK (C)"
+		_gy_confirm_btn.text = "Confirm (C)"
 		if hostile:
 			_set_status("🎯 %s: choose a card to put into %s's hand"
 					% [chooser.to_upper(), player.to_upper()])
@@ -5474,7 +5481,8 @@ func _handle_deck_search_choice(payload: Dictionary) -> void:
 		_schedule_next_turn()
 		return
 	_open_gy_dialog(card_ids, false,
-			"Search your deck for a %s card, or decline" % card_type, 0, 1)
+			"Search your deck for a %s card, or decline" % card_type, 0, 1, true, [],
+			_gy_card_name(_gy_link_source))
 	_gy_herod_mode = true
 	_gy_confirm_btn.text = "Put on top (C)"
 	_gy_cancel_btn.text = "Decline (Esc)"
@@ -6487,7 +6495,7 @@ func _build_graveyard_dialog() -> void:
 
 	_gy_title = Label.new()
 	_gy_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_gy_title.add_theme_font_size_override("font_size", 20)
+	_gy_title.add_theme_font_size_override("font_size", 24)
 	vbox.add_child(_gy_title)
 
 	# Cards wrap into rows; the scroll container caps the dialog height when
@@ -6636,13 +6644,29 @@ const GY_MAX_DIALOG_H := 920
 
 func _open_gy_dialog(card_ids: Array, view_only: bool, title: String,
 		min_count: int, max_count: int, modal: bool = true,
-		sections: Array = []) -> void:
+		sections: Array = [], source_name: String = "") -> void:
 	_gy_selected.clear()
 	_gy_view_only = view_only
 	_gy_peek_active = not modal
 	_gy_min = min_count
 	_gy_max = max_count
-	_gy_title.text = title
+	# Title = the card the effect comes from, subtitle = what to do. Callers
+	# that pass no source but phrase the title "Card Name — instruction" are
+	# split on the first " — ", so every existing title gets the layout.
+	var subtitle := ""
+	var head_text := title
+	if source_name != "":
+		head_text = source_name
+		subtitle = title
+	elif title.contains(" — "):
+		var cut := title.find(" — ")
+		head_text = title.substr(0, cut)
+		subtitle = title.substr(cut + 3)
+	if subtitle != "":
+		subtitle = subtitle.substr(0, 1).to_upper() + subtitle.substr(1)
+	_gy_title.text = head_text
+	_gy_subtitle.text = subtitle
+	_gy_subtitle.visible = subtitle != ""
 
 	# remove_child BEFORE queue_free: freeing is deferred to end of frame, and a
 	# queued browser (Circle of Life, Recombobulation) re-opens this dialog
@@ -6684,7 +6708,9 @@ func _open_gy_dialog(card_ids: Array, view_only: bool, title: String,
 		var grid := GridContainer.new()
 		grid.add_theme_constant_override("h_separation", 14)
 		grid.add_theme_constant_override("v_separation", 14)
-		grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		# SHRINK_CENTER: the grid keeps its natural width and sits centred in a
+		# dialog widened for a long title.
+		grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 		grid.columns = cols
 		for cid in ids:
 			grid.add_child(_make_gy_card_button(cid as String))
@@ -6702,7 +6728,16 @@ func _open_gy_dialog(card_ids: Array, view_only: bool, title: String,
 	# Size to content: width from columns, height from the card rows plus the
 	# section headings/empty markers (capped → scrolls).
 	var content_w: int = cols * int(GY_CARD_SIZE.x + 14) + 60
-	var content_h: int = card_rows * int(GY_CARD_SIZE.y + 14) + head_lines * 34 + 140
+	# Neither title line wraps, so the dialog is the widest of: the card grid,
+	# the card name, the instruction.
+	for lbl in [_gy_title, _gy_subtitle]:
+		if lbl.visible and lbl.text != "":
+			var w: float = lbl.get_theme_font("font").get_string_size(
+					lbl.text, HORIZONTAL_ALIGNMENT_LEFT, -1,
+					lbl.get_theme_font_size("font_size")).x
+			content_w = max(content_w, int(w) + 80)
+	var content_h: int = card_rows * int(GY_CARD_SIZE.y + 14) + head_lines * 34 + 140 \
+			+ (30 if _gy_subtitle.visible else 0)
 	_gy_dialog.size = Vector2(max(content_w, 480), min(content_h, GY_MAX_DIALOG_H))
 	_gy_dialog.position = (Vector2(1920, 1080) - _gy_dialog.size) * 0.5
 	_gy_dimmer.visible = modal
@@ -6716,6 +6751,12 @@ func _make_gy_card_button(instance_id: String) -> Button:
 	var def: CardDef = _db.get_def(card.card_def_id) if card else null
 	# Reveal-pick: cards that fail the filter are shown (important context) but
 	# tinted red and non-selectable. Empty _gy_selectable ⇒ every card selectable.
+	_gy_subtitle = Label.new()
+	_gy_subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_gy_subtitle.add_theme_font_size_override("font_size", 17)
+	_gy_subtitle.add_theme_color_override("font_color", Color(0.8, 0.82, 0.88))
+	vbox.add_child(_gy_subtitle)
+
 	var pickable := (not _gy_filter_active) or _gy_selectable.has(instance_id)
 	var btn := Button.new()
 	btn.custom_minimum_size = GY_CARD_SIZE
@@ -6907,6 +6948,10 @@ func _on_gy_cancel_pressed() -> void:
 		_resolve_vestia_choice("")   # "you may" — Esc/Cancel declines the return
 		return
 	if _gy_fk_mode:
+		# A deck search (Premeditation, The Missing Diplomat, Circle of Life)
+		# lists its candidates in DECK ORDER, top first, so the position badge
+		# on each card (_gy_deck_position_badge) reads as a sequence.
+		ids = _gy_sorted_by_deck_position(ids)
 		# The draw has already been replaced, so there is nothing to decline:
 		# Esc/Cancel simply re-opens the same pick.
 		_handle_forbidden_pick({"player": _state.pending_fk_pick_player,
@@ -6937,6 +6982,61 @@ func _on_gy_cancel_pressed() -> void:
 
 # Shared exit for the Recombobulation browser: "" declines. Another queued
 # death re-opens the browser through recomb_choice_opened, so this only has to
+# Index of a card in its owner's deck (0 = top, the next card drawn —
+# GameLogic.draw_one takes card_ids[0]), or -1 when it is not in a deck.
+func _gy_deck_index(card: CardInstance) -> int:
+	if card == null or not card.zone_id.ends_with("_deck"):
+		return -1
+	var deck := _state.zones.get(card.zone_id) as Zone
+	return deck.card_ids.find(card.instance_id) if deck else -1
+
+
+func _gy_sorted_by_deck_position(ids: Array) -> Array:
+	var out := ids.duplicate()
+	out.sort_custom(func(a, b) -> bool:
+		var ia := _gy_deck_index(_state.get_card(a as String))
+		var ib := _gy_deck_index(_state.get_card(b as String))
+		if ia < 0 or ib < 0:
+			return false   # not deck cards: keep the given order
+		return ia < ib)
+	return out
+
+
+# Deck searches show WHERE each candidate sits, as browsing a real deck would:
+# with two copies, the player can take the deep one and draw the shallow one
+# naturally. The searcher is looking through their own deck, so this reveals
+# nothing they couldn't see at the table — and the deck is shuffled afterwards
+# (413.2), so the information only matters for the pick itself.
+func _gy_deck_position_badge(btn: Button, card: CardInstance) -> void:
+	var idx := _gy_deck_index(card)
+	if idx < 0:
+		return
+	var deck := _state.zones.get(card.zone_id) as Zone
+	var total: int = deck.card_ids.size()
+	var text := "#%d / %d" % [idx + 1, total]
+	var lbl := Label.new()
+	lbl.text = text
+	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lbl.add_theme_font_size_override("font_size", 14)
+	lbl.add_theme_color_override("font_color", Color(1, 1, 1))
+	lbl.add_theme_color_override("font_outline_color", Color(0, 0, 0))
+	lbl.add_theme_constant_override("outline_size", 5)
+	var bg := StyleBoxFlat.new()
+	bg.bg_color = Color(0.05, 0.08, 0.15, 0.85)
+	bg.set_content_margin_all(3)
+	bg.set_corner_radius_all(3)
+	lbl.add_theme_stylebox_override("normal", bg)
+	lbl.position = Vector2(4, 4)
+	btn.add_child(lbl)
+
+
+# Display name of a card instance (or "" — the popup then shows no source line).
+func _gy_card_name(instance_id: String) -> String:
+	var c := _state.get_card(instance_id) if instance_id != "" else null
+	var d: CardDef = _db.get_def(c.card_def_id) if c else null
+	return d.card_name if d else ""
+
+
 # hand input back to the seated player and resume driving.
 func _resolve_recomb_choice(pick: String) -> void:
 	_close_gy_dialog()
@@ -6962,6 +7062,7 @@ func _resolve_jocasta_choice(pick: String) -> void:
 	else:
 		var act := PendingAction.make("choose_enter_play_target", picker,
 			{"source_card_id": source_id, "target_id": pick})
+	_gy_deck_position_badge(btn, card)
 		EventBus.emit_events(StackResolver.submit_action(_state, act, _db))
 	_exit_choice_peek_mode()
 	_set_status("")

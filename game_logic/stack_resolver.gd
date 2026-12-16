@@ -739,6 +739,12 @@ static func _pass_priority(state: GameState, db = null) -> Array[GameEvent]:
 		# PPP stub: in a future phase, run pre-priority checks (410.5) here
 		# before the turn player gets priority post-resolution.
 		var before_resolve := events.size()
+		# UI-only breadcrumb: which card this link belongs to, so a choice the
+		# resolution opens (a reveal, a deck search) can name its origin.
+		events.append(GameEvent.make("link_resolving", {
+			"action_type": top.action_type,
+			"source_id":   link_source_id(top),
+		}))
 		events.append_array(_resolve(state, top, db))
 		# A link that resolved into NOTHING must still announce itself. Callers
 		# that drive the game off the returned events — the playtest scene's drain
@@ -4065,6 +4071,16 @@ static func _resolve_play_ally(state: GameState,
 static func put_token_into_play(state: GameState, controller: String,
 		token_def_id: String, count: int, db) -> Array[GameEvent]:
 	return _put_token_into_play(state, controller, token_def_id, count, db)
+
+
+# The card a chain link belongs to: the played card, the power's source, the
+# hero for a flip, the quest, or a trigger's source card. "" when none.
+static func link_source_id(action: PendingAction) -> String:
+	for key in ["card_id", "quest_id", "hero_id", "source_card_id", "source_id"]:
+		var v: String = str(action.params.get(key, ""))
+		if v != "":
+			return v
+	return ""
 
 
 static func _put_token_into_play(state: GameState, controller: String,

@@ -44,3 +44,29 @@ moteur ou de rendu n'a été modifié.
 2. Trancher la version de Godot pour `project.godot` (T3 : committer la montée 4.7 ou revenir à 4.6).
 3. Traiter `skills/` dans le dépôt parent (T4 : l'ignorer, le retirer ou le déclarer en sous-module).
 4. Corriger la scène principale morte `res://scenes/boards/DuelTable.tscn` (T1).
+
+
+## 2026-12-19
+
+### Configuration / projet
+- Correction de la scène principale dans `project.godot` : `run/main_scene` passe de `res://scenes/boards/DuelTable.tscn` (dossier `scenes/boards/` absent du dépôt) à `res://playtest.tscn` (scène existante, déjà utilisée par le deck editor). Vérification headless (`--headless --path ... --quit`) : démarrage sans erreur de chargement de scène.
+
+### Tests
+- Ajout de `testing/TEST_PLAN.md` : plan de test du projet (prérequis Godot 4.7.x / Flatpak, commandes headless pour les scènes de test, inventaire des tests, couverture par couche, procédure d'ajout de tests, commande rapide).
+- Baseline documentée (exécution headless observée le 2026-12-18 avec Godot 4.7.2 flatpak, `org.godotengine.Godot`) :
+  - `game_logic/tests/test_primitives.tscn` : 150 pass, 0 fail.
+  - `game_logic/tests/test_stack.tscn` : 46 pass, 0 fail.
+  - `game_logic/tests/test_scenarios.tscn` : 5948 pass, 0 fail.
+  - `game_logic/tests/test_deck_manager.tscn` : 1116 pass, 8 fail (assets tokens manquants/non importés : `token_mechanical_dragonling`, `token_tooga`, `token_mechanical_yeti`, `token_dwarf_warrior` sous `assets/cards/tokens/`).
+  - `game_logic/tests/sim_ai_vs_ai.gd` (`--script`) : 3 deadlocks reproduits (« 201 ticks without progress »).
+- Mise à jour de `testing/TEST_PLAN.md` pour refléter la correction de la scène principale.
+
+### Documentation
+- Ajout de `docs/opencode-dev-optimization.md` : plan local pour optimiser le développement Godot dans OpenCode (constats repo, pistes priorisées — skills `godot-test`/`godot-card`, script de test, réduction du contexte `CLAUDE.md`, fiabilisation Flatpak, discipline de tests — et décisions à trancher). Mise à jour du document pour marquer la correction de `main_scene` comme faite.
+
+### Outillage / maintenance
+- Ajout de la skill locale `.opencode/skills/journal/SKILL.md` (« Journal ») : workflow pour créer/mettre à jour `./Journal.md` avec les principales modifications constatées.
+- Nettoyage d'artefacts locaux : suppression d'un script one-shot accidentel à la racine (`CUsers...scratchpadadd_card_names.py`), suppression du dossier `scratch_tmp/` (PNGs/imports temporaires, non référencés par le code), suppression de 5 résidus `*.tmp` dans `.godot/imported/`.
+
+### Journal
+- Création de `Journal.md` (ce fichier) pour consigner l'historique des changements.

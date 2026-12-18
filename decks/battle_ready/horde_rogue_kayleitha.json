@@ -1,0 +1,150 @@
+{
+  "deck_id": "horde_rogue_kayleitha",
+  "display_name": "Horde Rogue Kayleitha",
+  "hero_card_def_id": "azeroth_11",
+  "card_entries": [
+    {
+      "card_def_id": "azeroth_354",
+      "count": 2,
+      "_card_name": "It's a Secret to Everybody"
+    },
+    {
+      "card_def_id": "azeroth_351",
+      "count": 1,
+      "_card_name": "A Donation of Wool"
+    },
+    {
+      "card_def_id": "azeroth_345",
+      "count": 4,
+      "_card_name": "Torek's Assault"
+    },
+    {
+      "card_def_id": "azeroth_358",
+      "count": 3,
+      "_card_name": "Sunken Treasure"
+    },
+    {
+      "card_def_id": "azeroth_350",
+      "count": 3,
+      "_card_name": "Chasing A-Me 01"
+    },
+    {
+      "card_def_id": "dark_portal_304",
+      "count": 2,
+      "_card_name": "A New Plague"
+    },
+    {
+      "card_def_id": "outland_203",
+      "count": 1,
+      "_card_name": "Predatory Gloves"
+    },
+    {
+      "card_def_id": "azeroth_288",
+      "count": 1,
+      "_card_name": "Eye of Rend"
+    },
+    {
+      "card_def_id": "azeroth_331",
+      "count": 4,
+      "_card_name": "Krol Blade"
+    },
+    {
+      "card_def_id": "outland_201",
+      "count": 1,
+      "_card_name": "Moonstrider Boots"
+    },
+    {
+      "card_def_id": "azeroth_97",
+      "count": 1,
+      "_card_name": "Eviscerate"
+    },
+    {
+      "card_def_id": "dark_portal_83",
+      "count": 1,
+      "_card_name": "Master of Deception"
+    },
+    {
+      "card_def_id": "azeroth_101",
+      "count": 2,
+      "_card_name": "Premeditation"
+    },
+    {
+      "card_def_id": "dark_portal_207",
+      "count": 1,
+      "_card_name": "Dramla Lifebender"
+    },
+    {
+      "card_def_id": "azeroth_94",
+      "count": 2,
+      "_card_name": "Crippling Poison"
+    },
+    {
+      "card_def_id": "dark_portal_127",
+      "count": 1,
+      "_card_name": "Dual Wield"
+    },
+    {
+      "card_def_id": "azeroth_96",
+      "count": 2,
+      "_card_name": "Dismantle"
+    },
+    {
+      "card_def_id": "dark_portal_136",
+      "count": 1,
+      "_card_name": "Cannibalize"
+    },
+    {
+      "card_def_id": "dark_portal_228",
+      "count": 1,
+      "_card_name": "Plagueborn Meatwall"
+    },
+    {
+      "card_def_id": "azeroth_99",
+      "count": 4,
+      "_card_name": "Gouge"
+    },
+    {
+      "card_def_id": "azeroth_102",
+      "count": 4,
+      "_card_name": "Sinister Strike"
+    },
+    {
+      "card_def_id": "azeroth_251",
+      "count": 4,
+      "_card_name": "Mias the Putrid"
+    },
+    {
+      "card_def_id": "dark_portal_85",
+      "count": 2,
+      "_card_name": "Prey on the Weak"
+    },
+    {
+      "card_def_id": "dark_portal_201",
+      "count": 4,
+      "_card_name": "Boneshanks"
+    },
+    {
+      "card_def_id": "azeroth_226",
+      "count": 4,
+      "_card_name": "Bala Silentblade"
+    },
+    {
+      "card_def_id": "dark_portal_233",
+      "count": 4,
+      "_card_name": "Sister Rot"
+    }
+  ],
+  "side_entries": [
+    {
+      "card_def_id": "azeroth_98",
+      "count": 1,
+      "_card_name": "Expose Armor"
+    }
+  ],
+  "recommended_ai_id": "ai_generic",
+  "source": "battle_ready",
+  "metadata": {
+    "author": "playtest"
+  },
+  "_hero_name": "Kayleitha"
+}

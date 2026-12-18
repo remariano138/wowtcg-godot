@@ -1,0 +1,190 @@
+{
+  "deck_id": "horde_warrior_gorebelly",
+  "display_name": "Horde Warrior Gorebelly",
+  "hero_card_def_id": "azeroth_9",
+  "card_entries": [
+    {
+      "card_def_id": "dark_portal_303",
+      "count": 4,
+      "_card_name": "Lazy Peons"
+    },
+    {
+      "card_def_id": "azeroth_345",
+      "count": 1,
+      "_card_name": "Torek's Assault"
+    },
+    {
+      "card_def_id": "azeroth_348",
+      "count": 4,
+      "_card_name": "Big Game Hunter"
+    },
+    {
+      "card_def_id": "outland_229",
+      "count": 1,
+      "_card_name": "Standards and Practices"
+    },
+    {
+      "card_def_id": "dark_portal_302",
+      "count": 2,
+      "_card_name": "Hidden Enemies"
+    },
+    {
+      "card_def_id": "azeroth_358",
+      "count": 1,
+      "_card_name": "Sunken Treasure"
+    },
+    {
+      "card_def_id": "azeroth_350",
+      "count": 2,
+      "_card_name": "Chasing A-Me 01"
+    },
+    {
+      "card_def_id": "azeroth_300",
+      "count": 1,
+      "_card_name": "Stronghold Gauntlets"
+    },
+    {
+      "card_def_id": "azeroth_283",
+      "count": 1,
+      "_card_name": "Deathdealer Breastplate"
+    },
+    {
+      "card_def_id": "azeroth_313",
+      "count": 1,
+      "_card_name": "Arcanite Reaper"
+    },
+    {
+      "card_def_id": "azeroth_312",
+      "count": 4,
+      "_card_name": "Annihilator"
+    },
+    {
+      "card_def_id": "azeroth_290",
+      "count": 1,
+      "_card_name": "Golem Skull Helm"
+    },
+    {
+      "card_def_id": "azeroth_145",
+      "count": 2,
+      "_card_name": "Mortal Strike"
+    },
+    {
+      "card_def_id": "azeroth_257",
+      "count": 2,
+      "_card_name": "Rak Skyfury"
+    },
+    {
+      "card_def_id": "azeroth_142",
+      "count": 1,
+      "_card_name": "Heroic Strike"
+    },
+    {
+      "card_def_id": "azeroth_140",
+      "count": 2,
+      "_card_name": "Demoralizing Shout"
+    },
+    {
+      "card_def_id": "dark_portal_124",
+      "count": 2,
+      "_card_name": "Slam"
+    },
+    {
+      "card_def_id": "dark_portal_232",
+      "count": 4,
+      "_card_name": "Scout Omerrta"
+    },
+    {
+      "card_def_id": "azeroth_146",
+      "count": 4,
+      "_card_name": "Rend"
+    },
+    {
+      "card_def_id": "azeroth_238",
+      "count": 4,
+      "_card_name": "Gartok Skullsplitter"
+    },
+    {
+      "card_def_id": "dark_portal_212",
+      "count": 4,
+      "_card_name": "Grunt Baranka"
+    },
+    {
+      "card_def_id": "dark_portal_224",
+      "count": 4,
+      "_card_name": "Morik"
+    },
+    {
+      "card_def_id": "azeroth_135",
+      "count": 2,
+      "_card_name": "Battle Shout"
+    },
+    {
+      "card_def_id": "dark_portal_227",
+      "count": 2,
+      "_card_name": "Outrider Zarg"
+    },
+    {
+      "card_def_id": "outland_178",
+      "count": 2,
+      "_card_name": "Najan Spiritbinder"
+    },
+    {
+      "card_def_id": "azeroth_275",
+      "count": 2,
+      "_card_name": "Zygore Bladebreaker"
+    }
+  ],
+  "side_entries": [
+    {
+      "card_def_id": "azeroth_275",
+      "count": 2,
+      "_card_name": "Zygore Bladebreaker"
+    },
+    {
+      "card_def_id": "outland_178",
+      "count": 2,
+      "_card_name": "Najan Spiritbinder"
+    }
+  ],
+  "variations": [
+    {
+      "name": "Bladebreaker",
+      "out": [
+        {
+          "card_def_id": "outland_178",
+          "count": 2
+        }
+      ],
+      "in": [
+        {
+          "card_def_id": "azeroth_275",
+          "count": 2
+        }
+      ]
+    },
+    {
+      "name": "Spiritbinder",
+      "description": "give up disarm for more ability removal",
+      "out": [
+        {
+          "card_def_id": "azeroth_275",
+          "count": 2
+        }
+      ],
+      "in": [
+        {
+          "card_def_id": "outland_178",
+          "count": 2
+        }
+      ]
+    }
+  ],
+  "recommended_ai_id": "ai_generic",
+  "strategy": "Vicious melee fighter, hits hard and fast until he can deliver the final Mortal Strike.",
+  "source": "battle_ready",
+  "metadata": {
+    "author": "playtest",
+    "origin": "copied from horde_shaman_grennan_stormspeaker; Shaman abilities swapped for Krol Blades"
+  },
+  "_hero_name": "Gorebelly"
+}

@@ -1,0 +1,160 @@
+﻿{
+  "deck_id": "alliance_warlock_dizdemona",
+  "display_name": "Alliance Warlock Dizdemona",
+  "hero_card_def_id": "azeroth_2",
+  "card_entries": [
+    {
+      "card_def_id": "dark_portal_292",
+      "count": 1,
+      "_card_name": "Operation Recombobulation"
+    },
+    {
+      "card_def_id": "azeroth_340",
+      "count": 4,
+      "_card_name": "The Defias Brotherhood"
+    },
+    {
+      "card_def_id": "azeroth_356",
+      "count": 4,
+      "_card_name": "The Love Potion"
+    },
+    {
+      "card_def_id": "azeroth_355",
+      "count": 2,
+      "_card_name": "Kibler's Exotic Pets"
+    },
+    {
+      "card_def_id": "dark_portal_316",
+      "count": 2,
+      "_card_name": "Finkle Einhorn, At Your Service!"
+    },
+    {
+      "card_def_id": "azeroth_350",
+      "count": 2,
+      "_card_name": "Chasing A-Me 01"
+    },
+    {
+      "card_def_id": "dark_portal_282",
+      "count": 1,
+      "_card_name": "Staff of Dominance"
+    },
+    {
+      "card_def_id": "azeroth_282",
+      "count": 1,
+      "_card_name": "Chromatic Cloak"
+    },
+    {
+      "card_def_id": "azeroth_122",
+      "count": 1,
+      "_card_name": "Dark Pact"
+    },
+    {
+      "card_def_id": "dark_portal_177",
+      "count": 1,
+      "_card_name": "\"Lowdown\" Luppo Shadefizzle"
+    },
+    {
+      "card_def_id": "azeroth_126",
+      "count": 1,
+      "_card_name": "Helwen"
+    },
+    {
+      "card_def_id": "azeroth_151",
+      "count": 1,
+      "_card_name": "From the Shadows"
+    },
+    {
+      "card_def_id": "azeroth_125",
+      "count": 3,
+      "_card_name": "Grimdron"
+    },
+    {
+      "card_def_id": "dark_portal_129",
+      "count": 1,
+      "_card_name": "Escape Artist"
+    },
+    {
+      "card_def_id": "azeroth_207",
+      "count": 1,
+      "_card_name": "Mezzik Darkspark"
+    },
+    {
+      "card_def_id": "azeroth_174",
+      "count": 1,
+      "_card_name": "Adept Breton"
+    },
+    {
+      "card_def_id": "azeroth_134",
+      "count": 2,
+      "_card_name": "Steal Essence"
+    },
+    {
+      "card_def_id": "azeroth_206",
+      "count": 1,
+      "_card_name": "Melgwy Pingzot"
+    },
+    {
+      "card_def_id": "azeroth_176",
+      "count": 4,
+      "_card_name": "Apprentice Teep"
+    },
+    {
+      "card_def_id": "dark_portal_153",
+      "count": 4,
+      "_card_name": "Apprentice Merry"
+    },
+    {
+      "card_def_id": "dark_portal_189",
+      "count": 4,
+      "_card_name": "Scaramanga"
+    },
+    {
+      "card_def_id": "azeroth_219",
+      "count": 2,
+      "_card_name": "Tracker Gallen"
+    },
+    {
+      "card_def_id": "azeroth_183",
+      "count": 1,
+      "_card_name": "Freya Lightsworn"
+    },
+    {
+      "card_def_id": "azeroth_212",
+      "count": 4,
+      "_card_name": "Parvink"
+    },
+    {
+      "card_def_id": "azeroth_130",
+      "count": 2,
+      "_card_name": "Sarmoth"
+    },
+    {
+      "card_def_id": "azeroth_190",
+      "count": 2,
+      "_card_name": "Kena Shadowbrand"
+    },
+    {
+      "card_def_id": "dark_portal_184",
+      "count": 2,
+      "_card_name": "Mya, Dragonling Wrangler"
+    },
+    {
+      "card_def_id": "outland_87",
+      "count": 2,
+      "_card_name": "Jar Soul"
+    },
+    {
+      "card_def_id": "azeroth_200",
+      "count": 3,
+      "_card_name": "Liba Wobblebonk"
+    }
+  ],
+  "recommended_ai_id": "ai_generic",
+  "strategy": "Seduce your opponent with cute Gnomes and dark magic",
+  "source": "battle_ready",
+  "metadata": {
+    "author": "playtest",
+    "origin": "migrated from renderer/tests/playtest.gd"
+  },
+  "_hero_name": "Dizdemona"
+}

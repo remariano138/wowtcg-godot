@@ -4,13 +4,23 @@
   "hero_card_def_id": "azeroth_3",
   "card_entries": [
     {
+      "card_def_id": "azeroth_342",
+      "count": 1,
+      "_card_name": "The Missing Diplomat"
+    },
+    {
       "card_def_id": "azeroth_348",
-      "count": 4,
+      "count": 2,
       "_card_name": "Big Game Hunter"
     },
     {
-      "card_def_id": "dark_portal_289",
+      "card_def_id": "azeroth_355",
       "count": 4,
+      "_card_name": "Kibler's Exotic Pets"
+    },
+    {
+      "card_def_id": "dark_portal_289",
+      "count": 2,
       "_card_name": "Crown of the Earth"
     },
     {
@@ -24,19 +34,14 @@
       "_card_name": "Sunken Treasure"
     },
     {
-      "card_def_id": "azeroth_342",
-      "count": 1,
-      "_card_name": "The Missing Diplomat"
-    },
-    {
-      "card_def_id": "dark_portal_279",
-      "count": 1,
-      "_card_name": "Lok'delar, Stave of the Ancient Keepers"
-    },
-    {
       "card_def_id": "outland_207",
       "count": 1,
       "_card_name": "Warpwood Binding"
+    },
+    {
+      "card_def_id": "azeroth_288",
+      "count": 1,
+      "_card_name": "Eye of Rend"
     },
     {
       "card_def_id": "azeroth_311",
@@ -44,14 +49,9 @@
       "_card_name": "Ancient Bone Bow"
     },
     {
-      "card_def_id": "azeroth_37",
+      "card_def_id": "outland_204",
       "count": 1,
-      "_card_name": "Eagle Eye"
-    },
-    {
-      "card_def_id": "azeroth_39",
-      "count": 1,
-      "_card_name": "Marked for Death"
+      "_card_name": "Sky-Hunter Swift Boots"
     },
     {
       "card_def_id": "azeroth_32",
@@ -64,14 +64,9 @@
       "_card_name": "Rapid Fire"
     },
     {
-      "card_def_id": "outland_204",
-      "count": 1,
-      "_card_name": "Sky-Hunter Swift Boots"
-    },
-    {
-      "card_def_id": "dark_portal_168",
-      "count": 1,
-      "_card_name": "Ilandre Moonspear"
+      "card_def_id": "azeroth_40",
+      "count": 2,
+      "_card_name": "Master of the Hunt"
     },
     {
       "card_def_id": "azeroth_38",
@@ -84,24 +79,19 @@
       "_card_name": "Track Humanoids"
     },
     {
-      "card_def_id": "dark_portal_131",
-      "count": 1,
-      "_card_name": "Shadowmeld"
-    },
-    {
-      "card_def_id": "azeroth_288",
-      "count": 1,
-      "_card_name": "Eye of Rend"
-    },
-    {
-      "card_def_id": "dark_portal_173",
+      "card_def_id": "azeroth_37",
       "count": 2,
-      "_card_name": "Kavai the Wanderer"
+      "_card_name": "Eagle Eye"
     },
     {
-      "card_def_id": "dark_portal_170",
-      "count": 4,
-      "_card_name": "Jeleanne Nightbreeze"
+      "card_def_id": "dark_portal_165",
+      "count": 1,
+      "_card_name": "Goldenmoon"
+    },
+    {
+      "card_def_id": "azeroth_42",
+      "count": 1,
+      "_card_name": "Old Bones"
     },
     {
       "card_def_id": "dark_portal_42",
@@ -115,18 +105,28 @@
     },
     {
       "card_def_id": "azeroth_33",
-      "count": 2,
+      "count": 3,
       "_card_name": "Arcane Shot"
     },
     {
+      "card_def_id": "dark_portal_34",
+      "count": 4,
+      "_card_name": "Hootie"
+    },
+    {
+      "card_def_id": "dark_portal_37",
+      "count": 1,
+      "_card_name": "Point Blank"
+    },
+    {
       "card_def_id": "dark_portal_40",
-      "count": 3,
+      "count": 2,
       "_card_name": "Trophy Kill"
     },
     {
-      "card_def_id": "azeroth_208",
-      "count": 3,
-      "_card_name": "Milo the Unmerciful"
+      "card_def_id": "dark_portal_196",
+      "count": 4,
+      "_card_name": "Warden Ravella"
     },
     {
       "card_def_id": "azeroth_209",
@@ -144,13 +144,67 @@
       "_card_name": "Ryn Dreamstrider"
     },
     {
-      "card_def_id": "azeroth_197",
-      "count": 4,
-      "_card_name": "Latro Abiectus"
+      "card_def_id": "azeroth_221",
+      "count": 1,
+      "_card_name": "Tristan Rapidstrike"
+    },
+    {
+      "card_def_id": "azeroth_196",
+      "count": 2,
+      "_card_name": "Lafiel"
+    }
+  ],
+  "side_entries": [
+    {
+      "card_def_id": "dark_portal_37",
+      "count": 2,
+      "_card_name": "Point Blank"
+    },
+    {
+      "card_def_id": "azeroth_209",
+      "count": 2,
+      "_card_name": "Moira Darkheart"
+    },
+    {
+      "card_def_id": "azeroth_196",
+      "count": 2,
+      "_card_name": "Lafiel"
+    }
+  ],
+  "variations": [
+    {
+      "name": "Lafiel",
+      "out": [
+        {
+          "card_def_id": "azeroth_209",
+          "count": 2
+        }
+      ],
+      "in": [
+        {
+          "card_def_id": "azeroth_196",
+          "count": 2
+        }
+      ]
+    },
+    {
+      "name": "Disarm",
+      "out": [
+        {
+          "card_def_id": "azeroth_196",
+          "count": 2
+        }
+      ],
+      "in": [
+        {
+          "card_def_id": "azeroth_209",
+          "count": 2
+        }
+      ]
     }
   ],
   "recommended_ai_id": "ai_generic",
-  "strategy": "Bow hunter anb elusive allies",
+  "strategy": "Bow hunter and elusive allies",
   "source": "battle_ready",
   "metadata": {
     "author": "playtest",

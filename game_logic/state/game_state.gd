@@ -329,19 +329,6 @@ var pending_upkeep_kind: String = "resources"
 # is what the player recognises.
 var pending_upkeep_consequence: String = "destroy_source"
 var pending_upkeep_target_id: String = ""
-# Attack-exhaust point (Chops / Voss Treebender: "When [this] attacks, you may
-# exhaust target hero or ally."): non-empty while the attacker's controller may
-# pick a target to exhaust (or decline). Opened at combat-step start (602.1),
-# BEFORE the attack window — resolving it against a ready Protector denies the
-# protect point (602.2). Resolved via StackResolver.choose_attack_exhaust()
-# (direct call, like the ready-on-attack point). "" = none pending.
-var pending_attack_exhaust_player: String = ""
-var pending_attack_exhaust_source_id: String = ""
-# Which pool the pending point targets: "character" (Chops / Voss — any hero or
-# ally) or "armor" (Gartok Skullsplitter — "you may exhaust target armor").
-# Read by StackResolver.get_attack_exhaust_targets(), so the UI and AI ask for
-# "the legal targets" without knowing which trigger opened the point.
-var pending_attack_exhaust_kind: String = "character"
 # Armor prevention point (rule 717.2c): opened at the moment a damage packet
 # would be dealt to a hero whose controller has ready DEF>0 equipment — at
 # combat conclusion, or just before a hero-damaging chain link resolves. The
@@ -485,11 +472,23 @@ var pending_trigger_order_ids: Array = []
 # trigger leaves the queue (announced or skipped), which is what makes the point
 # reopen for the trigger after it.
 var pending_trigger_front_settled: bool = false
-# WHICH queue that pending target choice belongs to: "turn_start" or "play".
-# The two share the choice point (and therefore the whole UI and AI flow), so
-# this is what tells StackResolver.choose_trigger_target which queue to pop and
-# which link type to announce — the pending_attack_exhaust_kind pattern.
+# WHICH queue that pending target choice belongs to: "turn_start", "play" or
+# "combat". The three share the choice point (and therefore the whole UI and AI
+# flow), so this is what tells StackResolver.choose_trigger_target which queue to
+# pop and which link type to announce.
 var pending_trigger_kind: String = "turn_start"
+# WHICH POOL that pending target choice draws from — "character" (any hero or
+# ally, the default and the only pool the turn-start and play queues use) or
+# "armor" (Gartok Skullsplitter's "target armor"). Read by
+# StackResolver.get_active_trigger_targets(), so the UI and the AI ask for "the
+# legal targets" without knowing which trigger opened the point; a combat trigger
+# declares its pool in COMBAT_TRIGGERS and needs no UI or AI code for it.
+var pending_trigger_target_kind: String = "character"
+# True while the pending target choice may be DECLINED ("you may exhaust target
+# hero or ally" — Chops / Voss / Gartok). Every other targeted trigger is
+# mandatory, so declining is refused and the only way out of the point is to
+# pick. Answered with StackResolver.decline_trigger_target().
+var pending_trigger_optional: bool = false
 
 # ── Play-triggered effects (rule 708.1 — "When you play a Holy ability, …") ───
 # The third twin of pending_turn_start_triggers, for ongoing powers that watch
@@ -549,7 +548,7 @@ var quest_mode_queue: Array = []               # [{player, quest_id, mode}] — 
 # (any in-play ally either party, 706 respected) — only the grant differs, so
 # WHICH one rides here rather than being re-derived from the quest at
 # resolution. The UI and AI ask for "the legal targets" without knowing which
-# reward opened the point (the Gartok pending_attack_exhaust_kind pattern).
+# reward opened the point (the Gartok pending_trigger_target_kind pattern).
 var pending_quest_ally_grant_player: String = ""
 var pending_quest_ally_grant_source: String = ""  # quest instance id (buff source / UI)
 var pending_quest_ally_grant_kind: String = ""    # "ferocity" | "cannot_attack"
@@ -1024,6 +1023,10 @@ func get_atk(instance_id: String, db, assume_attacking: bool = false, clamp_floo
 			for ally in cards_in_zone(inst.controller + "_ally_row"):
 				party_damage += ally.damage_taken
 			atk += per_dmg * party_damage
+		elif parts[0] == "atk_while_controlling_form":
+			# Savina Greysky: "+N ATK while you control a Form."
+			if controls_form(inst.controller, db):
+				atk += int(parts[1]) if parts.size() > 1 else 1
 		elif parts[0] == "buff_while_party_size":
 			# Kailis Truearc: "+A ATK and +H health while there are N or more
 			# allies in your party." Both halves are one conditional grant, so
@@ -1068,6 +1071,24 @@ func get_atk(instance_id: String, db, assume_attacking: bool = false, clamp_floo
 					var bs_dfd := get_card(combat_defender)
 					if bs_dfd and bs_dfd.is_exhausted:
 						atk += int(parts[1]) if parts.size() > 1 else 0
+		elif parts[0] == "weapon_atk_vs_dmg_dealt_defender":
+			# ── Heartseeker (azeroth_326) ────────────────────────────────────
+			# "+N ATK while your hero is attacking a hero or ally that was
+			# dealt damage this turn." Barman Shanker's shape (bonus on the
+			# weapon, wielder must be the attacker, read off the SETTLED
+			# defender — 602.3, after the protect point) with the condition
+			# swapped for turn HISTORY: a `damage_dealt` turn-log entry on the
+			# defender. The log is written after prevention (717.2b — fully
+			# prevented damage was never dealt) and `put_damage` (405.3) never
+			# records, so neither a prevented hit, a self-cost, nor damage
+			# carried over from a previous turn counts.
+			if combat_defender_settled and combat_defender != "":
+				var hs_ps := players.get(inst.controller) as PlayerState
+				if hs_ps and hs_ps.hero_instance_id == combat_attacker 						and combat_attacker != "":
+					for hs_e in turn_events_of("damage_dealt"):
+						if hs_e.get("target_id", "") == combat_defender:
+							atk += int(parts[1]) if parts.size() > 1 else 0
+							break
 		elif parts[0] == "strike_cost":
 			is_weapon = true
 	# (2b) Elendril's flip: "Your Ranged weapons have +3 ATK this turn."
@@ -1277,6 +1298,23 @@ static func def_form_states(def: CardDef) -> Array:
 # It lives on GameState rather than on StackResolver because a continuous
 # modifier has to ask it from inside get_atk, and GameState must not depend on
 # the resolver.
+# "You control a Form": any card in the player's hero_row carrying the Form (N)
+# type-line tag (`form:N` segment — Shadowform included, which declares no
+# form_state). The PRINTED def is read on purpose: a type-line tag survives a
+# blank text box (202.2 / 700.3).
+func controls_form(player_id: String, db) -> bool:
+	if not db:
+		return false
+	for card in cards_in_zone(player_id + "_hero_row"):
+		var def = db.get_def(card.card_def_id)
+		if not def:
+			continue
+		for seg in String(def.effects).split("|"):
+			if seg.strip_edges().split(":")[0] == "form":
+				return true
+	return false
+
+
 func hero_form_states(player_id: String, db) -> Array:
 	var names: Array = []
 	if not db:
@@ -1750,9 +1788,18 @@ func _next_card_discount(inst: CardInstance, def: CardDef, cost: int) -> int:
 	# Magiskull Cuffs restricts its grant to "your next ABILITY", so a typed
 	# grant simply doesn't see a card of another type — it is not spent by one
 	# either (see StackResolver.submit_action), so it waits for a matching card.
-	if ps.next_card_cost_mod_type != "" 			and def.card_type != ps.next_card_cost_mod_type:
+	if ps.next_card_cost_mod_type != "" and not discount_type_matches(def, ps.next_card_cost_mod_type):
 		return cost
 	return max(cost + ps.next_card_cost_mod, 0)
+
+
+# The type filter on a typed one-shot discount. "Ability" is the parsed
+# card_type (Magiskull Cuffs); "Pet" (Jar Soul) is an Ally whose printed
+# subtype is Pet — the same read StackResolver._is_pet uses.
+static func discount_type_matches(def: CardDef, type_filter: String) -> bool:
+	if type_filter == "Pet":
+		return def.card_type == "Ally" and def.card_subtype == "Pet"
+	return def.card_type == type_filter
 
 
 # The play-cost auras, in one place: Elemental Focus' tag-filtered ability

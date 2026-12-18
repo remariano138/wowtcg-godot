@@ -623,7 +623,7 @@ func hide_sick_badge() -> void:
 
 const PULSE_UP    := 1.2    # magnified peak, relative to the card's resting scale
 const PULSE_DOWN  := 0.9    # shrunk trough
-const PULSE_HALF  := 0.18   # seconds per half-beat, before GameTiming scaling
+const PULSE_HALF  := 0.54   # seconds per half-beat, before the speed slider
 
 # Continuous pulse loop (targeting in progress).
 func start_pulse() -> void:

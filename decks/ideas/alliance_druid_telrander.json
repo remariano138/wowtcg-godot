@@ -1,0 +1,187 @@
+{
+  "deck_id": "alliance_druid_telrander",
+  "display_name": "Alliance_Druid_Telrander",
+  "hero_card_def_id": "dark_portal_7",
+  "card_entries": [
+    {
+      "card_def_id": "dark_portal_296",
+      "count": 1,
+      "_card_name": "The Relics of Wakening"
+    },
+    {
+      "card_def_id": "azeroth_342",
+      "count": 1,
+      "_card_name": "The Missing Diplomat"
+    },
+    {
+      "card_def_id": "azeroth_354",
+      "count": 2,
+      "_card_name": "It's a Secret to Everybody"
+    },
+    {
+      "card_def_id": "azeroth_361",
+      "count": 3,
+      "_card_name": "Zapped Giants"
+    },
+    {
+      "card_def_id": "dark_portal_289",
+      "count": 2,
+      "_card_name": "Crown of the Earth"
+    },
+    {
+      "card_def_id": "azeroth_350",
+      "count": 4,
+      "_card_name": "Chasing A-Me 01"
+    },
+    {
+      "card_def_id": "azeroth_358",
+      "count": 1,
+      "_card_name": "Sunken Treasure"
+    },
+    {
+      "card_def_id": "azeroth_352",
+      "count": 1,
+      "_card_name": "In Dreams"
+    },
+    {
+      "card_def_id": "outland_203",
+      "count": 1,
+      "_card_name": "Predatory Gloves"
+    },
+    {
+      "card_def_id": "dark_portal_287",
+      "count": 1,
+      "_card_name": "Will of Arlokk"
+    },
+    {
+      "card_def_id": "azeroth_284",
+      "count": 1,
+      "_card_name": "Devilsaur Leggings"
+    },
+    {
+      "card_def_id": "azeroth_29",
+      "count": 2,
+      "_card_name": "Predatory Strikes"
+    },
+    {
+      "card_def_id": "azeroth_216",
+      "count": 1,
+      "_card_name": "Seva Shadowdancer"
+    },
+    {
+      "card_def_id": "azeroth_215",
+      "count": 1,
+      "_card_name": "Sentry Gwynn"
+    },
+    {
+      "card_def_id": "dark_portal_26",
+      "count": 4,
+      "_card_name": "Rake"
+    },
+    {
+      "card_def_id": "outland_25",
+      "count": 1,
+      "_card_name": "Prowl"
+    },
+    {
+      "card_def_id": "dark_portal_24",
+      "count": 1,
+      "_card_name": "Nature of the Beast"
+    },
+    {
+      "card_def_id": "outland_136",
+      "count": 1,
+      "_card_name": "Parren Shadowshot"
+    },
+    {
+      "card_def_id": "dark_portal_20",
+      "count": 1,
+      "_card_name": "Claw"
+    },
+    {
+      "card_def_id": "azeroth_179",
+      "count": 1,
+      "_card_name": "Braxiss the Sleeper"
+    },
+    {
+      "card_def_id": "azeroth_222",
+      "count": 4,
+      "_card_name": "Warden Tonarin"
+    },
+    {
+      "card_def_id": "outland_133",
+      "count": 2,
+      "_card_name": "Neeka"
+    },
+    {
+      "card_def_id": "dark_portal_19",
+      "count": 4,
+      "_card_name": "Cat Form"
+    },
+    {
+      "card_def_id": "outland_142",
+      "count": 4,
+      "_card_name": "Savina Greysky"
+    },
+    {
+      "card_def_id": "azeroth_184",
+      "count": 2,
+      "_card_name": "Galahandra Keeper of the Silent Grove"
+    },
+    {
+      "card_def_id": "dark_portal_196",
+      "count": 4,
+      "_card_name": "Warden Ravella"
+    },
+    {
+      "card_def_id": "dark_portal_194",
+      "count": 2,
+      "_card_name": "Vestia Abiectus"
+    },
+    {
+      "card_def_id": "azeroth_209",
+      "count": 4,
+      "_card_name": "Moira Darkheart"
+    },
+    {
+      "card_def_id": "azeroth_214",
+      "count": 2,
+      "_card_name": "Ryn Dreamstrider"
+    },
+    {
+      "card_def_id": "dark_portal_156",
+      "count": 1,
+      "_card_name": "Bretander of the Claw"
+    }
+  ],
+  "side_entries": [
+    {
+      "card_def_id": "azeroth_196",
+      "count": 3,
+      "_card_name": "Lafiel"
+    }
+  ],
+  "variations": [
+    {
+      "name": "Lafiel",
+      "out": [
+        {
+          "card_def_id": "azeroth_209",
+          "count": 3
+        }
+      ],
+      "in": [
+        {
+          "card_def_id": "azeroth_196",
+          "count": 3
+        }
+      ]
+    }
+  ],
+  "recommended_ai_id": "ai_generic",
+  "source": "ideas",
+  "metadata": {
+
+  },
+  "_hero_name": "Telrander"
+}

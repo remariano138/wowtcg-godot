@@ -80,6 +80,7 @@ const COMBAT_INSTANT_TAGS: Dictionary = {
 	"azeroth_68":  "combat_instant_exhaust",     # Hammer of Justice — Gouge's exhaust + ready-lock plus a cantrip (ready-lock not modeled for AI)
 	"azeroth_99":  "combat_instant_exhaust",     # Gouge — exhaust target hero or ally (+ can't-ready-next-step rider, not modeled for AI)
 	"dark_portal_199": "combat_instant_exhaust_on_enter", # Bhenn Checks-the-Sky — Instant Ally, on enter: you may exhaust target ally
+	"outland_206": "combat_instant_exhaust_on_enter", # Sun-Gilded Shouldercaps - Instant Armor, on enter: you may exhaust target ally
 	"dark_portal_121": "combat_instant_exhaust",     # Intercept — exhaust target hero or ally + 1 melee dmg (ready-lock N/A; damage rider not modeled for AI)
 	"dark_portal_20": "combat_instant_dmg",      # Claw — 3 melee damage (+ cat form ongoing)
 	"azeroth_18":  "combat_instant_bear_form",   # Bear Form — hero gains protector (see bear_form_action)
@@ -3808,11 +3809,11 @@ func choose_attack_exhaust(state: GameState, db, player_id: String) -> String:
 	var attacker_id := state.combat_attacker
 	if attacker_id == "" or not db:
 		return ""
-	if state.pending_attack_exhaust_kind == "armor":
+	if state.pending_trigger_target_kind == "armor":
 		return _best_attack_exhaust_armor(state, db, player_id)
 	var protectors := StackResolver.get_legal_protectors(
 		state, attacker_id, state.combat_defender, db)
-	var targetable := StackResolver.get_attack_exhaust_targets(state, db)
+	var targetable := StackResolver.get_active_trigger_targets(state, db)
 	var our_hp  := state.get_current_hp(attacker_id, db)
 	var best    := ""
 	var best_atk := -1
@@ -3837,7 +3838,7 @@ func choose_attack_exhaust(state: GameState, db, player_id: String) -> String:
 # already spent and our own armor is ours to keep, so decline otherwise.
 func _best_attack_exhaust_armor(state: GameState, db, player_id: String) -> String:
 	var opp := "p2" if player_id == "p1" else "p1"
-	var legal := StackResolver.get_attack_exhaust_targets(state, db)
+	var legal := StackResolver.get_active_trigger_targets(state, db)
 	var best := ""
 	var best_def := 0
 	for cid in legal:
@@ -4262,6 +4263,10 @@ func thangal_ready_action(state: GameState, db, player_id: String) -> PendingAct
 	var hero_def := db.get_def(hero.card_def_id) as CardDef
 	if not hero_def or not StackResolver._power_effect_is(hero_def, "ready_hero"):
 		return null   # some other hero's flip — can_submit would happily fire it
+	# Telrander shares the effect but needs cat form: cat grants no protector, so
+	# readying off-turn buys no block. Only the bear-form flavour is worth it here.
+	if not StackResolver.hero_is_in_form(state, player_id, "bear", db):
+		return null
 	var action := PendingAction.make("activate_power", player_id,
 			{"hero_id": hero.instance_id})
 	# can_submit carries every gate that matters: the flip being unspent, the 3
@@ -4833,6 +4838,7 @@ const _LATE_RESOLVING_TRIGGER_KEYS := [
 	"turn_start_destroy_self_damage_opposing",  # Fire Nova Totem
 	"attached_damage_turn_start",               # Fireball, Rend
 	"attached_damage_turn_start_escalating",    # Curse of Agony
+	"attached_damage_turn_start_in_form",       # Rake
 ]
 
 
@@ -5086,6 +5092,18 @@ func _get_ally_power_actions(state: GameState, db, player_id: String) -> Array[P
 			if not _next_ability_discount_cashable(state, db, player_id,
 					-abs(int(ap.get("amount", 1)))):
 				continue
+		# Jar Soul: "Destroy Jar Soul -> You pay (2) less to play your next Pet
+		# this turn." The power spends the card, so only fire it while a Pet is
+		# sitting in hand to receive the discount.
+		if ap.get("effect", "") == "next_pet_cost_mod":
+			var jp_has_pet := false
+			for jp_card in state.cards_in_zone(player_id + "_hand"):
+				var jp_def := db.get_def(jp_card.card_def_id) as CardDef
+				if jp_def and GameState.discount_type_matches(jp_def, "Pet"):
+					jp_has_pet = true
+					break
+			if not jp_has_pet:
+				continue
 		# Moonstrider Boots: "(1), [Activate] -> Your hero has stealth this
 		# turn." Purely an OFFENSIVE enabler, and the untargeted else-branch
 		# below would tap the boots and pay 1 every turn regardless — so this is
@@ -5290,7 +5308,12 @@ func _get_ally_power_actions(state: GameState, db, player_id: String) -> Array[P
 			var opp_g := "p2" if player_id == "p1" else "p1"
 			var kill_id := ""
 			var kill_val := -1.0
+			var g_def := _card_def(state, db, card.instance_id)
 			for enemy in state.cards_in_zone(opp_g + "_ally_row"):
+				# Mustang Sally: a cost-banded target pool (cost 4 or less) —
+				# filter inside the loop so a dear target can't hide a legal one.
+				if not StackResolver._destroy_cost_band_ok(state, g_def, enemy.instance_id, db):
+					continue
 				var v := card_value_score(state, db, enemy.instance_id)
 				if v > kill_val or (v == kill_val and randi() % 2 == 0):
 					kill_val = v
@@ -5511,6 +5534,23 @@ func _get_ally_power_actions(state: GameState, db, player_id: String) -> Array[P
 					{"card_id": card.instance_id, "target_id": ry_target})
 				if StackResolver.can_submit(state, ry_act, db):
 					result.append(ry_act)
+		elif ap.get("effect", "") == "grant_keyword_target":
+			# Parren Shadowshot: long-range on a character of OURS (the generic
+			# hero_or_ally branch would aim it at the enemy). Worth it only for an
+			# attacker facing a possible defender: give it to our highest-ATK
+			# productive attacker while the opponent has an ally.
+			if state.cards_in_zone(_other_player_id(state, player_id) + "_ally_row").is_empty():
+				continue
+			var gk_best := ""
+			for aid in productive_attackers(state, player_id, db):
+				if gk_best == "" or forecast_atk(state, db, aid) > forecast_atk(state, db, gk_best):
+					gk_best = aid
+			if gk_best != "" and not StackResolver._has_keyword(
+					state.get_card(gk_best), "long_range", db, state):
+				var gk_act := PendingAction.make("use_ally_power", player_id,
+					{"card_id": card.instance_id, "target_id": gk_best})
+				if StackResolver.can_submit(state, gk_act, db):
+					result.append(gk_act)
 		elif ap.get("effect", "") == "cant_protect_target":
 			# Jin'lak Nightfang: "(3) -> Target hero or ally can't protect this
 			# turn." Purely an offensive enabler, so it is worth 3 resources

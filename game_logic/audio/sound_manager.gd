@@ -22,6 +22,23 @@ const SOUND_SETS := {
 		"res://assets/sword_sounds/SwordSwingA2.ogg",
 		"res://assets/sword_sounds/SwordSwingA3.ogg",
 	],
+	## The swing CONNECTING. Played at the combat conclusion only when damage
+	## was actually dealt — a combat where both sides deal 0 (every ATK reduced
+	## to 0, Long-Range vs a 0-ATK attacker) still swings but lands nothing.
+	##
+	## NOTE THE `_cue` FILES. The shipped SwordSlashImpactA1/A2 open with a quiet
+	## ramp and only reach full level 120 ms / 100 ms in, so fired at the frame of
+	## contact (BoardRenderer.attack_impact) the clang audibly lagged the picture.
+	## The `_cue` copies are those files trimmed to ~20 ms before their own attack,
+	## which is why there are two of them rather than one offset in code: the
+	## lead-in differs per file, so a single delay could only ever fix one. The
+	## originals are untouched and still here for any sound that wants the ramp.
+	## A new clip for a cue like this one needs the same treatment — check where
+	## it actually peaks before assuming its first sample is its hit.
+	"attack_impact": [
+		"res://assets/sword_sounds/SwordSlashImpactA1_cue.ogg",
+		"res://assets/sword_sounds/SwordSlashImpactA2_cue.ogg",
+	],
 	"blade_played": [
 		"res://assets/sword_sounds/SwordHitRingA1.ogg",
 		"res://assets/sword_sounds/SwordHitRingA2.ogg",

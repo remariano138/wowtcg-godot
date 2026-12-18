@@ -375,6 +375,7 @@ const EACH_TURN_TRIGGERS := [
 	"heal_party_each_turn",        # Healing Stream Totem
 	"heal_at_each_turn_start",     # plain self-heal, either turn
 	"ongoing_damage_each_turn",    # Searing Totem
+	"damage_each_hero_each_turn",    # Izza Spindleflame
 	# Crippling Poison — "at the start of EACH turn", so it must live here and
 	# not on YOUR_TURN_TRIGGERS: ticking on both players' turns is the card.
 	# The source is an ATTACHMENT, which cards_in_play already covers (filtered
@@ -388,6 +389,7 @@ const YOUR_TURN_TRIGGERS := [
 	"heal_at_turn_start",               # plain self-heal
 	"attached_damage_turn_start",       # Fireball
 	"attached_damage_turn_start_escalating",  # Curse of Agony (counter, then N x counters)
+	"attached_damage_turn_start_in_form",     # Rake (only while the hero is in a named form)
 	"turn_start_heal_hero_and_pets",    # Spirit Bond
 	"rfg_self_next_turn",               # Tooga
 	"turn_start_discard_or_give_control",  # Infernal
@@ -478,6 +480,11 @@ static func _collect_from_card(state: GameState, card: CardInstance,
 		for i in range(1, parts.size()):
 			args.append(parts[i].strip_edges())
 		if not _heal_trigger_has_work(state, card, key, db):
+			continue
+		# Rake: "if your hero is in cat form" is a TRIGGER condition (703.1),
+		# judged here as the step starts and never re-checked at resolution.
+		if key == "attached_damage_turn_start_in_form" and not state.hero_form_states(
+				card.controller, db).has(String(args[0]) if args.size() > 0 else ""):
 			continue
 		# A card in a graveyard has no controller — 401.2, it is only ever in its
 		# OWNER's graveyard (415.2), and "your turn"/"your graveyard" both mean

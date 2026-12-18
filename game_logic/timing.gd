@@ -9,22 +9,24 @@ extends RefCounted
 # headless tests; 2.0 = twice as slow, for a demo).
 static var animation_speed: float = 1.0
 
-# Global slowdown applied on top of animation_speed. Every printed base duration
-# below — and every renderer tween routed through anim() — is multiplied by this,
-# so the whole game animates at a third of its original pace at speed 1.0.
-const DURATION_SCALE := 3.0
-
 # Scale a renderer animation duration (tween length, or a timer that must stay in
 # step with one). The ONE place a card animation's length is decided, so the speed
 # slider moves tweens and pauses together.
+#
+# There used to be a DURATION_SCALE = 3.0 factor here as well, applied on top of
+# animation_speed. It had no reason beyond "the first pass animated too fast" and
+# was folded into the printed durations instead — a base value is now the real
+# number of seconds at speed 1.0, so what is written is what you get and the
+# slider is the only multiplier. Tune a duration at its own site; use
+# animation_speed for a whole-game preference.
 static func anim(seconds: float) -> float:
-	return seconds * DURATION_SCALE * animation_speed
+	return seconds * animation_speed
 
-const DEATH_ANIMATION  := 1.0   # red overlay fade after a card is destroyed
-const HEAL_ANIMATION   := 0.5   # green overlay fade after a card is healed
-const DAMAGE_PAUSE     := 0.5   # pause after damage is dealt (once per resolved action)
-const CHAIN_PAUSE      := 1.0   # pause while a played card sits on the chain
-const RESOLUTION_DELAY := 0.1   # pause after combat/an AI chain play, before the next turn is scheduled (near-instant: the UI now shows what happened, so this only has to break the call stack)
+const DEATH_ANIMATION  := 3.0   # red overlay fade after a card is destroyed
+const HEAL_ANIMATION   := 1.5   # green overlay fade after a card is healed
+const DAMAGE_PAUSE     := 1.5   # pause after damage is dealt (once per resolved action)
+const CHAIN_PAUSE      := 3.0   # pause while a played card sits on the chain
+const RESOLUTION_DELAY := 0.3   # pause after combat/an AI chain play, before the next turn is scheduled (near-instant: the UI now shows what happened, so this only has to break the call stack)
 
 static func death_animation() -> float:
 	return anim(DEATH_ANIMATION)

@@ -4,6 +4,11 @@
   "hero_card_def_id": "azeroth_16",
   "card_entries": [
     {
+      "card_def_id": "azeroth_344",
+      "count": 1,
+      "_card_name": "For the Horde!"
+    },
+    {
       "card_def_id": "azeroth_345",
       "count": 4,
       "_card_name": "Torek's Assault"
@@ -15,7 +20,7 @@
     },
     {
       "card_def_id": "azeroth_350",
-      "count": 4,
+      "count": 3,
       "_card_name": "Chasing A-Me 01"
     },
     {
@@ -24,19 +29,34 @@
       "_card_name": "Poison Water"
     },
     {
-      "card_def_id": "azeroth_344",
+      "card_def_id": "azeroth_352",
       "count": 1,
-      "_card_name": "For the Horde!"
+      "_card_name": "In Dreams"
     },
     {
-      "card_def_id": "dark_portal_287",
+      "card_def_id": "outland_203",
       "count": 1,
-      "_card_name": "Will of Arlokk"
+      "_card_name": "Predatory Gloves"
+    },
+    {
+      "card_def_id": "outland_206",
+      "count": 1,
+      "_card_name": "Sun-Gilded Shouldercaps"
     },
     {
       "card_def_id": "azeroth_284",
       "count": 1,
       "_card_name": "Devilsaur Leggings"
+    },
+    {
+      "card_def_id": "azeroth_291",
+      "count": 1,
+      "_card_name": "Green Whelp Armor"
+    },
+    {
+      "card_def_id": "outland_201",
+      "count": 1,
+      "_card_name": "Moonstrider Boots"
     },
     {
       "card_def_id": "azeroth_26",
@@ -45,28 +65,13 @@
     },
     {
       "card_def_id": "azeroth_29",
-      "count": 2,
+      "count": 1,
       "_card_name": "Predatory Strikes"
     },
     {
-      "card_def_id": "outland_203",
-      "count": 1,
-      "_card_name": "Predatory Gloves"
-    },
-    {
-      "card_def_id": "dark_portal_260",
-      "count": 1,
-      "_card_name": "Pads of the Dread Wolf"
-    },
-    {
-      "card_def_id": "azeroth_291",
+      "card_def_id": "dark_portal_22",
       "count": 2,
-      "_card_name": "Green Whelp Armor"
-    },
-    {
-      "card_def_id": "azeroth_18",
-      "count": 1,
-      "_card_name": "Bear Form"
+      "_card_name": "Heart of the Wild"
     },
     {
       "card_def_id": "dark_portal_234",
@@ -74,24 +79,29 @@
       "_card_name": "Stone Guard Rashun"
     },
     {
+      "card_def_id": "azeroth_235",
+      "count": 1,
+      "_card_name": "Elder Moorf"
+    },
+    {
+      "card_def_id": "dark_portal_24",
+      "count": 1,
+      "_card_name": "Nature of the Beast"
+    },
+    {
       "card_def_id": "azeroth_17",
-      "count": 3,
+      "count": 4,
       "_card_name": "Bash"
     },
     {
-      "card_def_id": "azeroth_270",
-      "count": 2,
-      "_card_name": "Wazzuli Wildmender"
+      "card_def_id": "outland_154",
+      "count": 1,
+      "_card_name": "Broan Charges-the-Fight"
     },
     {
-      "card_def_id": "azeroth_21",
+      "card_def_id": "azeroth_242",
       "count": 1,
-      "_card_name": "Feral Rage"
-    },
-    {
-      "card_def_id": "azeroth_234",
-      "count": 1,
-      "_card_name": "Deacon Johanna"
+      "_card_name": "Hierophant Caydiem"
     },
     {
       "card_def_id": "azeroth_266",
@@ -99,14 +109,9 @@
       "_card_name": "Voss Treebender"
     },
     {
-      "card_def_id": "azeroth_232",
+      "card_def_id": "dark_portal_232",
       "count": 2,
-      "_card_name": "Confessor Mildred"
-    },
-    {
-      "card_def_id": "azeroth_269",
-      "count": 1,
-      "_card_name": "Watcher Mal'wi"
+      "_card_name": "Scout Omerrta"
     },
     {
       "card_def_id": "azeroth_274",
@@ -115,8 +120,18 @@
     },
     {
       "card_def_id": "dark_portal_199",
-      "count": 1,
+      "count": 2,
       "_card_name": "Bhenn Checks-the-Sky"
+    },
+    {
+      "card_def_id": "outland_186",
+      "count": 4,
+      "_card_name": "Snig Feralsnout"
+    },
+    {
+      "card_def_id": "dark_portal_19",
+      "count": 2,
+      "_card_name": "Cat Form"
     },
     {
       "card_def_id": "azeroth_226",
@@ -129,29 +144,24 @@
       "_card_name": "Morik"
     },
     {
-      "card_def_id": "dark_portal_24",
-      "count": 2,
-      "_card_name": "Nature of the Beast"
-    },
-    {
-      "card_def_id": "dark_portal_227",
-      "count": 2,
-      "_card_name": "Outrider Zarg"
+      "card_def_id": "dark_portal_223",
+      "count": 1,
+      "_card_name": "Magran Proudstep"
     },
     {
       "card_def_id": "azeroth_262",
-      "count": 4,
-      "_card_name": "Vaerik Proudhoof "
-    },
-    {
-      "card_def_id": "dark_portal_233",
       "count": 1,
-      "_card_name": "Sister Rot"
+      "_card_name": "Vaerik Proudhoof"
     },
     {
       "card_def_id": "azeroth_275",
-      "count": 3,
+      "count": 2,
       "_card_name": "Zygore Bladebreaker"
+    },
+    {
+      "card_def_id": "outland_178",
+      "count": 2,
+      "_card_name": "Najan Spiritbinder"
     }
   ],
   "recommended_ai_id": "ai_generic",

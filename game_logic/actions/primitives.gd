@@ -928,7 +928,10 @@ static func _add_berserk_counters(state: GameState, player_id: String,
 	if not db:
 		return events
 	for card in state.cards_in_zone(player_id + "_hero_row"):
-		var def: CardDef = db.get_def(card.card_def_id)
+		# effective_def, not get_def: a blanked source (Polymorph, 700.3) has no
+		# text box, so it accumulates nothing — and BOTH read sides (the combat
+		# trigger collection and _pending_berserk_atk) already ask this way.
+		var def: CardDef = state.effective_def(card.instance_id, db)
 		if not def or def.effects == "":
 			continue
 		if not ("berserk_counter_on_hero_damage" in def.effects.split("|")):

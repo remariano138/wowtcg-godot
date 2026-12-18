@@ -955,4 +955,6 @@ func _has_keyword(def: CardDef, keyword: String) -> bool:
 # missing it would hide a real kill.
 func _enters_with_ferocity(def: CardDef, state: GameState, db) -> bool:
 	return _has_keyword(def, "ferocity") \
-		or StackResolver._ally_keyword_aura(state, "ferocity", db)
+		or StackResolver._ally_keyword_aura(state, "ferocity", db) \
+		or (StackResolver.self_keyword_while_form(def) == "ferocity" \
+			and StackResolver.controls_form(state, state.turn_player, db))

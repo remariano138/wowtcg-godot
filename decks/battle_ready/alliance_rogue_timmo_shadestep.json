@@ -9,9 +9,9 @@
       "_card_name": "Operation Recombobulation"
     },
     {
-      "card_def_id": "azeroth_347",
+      "card_def_id": "azeroth_342",
       "count": 1,
-      "_card_name": "Battle of Darrowshire"
+      "_card_name": "The Missing Diplomat"
     },
     {
       "card_def_id": "azeroth_340",
@@ -19,59 +19,44 @@
       "_card_name": "The Defias Brotherhood"
     },
     {
-      "card_def_id": "azeroth_351",
-      "count": 2,
-      "_card_name": "A Donation of Wool"
-    },
-    {
-      "card_def_id": "azeroth_348",
-      "count": 1,
-      "_card_name": "Big Game Hunter"
-    },
-    {
       "card_def_id": "dark_portal_316",
-      "count": 3,
+      "count": 2,
       "_card_name": "Finkle Einhorn, At Your Service!"
     },
     {
       "card_def_id": "azeroth_350",
-      "count": 1,
+      "count": 2,
       "_card_name": "Chasing A-Me 01"
     },
     {
-      "card_def_id": "azeroth_342",
-      "count": 1,
-      "_card_name": "The Missing Diplomat"
+      "card_def_id": "dark_portal_295",
+      "count": 4,
+      "_card_name": "A Refugee's Quandary"
     },
     {
-      "card_def_id": "azeroth_331",
+      "card_def_id": "azeroth_315",
       "count": 2,
-      "_card_name": "Krol Blade"
+      "_card_name": "Barman Shanker"
     },
     {
-      "card_def_id": "dark_portal_260",
+      "card_def_id": "azeroth_284",
       "count": 1,
-      "_card_name": "Pads of the Dread Wolf"
+      "_card_name": "Devilsaur Leggings"
     },
     {
-      "card_def_id": "dark_portal_267",
-      "count": 1,
-      "_card_name": "Ramstein's Lightning Bolts"
+      "card_def_id": "outland_225",
+      "count": 2,
+      "_card_name": "Timeslicer"
     },
     {
       "card_def_id": "azeroth_92",
-      "count": 1,
+      "count": 2,
       "_card_name": "Cold Blood"
     },
     {
-      "card_def_id": "dark_portal_170",
-      "count": 2,
-      "_card_name": "Jeleane Nightbreeze"
-    },
-    {
-      "card_def_id": "azeroth_199",
+      "card_def_id": "dark_portal_177",
       "count": 1,
-      "_card_name": "Lhurg Venomblade"
+      "_card_name": "\"Lowdown\" Luppo Shadefizzle"
     },
     {
       "card_def_id": "azeroth_151",
@@ -84,19 +69,19 @@
       "_card_name": "Escape Artist"
     },
     {
-      "card_def_id": "dark_portal_160",
+      "card_def_id": "azeroth_185",
+      "count": 1,
+      "_card_name": "Galway Steamwhistle"
+    },
+    {
+      "card_def_id": "azeroth_96",
       "count": 2,
-      "_card_name": "\"Chipper\" Ironbane"
+      "_card_name": "Dismantle"
     },
     {
       "card_def_id": "azeroth_213",
-      "count": 1,
+      "count": 2,
       "_card_name": "Randipan"
-    },
-    {
-      "card_def_id": "azeroth_173",
-      "count": 1,
-      "_card_name": "Acolyte Demia"
     },
     {
       "card_def_id": "azeroth_176",
@@ -105,33 +90,23 @@
     },
     {
       "card_def_id": "azeroth_99",
-      "count": 2,
+      "count": 4,
       "_card_name": "Gouge"
     },
     {
-      "card_def_id": "dark_portal_177",
-      "count": 1,
-      "_card_name": "\"Lowdown\" Luppo Shadefizzle"
+      "card_def_id": "dark_portal_87",
+      "count": 4,
+      "_card_name": "Shiv"
+    },
+    {
+      "card_def_id": "dark_portal_160",
+      "count": 2,
+      "_card_name": "\"Chipper\" Ironbane"
     },
     {
       "card_def_id": "dark_portal_85",
-      "count": 2,
+      "count": 3,
       "_card_name": "Prey on the Weak"
-    },
-    {
-      "card_def_id": "azeroth_184",
-      "count": 2,
-      "_card_name": "Galahandra Keeper of the Silent Grove"
-    },
-    {
-      "card_def_id": "dark_portal_141",
-      "count": 2,
-      "_card_name": "First to Fall"
-    },
-    {
-      "card_def_id": "azeroth_197",
-      "count": 2,
-      "_card_name": "Latro Abiectus"
     },
     {
       "card_def_id": "azeroth_93",
@@ -144,44 +119,29 @@
       "_card_name": "Parvink"
     },
     {
-      "card_def_id": "azeroth_102",
-      "count": 2,
-      "_card_name": "Sinister Strike"
-    },
-    {
       "card_def_id": "azeroth_190",
-      "count": 1,
+      "count": 2,
       "_card_name": "Kena Shadowbrand"
     },
     {
       "card_def_id": "dark_portal_184",
-      "count": 1,
+      "count": 4,
       "_card_name": "Mya, Dragonling Wrangler"
     },
     {
-      "card_def_id": "dark_portal_196",
-      "count": 3,
-      "_card_name": "Warden Ravella"
-    },
-    {
-      "card_def_id": "azeroth_214",
-      "count": 2,
-      "_card_name": "Ryn Dreamstrider"
-    },
-    {
-      "card_def_id": "azeroth_187",
+      "card_def_id": "dark_portal_179",
       "count": 1,
-      "_card_name": "Hannah the Unstoppable"
-    },
-    {
-      "card_def_id": "azeroth_200",
-      "count": 1,
-      "_card_name": "Liba Wobblebonk"
+      "_card_name": "Margaret Fowl"
     },
     {
       "card_def_id": "dark_portal_178",
       "count": 1,
       "_card_name": "Lynda Steele"
+    },
+    {
+      "card_def_id": "dark_portal_187",
+      "count": 1,
+      "_card_name": "Raul \"Fingers\" Maldren"
     }
   ],
   "recommended_ai_id": "ai_generic",

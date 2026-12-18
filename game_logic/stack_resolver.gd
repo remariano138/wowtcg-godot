@@ -57,7 +57,7 @@ static func submit_action(state: GameState, action: PendingAction,
 				# grant waits for a matching card, or expires with the turn.
 				if ncd_spent != 0 and ncd_ps and ncd_ps.next_card_cost_mod_type != "":
 					var ncd_def := db.get_def(state.get_card(card_id).card_def_id) as CardDef if db else null
-					if not ncd_def or ncd_def.card_type != ncd_ps.next_card_cost_mod_type:
+					if not ncd_def or not GameState.discount_type_matches(ncd_def, ncd_ps.next_card_cost_mod_type):
 						ncd_spent = 0
 				# Shield Bash: "You may exhaust one of your Shields RATHER THAN
 				# pay [the] cost." An ALTERNATIVE cost, so it replaces _pay_cost
@@ -397,6 +397,7 @@ static func pass_priority(state: GameState, db = null) -> Array[GameEvent]:
 	# per-resolution checks did.
 	var events: Array[GameEvent] = []
 	events.append_array(revalidate_death_trigger(state, db))
+	events.append_array(drain_plague_queue(state, db))
 	events.append_array(drain_uniqueness_checks(state, db))
 	events.append_array(drain_state_based_deaths(state, db))
 	events.append_array(drain_attachment_host_checks(state, db))
@@ -575,10 +576,6 @@ static func _pass_priority(state: GameState, db = null) -> Array[GameEvent]:
 	# choose_ready_on_strike() before priority can move.
 	if state.pending_strike_ready_player != "":
 		return []
-	# A pending attack-exhaust decision (Chops / Voss Treebender) must be resolved
-	# via choose_attack_exhaust() before priority can move.
-	if state.pending_attack_exhaust_player != "":
-		return []
 	# A pending Green Whelp Armor bounce decision must be resolved via
 	# choose_whelp_bounce() before priority can move.
 	if state.pending_whelp_bounce_player != "":
@@ -738,13 +735,13 @@ static func _pass_priority(state: GameState, db = null) -> Array[GameEvent]:
 		state.consecutive_passes = 0
 		# PPP stub: in a future phase, run pre-priority checks (410.5) here
 		# before the turn player gets priority post-resolution.
-		var before_resolve := events.size()
 		# UI-only breadcrumb: which card this link belongs to, so a choice the
 		# resolution opens (a reveal, a deck search) can name its origin.
 		events.append(GameEvent.make("link_resolving", {
 			"action_type": top.action_type,
 			"source_id":   link_source_id(top),
 		}))
+		var before_resolve := events.size()
 		events.append_array(_resolve(state, top, db))
 		# A link that resolved into NOTHING must still announce itself. Callers
 		# that drive the game off the returned events — the playtest scene's drain
@@ -861,11 +858,6 @@ static func can_submit(state: GameState, action: PendingAction,
 	# Ready-on-strike point (Windfury Weapon) blocks everything until resolved via
 	# choose_ready_on_strike().
 	if state.pending_strike_ready_player != "":
-		return false
-
-	# Attack-exhaust point (Chops / Voss Treebender) blocks everything until
-	# resolved via choose_attack_exhaust().
-	if state.pending_attack_exhaust_player != "":
 		return false
 
 	# Green Whelp Armor bounce point blocks everything until resolved via
@@ -1076,15 +1068,19 @@ static func _can_play_equipment(state: GameState, action: PendingAction,
 		return false
 	if card.controller != action.source_player:
 		return false
-	# Rule 502.1 / 1199: only the non-combat action phase, chain empty, your turn.
-	if state.phase != "action":
-		return false
-	if state.combat_attack_window or state.combat_defend_window:
-		return false
-	if state.turn_player != action.source_player:
-		return false
-	if not state.pending_actions.is_empty():
-		return false
+	var eq_play_def := db.get_def(card.card_def_id) as CardDef if db else null
+	# Instant Armor (Sun-Gilded Shouldercaps): the Instant tag overrides the
+	# non-instant timing (rule 409.1), exactly as for an Instant Ally.
+	if eq_play_def == null or not eq_play_def.is_instant:
+		# Rule 502.1 / 1199: only the non-combat action phase, chain empty, your turn.
+		if state.phase != "action":
+			return false
+		if state.combat_attack_window or state.combat_defend_window:
+			return false
+		if state.turn_player != action.source_player:
+			return false
+		if not state.pending_actions.is_empty():
+			return false
 	if db:
 		var def := db.get_def(card.card_def_id) as CardDef
 		if not def or def.card_type != "Equipment":
@@ -1130,7 +1126,7 @@ static func _can_play_instant(state: GameState, action: PendingAction,
 		if def and not _play_cost_rfg_ok(state, def, action, db):
 			return false
 		# Skewer: the CHOSEN source ally rides the play as `source_id`.
-		if def and not _ally_atk_source_ok(state, def, action):
+		if def and not _ally_atk_source_ok(state, def, action, db):
 			return false
 		# Graveyard-search instant (Cold Snap: "Put up to X Frost ability cards
 		# with different names from your graveyard into your hand"). Same gate as
@@ -1171,6 +1167,9 @@ static func _can_play_instant(state: GameState, action: PendingAction,
 		elif def and is_cleave_def(def):
 			# Cleave: up to two distinct ally targets, weapon-derived amount.
 			if not _can_play_cleave(state, action, db): return false
+		elif def and is_two_target_weapon_damage_def(def):
+			# Jackknife: up to two distinct hero-or-ally targets.
+			if not _can_play_two_target_damage(state, action, db): return false
 		elif def and is_destroy_targets_per_cost_def(def):
 			# Expose Armor: "Destroy X target armor, where X is the number of
 			# Combo cards removed" - exactly X distinct armor targets, X being
@@ -1323,7 +1322,7 @@ static func _can_play_ability(state: GameState, action: PendingAction,
 			return false
 		# Skewer: the CHOSEN source ally rides the play as `source_id` (here for
 		# the sorcery-speed twin of the instant path above).
-		if def and not _ally_atk_source_ok(state, def, action):
+		if def and not _ally_atk_source_ok(state, def, action, db):
 			return false
 		# Graveyard-search abilities (Ancestral Spirit's reanimate, Call the
 		# Spirit's fetch, Cannibalize's exile): the target(s) are CARDS in a
@@ -1363,6 +1362,9 @@ static func _can_play_ability(state: GameState, action: PendingAction,
 		elif def and is_cleave_def(def):
 			# Cleave: up to two distinct ally targets, weapon-derived amount.
 			if not _can_play_cleave(state, action, db): return false
+		elif def and is_two_target_weapon_damage_def(def):
+			# Jackknife: up to two distinct hero-or-ally targets.
+			if not _can_play_two_target_damage(state, action, db): return false
 		elif def and is_destroy_targets_per_cost_def(def):
 			# Expose Armor: "Destroy X target armor, where X is the number of
 			# Combo cards removed" - exactly X distinct armor targets, X being
@@ -1586,7 +1588,8 @@ static func _targeted_play_has_legal_target(state: GameState, def: CardDef, db,
 	# unsatisfiable with an empty party — the card goes dark.
 	if is_ally_atk_damage_def(def):
 		var src_pid := player_id if player_id != "" else state.turn_player
-		if get_ally_atk_source_candidates(state, src_pid).is_empty():
+		if get_ally_atk_source_candidates(state, src_pid, db,
+				ally_atk_source_is_pet_target(def)).is_empty():
 			return false
 	# Modal (707.1c): the card is playable while ANY of its modes can be legally
 	# chosen. A mode that announces no target always can (Escape Artist's
@@ -1822,6 +1825,7 @@ static func _instant_needs_target(def: CardDef) -> bool:
 		var parts := entry.strip_edges().split(":")
 		if parts[0] in ["destroy_target", "deal_damage_to_target", "exhaust_target",
 				"return_to_hand", "attach", "atk_swing", "choose_destroy", "cleave_weapon_atk",
+					"two_target_damage_if_weapon",
 				"deal_damage_and_heal",
 				"grant_keyword_target", "divided_damage", "buff_atk_target",
 				"ally_atk_damage", "heal_target", "deal_damage_weapon_atk",
@@ -3098,21 +3102,43 @@ static func is_ally_atk_damage_def(def: CardDef) -> bool:
 # ally_row, ready or exhausted, totems included (305.3a), and the announced
 # target itself if the player insists (an ally can be told to skewer itself:
 # both picks are legal separately and the card never says "another").
-static func get_ally_atk_source_candidates(state: GameState, player_id: String) -> Array:
+static func get_ally_atk_source_candidates(state: GameState, player_id: String,
+		db = null, pet_target: bool = false) -> Array:
 	var result: Array = []
 	for ally: CardInstance in state.cards_in_zone(player_id + "_ally_row"):
+		# Kill Command (`ally_atk_damage:pet`): the source is a real TARGET and
+		# must be a Pet, so 706 applies (Untargetable Pets are out).
+		if pet_target and (db == null or not _is_pet(state, ally.instance_id, db)
+				or not _is_legal_target(state, ally.instance_id, db, false, player_id)):
+			continue
 		result.append(ally.instance_id)
 	return result
+
+
+# Kill Command (outland_30): "Target Pet in your party deals melee damage equal
+# to its ATK to target ally." Skewer's mechanism with the source turned from a
+# CHOICE into a TARGET restricted to Pets — `ally_atk_damage:pet`. Re-checked at
+# resolution (706 / 4217): a Pet that left play, stopped being a Pet or became
+# Untargetable fizzles the whole effect.
+static func ally_atk_source_is_pet_target(def: CardDef) -> bool:
+	if def == null or def.effects == "":
+		return false
+	for entry in def.effects.split("|"):
+		var p := entry.strip_edges().split(":")
+		if p.size() > 1 and p[0] == "ally_atk_damage" and p[1] == "pet":
+			return true
+	return false
 
 
 # Submission gate for the chosen source. The highlight probe
 # (`_skip_target_check`) only asks that SOME ally could be chosen — with an
 # empty party the card is unplayable (there is nothing to choose).
 static func _ally_atk_source_ok(state: GameState, def: CardDef,
-		action: PendingAction) -> bool:
+		action: PendingAction, db = null) -> bool:
 	if not is_ally_atk_damage_def(def):
 		return true
-	var cands := get_ally_atk_source_candidates(state, action.source_player)
+	var cands := get_ally_atk_source_candidates(state, action.source_player, db,
+			ally_atk_source_is_pet_target(def))
 	if action.params.get("_skip_target_check", false):
 		return not cands.is_empty()
 	return action.params.get("source_id", "") in cands
@@ -3440,6 +3466,51 @@ static func cleave_damage_amount(state: GameState, def: CardDef,
 
 static func is_cleave_def(def: CardDef) -> bool:
 	return def != null and _has_effect_flag_prefix(def, "cleave_weapon_atk")
+
+
+# ── Jackknife (outland_69) — `two_target_damage_if_weapon:AMOUNT:TYPE:SUBTYPE` ──
+# "Target up to two heroes and/or allies. Your hero deals 3 melee damage to the
+# first target. If you have a Dagger, your hero deals 3 melee damage to the
+# second target." Two ordered, DISTINCT hero-or-ally targets (target_id
+# mandatory, target_id_2 optional — "up to two"; 706.1 forbids naming a card
+# twice). The Dagger clause is an EFFECT condition read at RESOLUTION (709.2c):
+# a Dagger destroyed in the response window drops the second hit only. Any
+# Dagger counts, ready or exhausted — the card says "have", not "strike with".
+static func is_two_target_weapon_damage_def(def: CardDef) -> bool:
+	return def != null and _has_effect_flag_prefix(def, "two_target_damage_if_weapon")
+
+
+static func controls_weapon_subtype(state: GameState, player_id: String, db,
+		subtype: String) -> bool:
+	if db == null:
+		return false
+	var want := subtype.strip_edges().to_lower()
+	for card in state.cards_in_zone(player_id + "_hero_row"):
+		if not _is_weapon_equipment(state, card.instance_id, db):
+			continue
+		var w_def := db.get_def(card.card_def_id) as CardDef
+		if w_def and w_def.card_subtype.strip_edges().to_lower() == want:
+			return true
+	return false
+
+
+static func _can_play_two_target_damage(state: GameState, action: PendingAction, db) -> bool:
+	var t1: String = action.params.get("target_id",   "")
+	var t2: String = action.params.get("target_id_2", "")
+	if action.params.get("target_id_3", "") != "":
+		return false
+	if t1 == "":
+		return false
+	if not _is_hero_or_ally(state, t1, db) \
+			or not _is_legal_target(state, t1, db, false, action.source_player):
+		return false
+	if t2 != "":
+		if t2 == t1:
+			return false
+		if not _is_hero_or_ally(state, t2, db) \
+				or not _is_legal_target(state, t2, db, false, action.source_player):
+			return false
+	return true
 
 
 # Up to 2 distinct, legal ALLY targets (target_id mandatory — "up to two" reads
@@ -3937,7 +4008,7 @@ static func _can_play_multi_shot(state: GameState, action: PendingAction, db) ->
 		return false
 	if not _is_hero_or_ally(state, t1, db):
 		return false
-	if not _is_legal_target(state, t1, db, true):
+	if not _is_legal_target(state, t1, db, false, action.source_player):
 		return false
 	if t3 != "" and t2 == "":
 		return false
@@ -3946,14 +4017,14 @@ static func _can_play_multi_shot(state: GameState, action: PendingAction, db) ->
 			return false
 		if not _is_hero_or_ally(state, t2, db):
 			return false
-		if not _is_legal_target(state, t2, db, true):
+		if not _is_legal_target(state, t2, db, false, action.source_player):
 			return false
 	if t3 != "":
 		if t3 == t1 or t3 == t2:
 			return false
 		if not _is_hero_or_ally(state, t3, db):
 			return false
-		if not _is_legal_target(state, t3, db, true):
+		if not _is_legal_target(state, t3, db, false, action.source_player):
 			return false
 	return true
 
@@ -3992,6 +4063,16 @@ static func _can_place_resource(state: GameState, action: PendingAction,
 
 
 # ── Resolution ─────────────────────────────────────────────────────────────────
+
+# The card a chain link belongs to: the played card, the power's source, the
+# hero for a flip, the quest, or a trigger's source card. "" when none.
+static func link_source_id(action: PendingAction) -> String:
+	for key in ["card_id", "quest_id", "hero_id", "source_card_id", "source_id"]:
+		var v: String = str(action.params.get(key, ""))
+		if v != "":
+			return v
+	return ""
+
 
 static func _resolve(state: GameState, action: PendingAction,
 		db = null) -> Array[GameEvent]:
@@ -4071,16 +4152,6 @@ static func _resolve_play_ally(state: GameState,
 static func put_token_into_play(state: GameState, controller: String,
 		token_def_id: String, count: int, db) -> Array[GameEvent]:
 	return _put_token_into_play(state, controller, token_def_id, count, db)
-
-
-# The card a chain link belongs to: the played card, the power's source, the
-# hero for a flip, the quest, or a trigger's source card. "" when none.
-static func link_source_id(action: PendingAction) -> String:
-	for key in ["card_id", "quest_id", "hero_id", "source_card_id", "source_id"]:
-		var v: String = str(action.params.get(key, ""))
-		if v != "":
-			return v
-	return ""
 
 
 static func _put_token_into_play(state: GameState, controller: String,
@@ -4384,6 +4455,21 @@ static func _bring_ally_into_play(state: GameState, card_id: String,
 							}
 							events.append(GameEvent.enter_play_target_required(
 								card_id, "exhaust", 0))
+					"ready_ally_cost_max":
+						# Broan Charges-the-Fight: "When [this] enters play, you may
+						# ready target ally with cost 2 or less." Bhenn's optional
+						# shape with a ready and a printed-cost cap (parts[2]).
+						var ready_cap := int(parts[2]) if parts.size() > 2 else 2
+						if not get_enter_play_ready_targets(state, db, ready_cap).is_empty():
+							state.pending_enter_play_effect = {
+								"card_id": card_id,
+								"effect": "ready_ally_cost_max",
+								"dmg_type": "ready",
+								"amount": ready_cap,
+								"optional": true,
+							}
+							events.append(GameEvent.enter_play_target_required(
+								card_id, "ready", ready_cap))
 					"graveyard_to_hand_ally":
 						# Dark Cleric Jocasta: "When Dark Cleric Jocasta enters play,
 						# you may put target ally card from your graveyard into your
@@ -4496,6 +4582,24 @@ static func _resolve_play_equipment(state: GameState,
 				}
 				events.append(GameEvent.enter_play_target_required(
 					card_id, "heal", heal_amount))
+				break
+
+		# Sun-Gilded Shouldercaps: "When [this] enters play, you may exhaust
+		# target ally." Bhenn Checks-the-Sky's optional enter-play exhaust reached
+		# from EQUIPMENT: same pool (any in-play ally, either party), same optional
+		# choice point, and no legal target opens no prompt.
+		for entry2 in eq_def.effects.split("|"):
+			var parts2 := entry2.strip_edges().split(":")
+			if parts2.size() >= 2 and parts2[0].strip_edges() == "on_enter" 					and parts2[1].strip_edges() == "exhaust_ally" 					and state.pending_enter_play_effect.is_empty() 					and not get_death_target_targets(state, db).is_empty():
+				state.pending_enter_play_effect = {
+					"card_id": card_id,
+					"effect": "exhaust_ally",
+					"dmg_type": "exhaust",
+					"amount": 0,
+					"optional": true,
+				}
+				events.append(GameEvent.enter_play_target_required(
+					card_id, "exhaust", 0))
 				break
 
 		# Predatory Gloves: "When Predatory Gloves enters play, target opponent
@@ -4753,6 +4857,21 @@ static func _resolve_play_ongoing_ability(state: GameState,
 					# on the chain, the 601.3 recheck then fizzles the proposal.
 					if _exhaust_target_ok(state, parts, target_id, db, action.source_player):
 						events.append_array(GameLogic.exhaust_card(state, target_id))
+				"destroy_target":
+					# Jar Soul: "Remove target ally from the game." The on-play half of
+					# an ongoing Ability (Shred Soul's rfg_instead on an ally target).
+					# 706 / glossary 4217 re-check: a target that left play or became
+					# Untargetable fizzles this half only.
+					if parts.size() > 1 and parts[1].strip_edges() == "ally" 			and _is_ally(state, target_id) 			and _is_legal_target(state, target_id, db, false, action.source_player):
+						if _destroy_removes_from_game(def):
+							var jr_card := state.get_card(target_id)
+							events.append_array(GameLogic.move_card(
+									state, target_id, jr_card.owner + "_rfg"))
+							events.append(GameEvent.card_removed_from_game(
+									target_id, jr_card.owner))
+						else:
+							events.append_array(
+								_destroy_card_trigger(state, target_id, card_id, db))
 				"rfg_own_deck":
 					# Forbidden Knowledge: "Remove your deck from the game." The
 					# on-play half of an ongoing Ability, and the setup for its
@@ -5782,6 +5901,10 @@ static func _resolve_play_instant(state: GameState,
 						var sk_src_ok := sk_src != null \
 								and _is_ally(state, sk_source) \
 								and sk_src.controller == action.source_player
+						# Kill Command: the Pet is a TARGET — still a Pet, still legal.
+						if sk_src_ok and ally_atk_source_is_pet_target(def):
+							sk_src_ok = _is_pet(state, sk_source, db) \
+									and _is_legal_target(state, sk_source, db, false, action.source_player)
 						if sk_src_ok and _is_legal_target(state, target_id, db, false, action.source_player) \
 								and _is_ally(state, target_id):
 							var sk_amount := state.get_atk(sk_source, db)
@@ -5902,7 +6025,7 @@ static func _resolve_play_instant(state: GameState,
 						if ms_hero_id != "" and ms_amount > 0:
 							var ms_packets: Array = []
 							for ms_target_id in ms_targets:
-								if not _is_legal_target(state, ms_target_id, db, true):
+								if not _is_legal_target(state, ms_target_id, db, false, action.source_player):
 									continue
 								ms_packets.append({"source": ms_hero_id,
 									"target": ms_target_id, "amount": ms_amount,
@@ -5936,6 +6059,32 @@ static func _resolve_play_instant(state: GameState,
 									"target": cl_target_id, "amount": cl_amount,
 									"dmg_type": cl_dmg_type, "from_ability": true})
 							events.append_array(defer_packets(state, db, cl_packets))
+					"two_target_damage_if_weapon":
+						# Jackknife: first target always takes the hit; the second
+						# only if the caster has a weapon of the named subtype NOW
+						# (709.2c — read at resolution). Each target re-checked
+						# on its own (706 / 4217).
+						var jk_amount := int(parts[1]) if parts.size() > 1 else 0
+						var jk_type := parts[2].to_lower().strip_edges() \
+							if parts.size() > 2 else "melee"
+						var jk_sub := parts[3].strip_edges() if parts.size() > 3 else ""
+						var jk_ps := state.players.get(action.source_player) as PlayerState
+						var jk_hero: String = jk_ps.hero_instance_id if jk_ps else ""
+						if jk_hero != "" and jk_amount > 0:
+							var jk_targets := _chain_lightning_targets(action)
+							var jk_packets: Array = []
+							for jk_i in jk_targets.size():
+								if jk_i == 1 and not controls_weapon_subtype(
+										state, action.source_player, db, jk_sub):
+									break
+								var jk_t: String = jk_targets[jk_i]
+								if not _is_hero_or_ally(state, jk_t, db) \
+										or not _is_legal_target(state, jk_t, db, false, action.source_player):
+									continue
+								jk_packets.append({"source": jk_hero, "target": jk_t,
+									"amount": jk_amount, "dmg_type": jk_type,
+									"from_ability": true})
+							events.append_array(defer_packets(state, db, jk_packets))
 					"interrupt_ability":
 						# "Interrupt target ability card." (Counterspell, rule
 						# 711; Escape Artist's mode adds "…that's targeting your
@@ -6348,7 +6497,11 @@ static func _resolve_place_resource(state: GameState,
 	}))
 	# Rule 710.1b: "Lazy Peons enters play exhausted" — set during entry, so the
 	# card never counts as an available resource on the turn it is placed.
-	if db:
+	# FACE-UP ONLY (rule 202.2): a face-down resource has no characteristics at
+	# all — no name, no text box — so its printed "enters play exhausted" clause
+	# simply isn't there to apply. Placed face down, Lazy Peons is an ordinary
+	# ready resource (and can't be completed, having no text either).
+	if db and face_up:
 		var res_def := db.get_def(card.card_def_id) as CardDef
 		if res_def and enters_play_exhausted(res_def):
 			events.append_array(GameLogic.exhaust_card(state, card_id))
@@ -7951,6 +8104,21 @@ static func _can_use_ally_power(state: GameState, action: PendingAction,
 		if not _is_ally(state, sac_id) or not sac_card \
 				or sac_card.controller != action.source_player:
 			return false
+		# Mustang Sally: "Destroy an ally in your party OTHER THAN Mustang Sally".
+		if power_has_extra_cost(ap.get("extra_cost", ""), "sacrifice_not_self") \
+				and sac_id == card_id:
+			return false
+	# The no-target probe: with `sacrifice_not_self` the party must hold some
+	# ally besides the source to pay with.
+	if power_sacrifice_is_separate(ap) and skip_target \
+			and power_has_extra_cost(ap.get("extra_cost", ""), "sacrifice_not_self"):
+		var other_sac := false
+		for o in state.cards_in_zone(action.source_player + "_ally_row"):
+			if o.instance_id != card_id:
+				other_sac = true
+				break
+		if not other_sac:
+			return false
 	# Graveyard-card-targeted powers (Ophelia Barrows: graveyard_ally / Field
 	# Repair Bot 74A: graveyard_equipment): even the no-target probe requires a
 	# legal candidate in some graveyard (per the card's paired requirement
@@ -8055,6 +8223,21 @@ static func _can_use_ally_power(state: GameState, action: PendingAction,
 	# "hero_or_ally" needs no such gate: a hero is always in play.
 	if targets_kind == "ally" and not _any_legal_ally_target(state, db):
 		return false
+	# Mustang Sally (`target_cost_max:4` rider on a destroy_ally power): the
+	# printed-cost band of Trophy Kill / Prey on the Weak. The probe needs an
+	# ally inside the band; a real announce needs the target inside it.
+	if targets_kind == "ally" and not destroy_cost_band(def).is_empty():
+		if skip_target:
+			var band_hit := false
+			for pid in state.players:
+				for b_ally in state.cards_in_zone(pid + "_ally_row"):
+					if _destroy_cost_band_ok(state, def, b_ally.instance_id, db) \
+							and _is_legal_target(state, b_ally.instance_id, db, false, action.source_player):
+						band_hit = true
+			if not band_hit:
+				return false
+		elif not _destroy_cost_band_ok(state, def, action.params.get("target_id", ""), db):
+			return false
 	# A "friendly_ally" power needs an ally in the SOURCE PLAYER's own party to
 	# point at. On an ALLY body (Bizzik, Katsin) the pool is never empty while
 	# the source is in play, so this never bit before — but on EQUIPMENT
@@ -8303,7 +8486,9 @@ static func _resolve_use_ally_power(state: GameState, action: PendingAction,
 					"grant_" + hgk_kw, 1, "turns", 1))
 				events.append(GameEvent.keyword_granted(
 					hgk_hero_id, hgk_kw, card_id))
-		"next_ability_cost_mod":
+		"next_ability_cost_mod", "next_pet_cost_mod":
+			# Jar Soul's "next Pet" is the same grant with the filter "Pet"
+			# (an Ally whose subtype is Pet — GameState.discount_type_matches).
 			# Magiskull Cuffs: "[Activate] -> You pay (1) less to play your next
 			# ability this turn." Nature's Swiftness' one-shot, player-wide,
 			# this-turn discount reached from an [Activate] tap power instead of
@@ -8332,7 +8517,8 @@ static func _resolve_use_ally_power(state: GameState, action: PendingAction,
 			if nac_ps and nac_amt != 0:
 				if nac_amt < nac_ps.next_card_cost_mod:
 					nac_ps.next_card_cost_mod = nac_amt
-					nac_ps.next_card_cost_mod_type = "Ability"
+					nac_ps.next_card_cost_mod_type = \
+						"Pet" if ap.get("effect", "") == "next_pet_cost_mod" else "Ability"
 				events.append(GameEvent.next_card_discount_gained(
 					card.controller, nac_amt))
 		"hand_to_deck_draw":
@@ -8526,6 +8712,9 @@ static func _resolve_use_ally_power(state: GameState, action: PendingAction,
 			# response window fizzles the destroy, the tap still spent.
 			if destroy_ok and ap.get("targets", "") == "undead_ally":
 				destroy_ok = _is_undead_ally(state, destroy_id, db)
+			# Mustang Sally: the cost band is re-checked too (706 / 4217).
+			if destroy_ok and not _destroy_cost_band_ok(state, def, destroy_id, db):
+				destroy_ok = false
 			if destroy_ok:
 				events.append_array(_destroy_card_trigger(state, destroy_id, card_id, db))
 		"destroy_ability_or_equipment":
@@ -8723,6 +8912,19 @@ static func _resolve_use_ally_power(state: GameState, action: PendingAction,
 					and _is_hero_or_ally(state, cp_target, db):
 				events.append_array(_apply_damage_riders(
 					state, cp_target, card_id, "cannot_protect"))
+		"grant_keyword_target":
+			# Parren Shadowshot: "(1), [Activate] -> Target hero or ally has
+			# long-range this turn." The keyword rides the DMG_TYPE slot. The same
+			# Buff shape as the hand-card grant (stat "grant_<kw>", turns:1), read
+			# by the ONE _has_keyword funnel, so the end-of-turn sweep gives "this
+			# turn" and combat's long_range read needs no new code. 706 re-check.
+			var gk_target: String = action.params.get("target_id", "")
+			var gk_kw := String(ap.get("dmg_type", ""))
+			var gk_card := state.get_card(gk_target)
+			if gk_kw != "" and gk_card 					and _is_legal_target(state, gk_target, db, false, action.source_player) 					and _is_hero_or_ally(state, gk_target, db):
+				gk_card.active_buffs.append(Buff.make(
+					"power_grant_" + gk_kw, card_id, "grant_" + gk_kw, 1, "turns", 1))
+				events.append(GameEvent.keyword_granted(gk_target, gk_kw, card_id))
 		"ready_ally_target":
 			# Emerald-Scale Greaves: "(2), Destroy Emerald-Scale Greaves -> Ready
 			# target friendly ally." The engine's first power that readies a TARGET
@@ -9720,6 +9922,27 @@ static func preview_combat_damage_amount(state: GameState, db, source_id: String
 	return amount
 
 
+# `self_keyword_while_form:KEYWORD` - the keyword a card grants ITSELF while its
+# controller controls a Form, or "" when the def has none.
+static func self_keyword_while_form(def: CardDef) -> String:
+	if not def or def.effects == "":
+		return ""
+	for entry in def.effects.split("|"):
+		var parts := entry.strip_edges().split(":")
+		if parts[0].strip_edges() == "self_keyword_while_form" and parts.size() > 1:
+			return parts[1].strip_edges().to_lower()
+	return ""
+
+
+# Does `player_id` control a Form in play? A Form is a card carrying the Form (N)
+# slot tag (is_form_def), in the hero row, read through effective_def.
+static func controls_form(state: GameState, player_id: String, db) -> bool:
+	for c in state.cards_in_zone(player_id + "_hero_row"):
+		if is_form_def(state.effective_def(c.instance_id, db)):
+			return true
+	return false
+
+
 static func _has_keyword(card: CardInstance, keyword: String, db,
 		state: GameState = null) -> bool:
 	if keyword in card.granted_keywords:
@@ -9782,6 +10005,14 @@ static func _has_keyword(card: CardInstance, keyword: String, db,
 	if state != null and db and state.attachment_grants_keyword(
 			card.instance_id, keyword, db):
 		return true
+	# "<This> has <keyword> while you control a Form." (Snig Feralsnout). A
+	# conditional self-grant, read live off the card's own effective def (a
+	# blanked card loses it - 700.1/700.3) and the controller's board, so it
+	# lifts the instant the Form leaves play.
+	if state != null and db:
+		var sk_kw := self_keyword_while_form(state.effective_def(card.instance_id, db))
+		if sk_kw == keyword and controls_form(state, card.controller, db):
+			return true
 	# The card's OWN printed keywords. Rule 700.1 makes a keyword a power, so
 	# this is the one branch Polymorph silences — read off the effective def
 	# (700.3). Every grant above is deliberately left alone: the errata is
@@ -10074,16 +10305,6 @@ static func _resolve_propose_combat(state: GameState, action: PendingAction,
 	if not ready_pt.is_empty():
 		events.append_array(ready_pt)
 		return events
-	# Chops / Voss Treebender: "When [this] attacks, you may exhaust target hero
-	# or ally." The trigger fires as the combat step starts (602.1); it resolves
-	# BEFORE the attack window opens, so exhausting a ready Protector here denies
-	# the protect point (602.2 requires exhausting a ready character to protect).
-	# Direct-call choice, not the chain — see data/rules_deviations.md
-	# "Attack-exhaust triggers".
-	var exhaust_pt := _open_attack_exhaust_point(state, attacker_id, db)
-	if not exhaust_pt.is_empty():
-		events.append_array(exhaust_pt)
-		return events
 	events.append_array(_open_combat_window(state, "attack", db))
 	return events
 
@@ -10177,94 +10398,12 @@ static func choose_ready_on_attack(state: GameState, pay: bool,
 		events.append_array(GameLogic.ready_card(state, card_id))
 		events.append(GameEvent.readied_on_attack(player_id, card_id, cost))
 
-	# Fall through to the attack-exhaust point (a card carrying both flags),
-	# then open the attack window this ready point was holding up.
-	var exhaust_pt := _open_attack_exhaust_point(state, state.combat_attacker, db)
-	if not exhaust_pt.is_empty():
-		events.append_array(exhaust_pt)
-		return events
+	# Open the attack window this ready point was holding up. Any attack-exhaust
+	# trigger the attacker also carries is queued on pending_combat_triggers and
+	# is announced from there (a card carrying both flags gets the payment point
+	# first, then the targeted trigger on the chain).
 	events.append_array(_open_combat_window(state, "attack", db))
 	return events
-
-
-# Opens an attack-exhaust point for the attacker's controller if the attacker
-# carries one of the attack-exhaust flags: `on_attack_exhaust_target` (Chops /
-# Voss Treebender — "target hero or ally") or `on_attack_exhaust_armor` (Gartok
-# Skullsplitter — "target armor"). Only the target POOL differs, so both open
-# the same point and record which pool applies. The choice is optional ("you
-# may"), so it always opens when the flag is present — the player may decline.
-# Returns [] when the attacker has no such power, so the caller falls through to
-# opening the attack window directly.
-static func _open_attack_exhaust_point(state: GameState, attacker_id: String,
-		db) -> Array[GameEvent]:
-	if not db:
-		return []
-	var atk := state.get_card(attacker_id)
-	if not atk:
-		return []
-	var def := state.effective_def(atk.instance_id, db)
-	if not def or def.effects == "":
-		return []
-	var kind := ""
-	for seg in def.effects.split("|"):
-		match seg.strip_edges().split(":")[0].strip_edges():
-			"on_attack_exhaust_target":
-				kind = "character"
-			"on_attack_exhaust_armor":
-				kind = "armor"
-		if kind != "":
-			break
-	if kind == "":
-		return []
-	state.pending_attack_exhaust_player    = atk.controller
-	state.pending_attack_exhaust_source_id = attacker_id
-	state.pending_attack_exhaust_kind      = kind
-	return [GameEvent.attack_exhaust_opened(atk.controller, attacker_id)]
-
-
-# Entry point for the attack-exhaust decision (NOT chain-based — called directly
-# by the scene, like choose_ready_on_attack). target_id == "" means decline.
-# Exhausts the chosen hero or ally (706 legality re-checked; exhausting an
-# already-exhausted target is a no-op), then opens the held attack window. Note
-# that exhausting the proposed DEFENDER does not stop the combat — 601.3 has
-# already passed and exhaustion is not a remove-from-combat effect.
-static func choose_attack_exhaust(state: GameState, target_id: String,
-		db = null) -> Array[GameEvent]:
-	if state.pending_attack_exhaust_player == "":
-		return []
-	var player_id := state.pending_attack_exhaust_player
-	var source_id := state.pending_attack_exhaust_source_id
-	# The pool is re-checked BEFORE the pending state is cleared, since
-	# get_attack_exhaust_targets() reads the kind off it.
-	var legal := get_attack_exhaust_targets(state, db)
-	state.pending_attack_exhaust_player    = ""
-	state.pending_attack_exhaust_source_id = ""
-	state.pending_attack_exhaust_kind      = "character"
-
-	var events: Array[GameEvent] = []
-	if target_id != "" and target_id in legal:
-		events.append_array(GameLogic.exhaust_card(state, target_id))
-		events.append(GameEvent.attack_exhaust_resolved(player_id, source_id, target_id))
-
-	# Open the attack window this exhaust point was holding up.
-	events.append_array(_open_combat_window(state, "attack", db))
-	return events
-
-
-# Legal targets for the pending attack-exhaust trigger. "character" (Chops /
-# Voss Treebender): every hero and ally in play, subject to standard targeting
-# restrictions — the same set as a start-of-turn trigger. "armor" (Gartok
-# Skullsplitter): every in-play ARMOR card of either player, 706-legal.
-static func get_attack_exhaust_targets(state: GameState, db) -> Array[String]:
-	if state.pending_attack_exhaust_kind == "armor":
-		var ids: Array[String] = []
-		for cid in get_destroy_kind_candidates(state, db, "armor"):
-			if _is_legal_target(state, cid, db, false,
-					state.pending_attack_exhaust_player):
-				ids.append(cid)
-		return ids
-	return get_turn_start_trigger_targets(state, db,
-			state.pending_attack_exhaust_player)
 
 
 # Armor subtypes (rule 304 — the printed type line reads "Armor — <subtype>").
@@ -10507,6 +10646,11 @@ static func _do_combat_conclusion(state: GameState, db = null) -> Array[GameEven
 	events.append_array(_fire_combat_damage_to_hero_triggers(
 		state, attacker_id, defender.controller if defender else "",
 		defender_is_hero, hero_dmg_landed, db))
+
+	# Najan Spiritbinder: "When [this] deals combat damage to a hero, you may
+	# destroy target ability." See _fire_combat_dmg_hero_destroy_ability.
+	events.append_array(_fire_combat_dmg_hero_destroy_ability(
+		state, attacker_id, defender_id, atk_events, def_events, db))
 
 	# Devilsaur Leggings (rule 305.2 triggered equipment power): "When your hero
 	# deals combat damage to an ally, destroy that ally." Fires when the
@@ -12277,6 +12421,42 @@ static func _fire_combat_damage_to_hero_triggers(state: GameState,
 	return events
 
 
+# ── Najan Spiritbinder (outland_178) ──────────────────────────────────────────
+# "When Najan Spiritbinder deals combat damage to a hero, you may destroy target
+# ability." A combat CONCLUSION trigger (rule 703) with Vestia's breadth: no role
+# clause (attacking, or retaliating as a defender/protector), so both packets are
+# scanned; the victim must be a HERO and the damage must have actually LANDED
+# (717.2b). The effect is Sister Rot's — optional, Burn Away's pool, announced as
+# a chain link with the target chosen — so it reuses the enter-play targeted
+# point (pending_enter_play_effect) whole: UI, AI, 706 re-check and a real
+# response window all come along. No legal ability in play → no point opens.
+# Per 707.3 the source is not re-checked, so a Najan killed by the other packet
+# still gets her choice.
+static func _fire_combat_dmg_hero_destroy_ability(state: GameState,
+		attacker_id: String, defender_id: String,
+		atk_events: Array, def_events: Array, db) -> Array[GameEvent]:
+	if db == null or not state.pending_enter_play_effect.is_empty():
+		return []
+	var flag := "on_combat_damage_to_hero_destroy_ability"
+	var source_id := ""
+	if _card_has_flag(state, attacker_id, flag, db) and _is_hero(state, defender_id) \
+			and _combat_dmg_landed(atk_events, defender_id) > 0:
+		source_id = attacker_id
+	elif _card_has_flag(state, defender_id, flag, db) and _is_hero(state, attacker_id) \
+			and _combat_dmg_landed(def_events, attacker_id) > 0:
+		source_id = defender_id
+	if source_id == "" or get_enter_play_ability_targets(state, db).is_empty():
+		return []
+	state.pending_enter_play_effect = {
+		"card_id": source_id,
+		"effect": "destroy_ability",
+		"dmg_type": "destroy",
+		"amount": 0,
+		"optional": true,
+	}
+	return [GameEvent.enter_play_target_required(source_id, "destroy", 0)]
+
+
 # Opens the Green Whelp Armor bounce point if all conditions hold. Returns the
 # whelp_bounce_opened event (or []). See _do_combat_conclusion.
 static func _maybe_open_whelp_bounce(state: GameState, attacker_id: String,
@@ -13408,6 +13588,7 @@ static func _quest_choice_pending(state: GameState) -> bool:
 	return state.pending_quest_choice_player != "" \
 		or state.pending_quest_ally_grant_player != "" \
 		or state.pending_plague_destroy_player != "" \
+		or state.pending_plague_destroy_source != "" \
 		or state.pending_quest_facedown_player != "" \
 		or state.pending_quest_ready_player != "" \
 		or state.pending_quest_shuffle_player != ""
@@ -14052,9 +14233,38 @@ static func choose_plague_destroy(state: GameState, ally_id: String,
 	if not card or card.zone_id != player_id + "_ally_row":
 		return []
 	var events: Array[GameEvent] = []
+	state.pending_plague_destroy_player = ""
 	events.append_array(_destroy_card_trigger(
 			state, ally_id, state.pending_plague_destroy_source, db))
 	state.pending_plague_destroy_queue.pop_front()
+	events.append_array(drain_plague_queue(state, db))
+	return events
+
+
+# Open the next queued A New Plague sacrifice, or finish the mode when the queue
+# has drained. Split out of choose_plague_destroy because the destruction it
+# just performed can open a choice point of its own — an on_destroyed TARGETED
+# death trigger (Erytheis, Boneshanks, Vexra Darkfall) — and that choice belongs
+# to the destruction, so it must be answered BEFORE the next player is asked for
+# theirs. Opening both at once put two direct-call choice points on the board
+# simultaneously: the scene started death targeting and then clobbered the
+# router with the plague highlight, so the cursor read as the death trigger's
+# while the click resolved the plague sacrifice.
+#
+# While a death choice is open the queue is simply left PAUSED (the pending
+# player cleared, the queue and source kept), which `_quest_choice_pending`
+# reads as still-pending so nothing else slips through. It is resumed from
+# choose_death_target / revalidate_death_trigger, and again from the leading
+# drain in pass_priority as a backstop.
+static func drain_plague_queue(state: GameState, db) -> Array[GameEvent]:
+	if state.pending_plague_destroy_source == "":
+		return []
+	if state.pending_plague_destroy_player != "":
+		return []
+	# A death trigger from the destruction we just performed owns the board.
+	if state.pending_death_target_player != "":
+		return []
+	var events: Array[GameEvent] = []
 	# Next player with an ally still in party picks theirs (a chained death
 	# trigger may have emptied their board in the meantime — then skip).
 	while not state.pending_plague_destroy_queue.is_empty():
@@ -15221,6 +15431,11 @@ static func _can_choose_enter_play_target(state: GameState, action: PendingActio
 			["return_to_hand_ally", "exhaust_ally"] \
 			and target_id not in get_death_target_targets(state, db):
 		return false
+	# Broan Charges-the-Fight: any in-play ally with printed cost <= the cap.
+	if String(state.pending_enter_play_effect.get("effect", "")) == "ready_ally_cost_max" \
+			and target_id not in get_enter_play_ready_targets(state, db,
+				int(state.pending_enter_play_effect.get("amount", 2))):
+		return false
 	# Nyn'jah: "target OPPOSING equipment" — the pool is controller-relative.
 	if String(state.pending_enter_play_effect.get("effect", "")) == "steal_equipment" \
 			and target_id not in get_enter_play_steal_targets(
@@ -15428,6 +15643,12 @@ static func _resolve_choose_enter_play_target_inner(state: GameState,
 			# 601.3 recheck — Exhaustion's interrupt on an Instant Ally body.
 			if target_id in get_death_target_targets(state, db):
 				events.append_array(GameLogic.exhaust_card(state, target_id))
+		"ready_ally_cost_max":
+			# Broan — 706 re-check: fizzle unless still a legal ally within the
+			# printed-cost cap. ready_card no-ops on an already-ready ally.
+			if target_id in get_enter_play_ready_targets(state, db,
+					int(effect_dict.get("amount", 2))):
+				events.append_array(GameLogic.ready_card(state, target_id))
 		"graveyard_to_hand_ally":
 			# Dark Cleric Jocasta — 706 re-check: fizzle unless the target is STILL
 			# an ally card in the source controller's graveyard. A card exiled
@@ -15591,7 +15812,7 @@ static func advance_turn_start_triggers(state: GameState, db) -> Array[GameEvent
 		state.pending_turn_start_triggers.remove_at(idx)
 		state.pending_trigger_front_settled = false
 		events.append_array(_announce_turn_start_trigger(state, trigger, "", db))
-	state.pending_trigger_target_player  = ""
+	_clear_pending_trigger_target(state)
 	state.pending_trigger_order_player   = ""
 	state.pending_trigger_order_ids      = []
 	state.pending_trigger_front_settled  = false
@@ -15685,16 +15906,24 @@ static func choose_trigger_target(state: GameState, target_id: String,
 		db) -> Array[GameEvent]:
 	if state.pending_trigger_target_player == "":
 		return []
-	if not _is_legal_target(state, target_id, db, false,
-			state.pending_trigger_target_player):
+	# The pool is asked by KIND, so an "armor" trigger (Gartok) is validated
+	# against armor rather than against the character pool _is_legal_target alone
+	# would admit.
+	if not (target_id in get_active_trigger_targets(state, db)):
 		return []
-	# The start-of-turn and play queues share this one choice point (and with it
-	# the whole UI and AI flow); pending_trigger_kind is what says which.
+	# The start-of-turn, play and combat queues share this one choice point (and
+	# with it the whole UI and AI flow); pending_trigger_kind is what says which.
+	if state.pending_trigger_kind == "combat":
+		if state.pending_combat_triggers.is_empty():
+			return []
+		var combat_trigger: Dictionary = state.pending_combat_triggers.pop_front()
+		_clear_pending_trigger_target(state)
+		return _announce_combat_trigger(state, combat_trigger, target_id, db)
 	if state.pending_trigger_kind == "play":
 		if state.pending_play_triggers.is_empty():
 			return []
 		var play_trigger: Dictionary = state.pending_play_triggers.pop_front()
-		state.pending_trigger_target_player = ""
+		_clear_pending_trigger_target(state)
 		return _announce_play_trigger(state, play_trigger, target_id)
 	if state.pending_turn_start_triggers.is_empty():
 		return []
@@ -15703,11 +15932,11 @@ static func choose_trigger_target(state: GameState, target_id: String,
 	# it once his own group is exhausted).
 	var idx := _next_trigger_index(state, state.pending_trigger_target_player)
 	if idx < 0:
-		state.pending_trigger_target_player = ""
+		_clear_pending_trigger_target(state)
 		return []
 	var trigger: Dictionary = state.pending_turn_start_triggers[idx]
 	state.pending_turn_start_triggers.remove_at(idx)
-	state.pending_trigger_target_player = ""
+	_clear_pending_trigger_target(state)
 	state.pending_trigger_front_settled = false
 	var events := _announce_turn_start_trigger(state, trigger, target_id, db)
 	# 708.1b: keep adding — nobody gets priority until the queue is empty.
@@ -15797,6 +16026,27 @@ static func _resolve_turn_start_trigger(state: GameState, action: PendingAction,
 				"amount": amount, "dmg_type": dmg_type,
 			}]))
 
+		# Izza Spindleflame: "At the start of each turn, Izza deals 1 fire damage
+		# to each hero." Non-targeted (706 irrelevant), symmetric, ALLY-sourced
+		# (not from_ability, no World in Flames doubling). Turn player's hero
+		# first so armor prevention offers open in a fixed order. Per 707.3 the
+		# source is not re-checked.
+		"damage_each_hero_each_turn":
+			var ih_amt := int(args[0]) if args.size() > 0 else 1
+			var ih_type: String = String(args[1]).to_lower() if args.size() > 1 else ""
+			var ih_packets: Array = []
+			var ih_order: Array = [state.turn_player]
+			for ih_pid in state.players:
+				if ih_pid != state.turn_player:
+					ih_order.append(ih_pid)
+			for ih_pid in ih_order:
+				var ih_hero := state.get_hero(ih_pid)
+				if ih_amt > 0 and ih_hero:
+					ih_packets.append({"source": source_id,
+						"target": ih_hero.instance_id,
+						"amount": ih_amt, "dmg_type": ih_type})
+			events.append_array(defer_packets(state, db, ih_packets))
+
 		# Healing Stream Totem / Wazzuli Wildmender: heal AMOUNT from the
 		# controller's hero and every ally in their party. The party is read at
 		# RESOLUTION, so an ally that arrived in the window is healed too.
@@ -15819,9 +16069,12 @@ static func _resolve_turn_start_trigger(state: GameState, action: PendingAction,
 
 		# Fireball: "your hero deals N fire damage to attached character." The
 		# host was locked in at announcement (709.2d).
-		"attached_damage_turn_start":
-			var burn_amt := int(args[0]) if args.size() > 0 else 1
-			var burn_type: String = String(args[1]).to_lower() if args.size() > 1 else ""
+		# Rake: Fireball's burn gated on a named form (args[0]). The form is a
+		# TRIGGER condition checked at collection (703.1), so here it's Fireball.
+		"attached_damage_turn_start", "attached_damage_turn_start_in_form":
+			var off := 1 if key == "attached_damage_turn_start_in_form" else 0
+			var burn_amt := int(args[off]) if args.size() > off else 1
+			var burn_type: String = String(args[off + 1]).to_lower() if args.size() > off + 1 else ""
 			var host_id: String = action.params.get("host_id", "")
 			var caster_hero := state.get_hero(controller)
 			if caster_hero and host_id != "" and state.is_in_play(host_id):
@@ -16987,11 +17240,13 @@ static func _resolve_play_trigger(state: GameState, action: PendingAction,
 #   • The strike points (602.1 / 602.3) and the protect point (602.2). The rules
 #     say of each, in so many words, "none of this uses the chain". They are not
 #     triggered effects at all.
-#   • "You may pay COST" attack points (Windseer Tarus, Windfury Totem) and the
-#     optional targeted attack-exhaust points (Chops / Voss / Gartok). These ARE
-#     triggered effects and belong on the chain too, but each carries a
-#     direct-call choice with its own UI and AI flow; they stay as they are for
-#     now and remain listed in data/rules_deviations.md.
+#   • "You may pay COST" attack points (Windseer Tarus, Windfury Totem). These
+#     ARE triggered effects and belong on the chain too, but each carries a
+#     direct-call PAYMENT choice with its own UI and AI flow; they stay as they
+#     are for now and remain listed in data/rules_deviations.md. (The optional
+#     targeted attack-exhaust triggers — Chops / Voss / Gartok — used to be
+#     listed here too; they are on the chain now, which is what added the
+#     `target` and `optional` fields to the registry.)
 
 # The registry. `moment` is when the power triggers — "attack" (602.1, as the
 # combat step starts) or "defend" (602.3, as the defender becomes a defender).
@@ -17000,6 +17255,11 @@ static func _resolve_play_trigger(state: GameState, action: PendingAction,
 #   "board" — any in-play card watching the combat from the side ("when your hero
 #             attacks", "when an OPPOSING hero or ally attacks"). The per-key
 #             condition then lives in _combat_trigger_watches.
+# `target` is the POOL the trigger announces a target from, absent for the
+# targetless majority: "character" (any hero or ally) or "armor" (Gartok's
+# "target armor"). `optional` marks a "you MAY" trigger, which may be declined at
+# the announcement point. Both are read generically — a new targeted or optional
+# combat trigger needs no UI and no AI code for either.
 const COMBAT_TRIGGERS := {
 	# Morik: "When Morik attacks, each player draws a card."
 	"on_attack_draw_each_player":                   {"moment": "attack", "scope": "self"},
@@ -17008,8 +17268,22 @@ const COMBAT_TRIGGERS := {
 	"on_attack_damage_each_other":                  {"moment": "attack", "scope": "self"},
 	# Berserking: "When your hero attacks, remove all berserk counters…"
 	"berserk_atk_on_hero_attack":                   {"moment": "attack", "scope": "board"},
+	# Call of the Wild: "When your hero attacks, it deals 1 melee damage to target
+	# opposing hero." Berserking's watcher (same condition) with a burn effect.
+	"hero_attack_damage_opposing_hero":             {"moment": "attack", "scope": "board"},
 	# Donna Calister: "When an opposing hero or ally attacks, ready Donna Calister."
 	"ready_on_opposing_attack":                     {"moment": "attack", "scope": "board"},
+	# Chops / Voss Treebender: "When [this] attacks, you may exhaust target hero
+	# or ally." The engine's first TARGETED and first OPTIONAL combat trigger —
+	# everything about both is generic (see `target` / `optional` above), so the
+	# pair is a registry entry plus one arm in _resolve_combat_trigger.
+	"on_attack_exhaust_target":                     {"moment": "attack", "scope": "self",
+		"target": "character", "optional": true},
+	# Gartok Skullsplitter: "When [this] attacks, you may exhaust target armor."
+	# The same trigger with only the POOL changed, which is exactly what the
+	# `target` field is for.
+	"on_attack_exhaust_armor":                      {"moment": "attack", "scope": "self",
+		"target": "armor", "optional": true},
 	# Grunt Baranka: "When Grunt Baranka defends against an ally, destroy her…"
 	"on_defend_vs_ally_destroy_self_and_attackers": {"moment": "defend", "scope": "self"},
 	# Plagueborn Meatwall: "When he defends against an ally, remove all damage
@@ -17057,7 +17331,7 @@ static func _combat_trigger_watches(state: GameState, watcher: CardInstance,
 		"on_defend_vs_ally_reflect_damage":
 			return _is_ally(state, state.combat_attacker)
 		# "When YOUR HERO attacks" — the attacker must be this player's own hero.
-		"berserk_atk_on_hero_attack":
+		"berserk_atk_on_hero_attack", "hero_attack_damage_opposing_hero":
 			var ps := state.players.get(watcher.controller) as PlayerState
 			return ps != null and ps.hero_instance_id == state.combat_attacker
 		# "When an OPPOSING hero or ally attacks" — any attack by the other side.
@@ -17131,26 +17405,105 @@ static func _collect_combat_triggers(state: GameState, db, moment: String) -> vo
 
 # Announce the next queued combat trigger onto the chain. Skips any whose source
 # has left play (707.1 — a power on a card that is gone never triggers) and any
-# whose trigger condition no longer holds. Returns [] once the queue is empty.
+# whose trigger condition no longer holds. A TARGETED trigger stops first for its
+# target (707.1d) at the shared trigger-target choice point, which hard-blocks
+# can_submit and pass_priority until it is answered; a targeted trigger with no
+# legal target is dropped (707.1d / 708.2 — the link can't be added, so the
+# effect ceases to exist), which is also why an optional one with an empty pool
+# never opens a point that offers nothing but "decline". Returns [] once the
+# queue is empty.
 static func advance_combat_triggers(state: GameState, db) -> Array[GameEvent]:
 	while not state.pending_combat_triggers.is_empty():
-		var trigger: Dictionary = state.pending_combat_triggers.pop_front()
+		var trigger: Dictionary = state.pending_combat_triggers[0]
+		var key: String = trigger.get("key", "")
 		if not state.is_in_play(String(trigger.get("card_id", ""))):
+			state.pending_combat_triggers.pop_front()
 			continue
-		return _announce_combat_trigger(state, trigger, db)
+		var pool_kind := String(COMBAT_TRIGGERS.get(key, {}).get("target", ""))
+		if pool_kind != "":
+			var controller := String(trigger.get("controller", ""))
+			if get_trigger_targets_of_kind(state, db, pool_kind, controller).is_empty():
+				state.pending_combat_triggers.pop_front()
+				continue
+			state.pending_trigger_target_player = controller
+			state.pending_trigger_kind          = "combat"
+			state.pending_trigger_target_kind   = pool_kind
+			state.pending_trigger_optional      = bool(
+				COMBAT_TRIGGERS.get(key, {}).get("optional", false))
+			# The choice belongs to the trigger's controller, who need not be the
+			# turn player (Donna Calister's twin would fire on the other side).
+			state.priority_player = controller
+			return [GameEvent.trigger_target_required(
+				trigger.get("card_id", ""), controller, key,
+				trigger.get("args", []))]
+		state.pending_combat_triggers.pop_front()
+		return _announce_combat_trigger(state, trigger, "", db)
 	return []
+
+
+# Decline the pending target choice of an OPTIONAL trigger ("you may exhaust
+# target hero or ally"). The trigger is dropped without a link being added — per
+# 707.1 the announcement sequence is abandoned, so nothing of it happens — and
+# the queue carries on. Refused for a mandatory trigger, whose only way out of
+# the point is to pick a target.
+static func decline_trigger_target(state: GameState, db) -> Array[GameEvent]:
+	if state.pending_trigger_target_player == "" or not state.pending_trigger_optional:
+		return []
+	if state.pending_trigger_kind != "combat" or state.pending_combat_triggers.is_empty():
+		return []
+	state.pending_combat_triggers.pop_front()
+	_clear_pending_trigger_target(state)
+	var events := advance_combat_triggers(state, db)
+	if events.is_empty():
+		# Nothing else was waiting, so the window this point was opened inside is
+		# simply live again — hand priority back to the turn player (rule 410),
+		# which the announcement path does for itself.
+		state.consecutive_passes = 0
+		state.priority_player    = state.turn_player
+	return events
+
+
+# Clear the shared trigger-target choice point back to its defaults. One place,
+# so a new pool kind or flag can't be left set for the next trigger in the queue.
+static func _clear_pending_trigger_target(state: GameState) -> void:
+	state.pending_trigger_target_player = ""
+	state.pending_trigger_target_kind   = "character"
+	state.pending_trigger_optional      = false
+
+
+# The legal targets of whichever trigger is currently awaiting a target — the ONE
+# pool read behind the router's target list, its click handler and the AI, so none
+# of them needs to know which queue or which trigger opened the point.
+static func get_active_trigger_targets(state: GameState, db) -> Array[String]:
+	return get_trigger_targets_of_kind(state, db, state.pending_trigger_target_kind,
+		state.pending_trigger_target_player)
+
+
+# A trigger target pool by kind. "character" (the default, and every turn-start
+# and play trigger): any hero or ally in play, 706-legal. "armor" (Gartok
+# Skullsplitter): every in-play ARMOR card of either player, 706-legal.
+static func get_trigger_targets_of_kind(state: GameState, db, kind: String,
+		by_player: String) -> Array[String]:
+	if kind == "armor":
+		var ids: Array[String] = []
+		for cid in get_destroy_kind_candidates(state, db, "armor"):
+			if _is_legal_target(state, cid, db, false, by_player):
+				ids.append(cid)
+		return ids
+	return get_turn_start_trigger_targets(state, db, by_player)
 
 
 # Put a combat trigger on the chain as a `resolve_combat_trigger` link and hand
 # priority to the turn player (rule 410 / 602.1 / 602.3).
 static func _announce_combat_trigger(state: GameState, trigger: Dictionary,
-		_db) -> Array[GameEvent]:
+		target_id: String, _db) -> Array[GameEvent]:
 	var source_id: String  = trigger.get("card_id", "")
 	var controller: String = trigger.get("controller", "")
 	var params := {
-		"card_id": source_id,
-		"key":     trigger.get("key", ""),
-		"args":    trigger.get("args", []),
+		"card_id":   source_id,
+		"key":       trigger.get("key", ""),
+		"args":      trigger.get("args", []),
+		"target_id": target_id,
 	}
 	# 709.2d: what the link needs that isn't re-readable at resolution is captured
 	# now. Baranka's "all attacking allies" is deliberately NOT captured — 707.3
@@ -17179,10 +17532,38 @@ static func _resolve_combat_trigger(state: GameState, action: PendingAction,
 	var source_id: String  = action.params.get("card_id", "")
 	var key: String        = action.params.get("key", "")
 	var args: Array        = action.params.get("args", [])
+	var target_id: String  = action.params.get("target_id", "")
 	var controller: String = action.source_player
 	var events: Array[GameEvent] = []
 
 	match key:
+		# Chops / Voss Treebender ("target hero or ally") and Gartok
+		# Skullsplitter ("target armor"): "When [this] attacks, you may exhaust
+		# [target]." Only the POOL differs, so one arm serves both — the pool was
+		# already enforced at announcement and is re-checked here.
+		#
+		# TIMING is what the card is for, and going on the chain does not change
+		# it: the link resolves INSIDE the attack window, which is still before
+		# the protect point (602.2), so exhausting a ready Protector denies the
+		# protect exactly as it did when this resolved inline. Exhausting the
+		# proposed DEFENDER does NOT stop the combat — 601.3 has already passed
+		# and exhaustion is not a remove-from-combat effect.
+		#
+		# Re-checked at resolution (706 / glossary 4217): a target that left play
+		# or became Untargetable in the response window fizzles the exhaust, and
+		# one that was READIED meanwhile is simply exhausted again (a no-op on an
+		# already-exhausted target, which is legal and not a reason to withhold
+		# it). Per 707.3 the SOURCE is not re-checked — killing Voss in the
+		# window does not stop the exhaust, which is the whole gain from putting
+		# it on the chain.
+		"on_attack_exhaust_target", "on_attack_exhaust_armor":
+			var pool_kind := String(COMBAT_TRIGGERS.get(key, {}).get("target", ""))
+			if target_id != "" and target_id in get_trigger_targets_of_kind(
+					state, db, pool_kind, controller):
+				events.append_array(GameLogic.exhaust_card(state, target_id))
+				events.append(GameEvent.attack_exhaust_resolved(
+					controller, source_id, target_id))
+
 		# Morik: "When Morik attacks, each player draws a card." Draws go in turn
 		# order — the attacker's controller first, then the opponent — through
 		# GameLogic.draw_one, so the decked rule (410.6b) applies to this forced
@@ -17254,6 +17635,26 @@ static func _resolve_combat_trigger(state: GameState, action: PendingAction,
 					state.combat_atk_bonus[ps.hero_instance_id] = \
 						int(state.combat_atk_bonus.get(ps.hero_instance_id, 0)) \
 						+ per * removed
+
+		# Call of the Wild: "When your hero attacks, it deals 1 melee damage to
+		# target opposing hero." "Target opposing hero" is auto-chosen — a duel has
+		# exactly one (same deviation as "target opponent"). It is still a real
+		# target, so 706 is checked at resolution: an Untargetable or Veil-locked
+		# hero fizzles it. The HERO deals it, tagged from_ability (an ongoing
+		# Ability's power — Chromatic Cloak applies), through defer_packets.
+		"hero_attack_damage_opposing_hero":
+			var cw_amount := int(args[0]) if args.size() > 0 else 1
+			var cw_type   := String(args[1]) if args.size() > 1 else "melee"
+			var cw_ps  := state.players.get(controller) as PlayerState
+			var cw_opp := state.players.get(_other_player(state, controller)) as PlayerState
+			if cw_amount > 0 and cw_ps and cw_opp and cw_ps.hero_instance_id != "" \
+					and cw_opp.hero_instance_id != "" \
+					and _is_legal_target(state, cw_opp.hero_instance_id, db, false, controller):
+				events.append_array(defer_packets(state, db, [{
+					"source": cw_ps.hero_instance_id,
+					"target": cw_opp.hero_instance_id,
+					"amount": cw_amount, "dmg_type": cw_type,
+					"from_ability": true}]))
 
 		# Donna Calister: "When an opposing hero or ally attacks, ready Donna
 		# Calister." Resolves during the ATTACK window, which closes before the
@@ -17626,7 +18027,9 @@ static func revalidate_death_trigger(state: GameState, db) -> Array[GameEvent]:
 	# _open_next_death_trigger either open the next one or clear the marker.
 	state.pending_death_triggers.pop_front()
 	state.pending_death_target_player = ""
-	return _open_next_death_trigger(state, db)
+	var out := _open_next_death_trigger(state, db)
+	out.append_array(drain_plague_queue(state, db))
+	return out
 
 
 # Resolve the active death trigger (Boneshanks): destroy the chosen ally, then
@@ -17690,13 +18093,24 @@ static func choose_death_target(state: GameState, target_id: String, db) -> Arra
 					and _is_ally(state, target_id):
 				events.append_array(_destroy_card_trigger(state, target_id, source_id, db))
 	# Open the next queued death trigger, if any (may have been added by the
-	# destruction above).
+	# destruction above) — and once none is left, resume anything that paused
+	# for this choice (A New Plague's per-player sacrifice queue).
 	events.append_array(_open_next_death_trigger(state, db))
+	events.append_array(drain_plague_queue(state, db))
 	return events
 
 
 # Legal targets for a death-triggered "destroy target ally" effect: every ally
 # in play (either party), subject to the standard targeting restrictions.
+static func get_enter_play_ready_targets(state: GameState, db, max_cost: int) -> Array[String]:
+	var result: Array[String] = []
+	for tid in get_death_target_targets(state, db):
+		var t := state.get_card(tid)
+		if t and printed_cost(db.get_def(t.card_def_id) as CardDef) <= max_cost:
+			result.append(tid)
+	return result
+
+
 static func get_death_target_targets(state: GameState, db,
 		by_player: String = "") -> Array[String]:
 	var result: Array[String] = []

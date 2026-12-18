@@ -119,7 +119,10 @@ var _stop_for_end_window: bool = false
 # is simply wrong, so ambush is the only behaviour.
 # Game Over dialog: sized for the _stats_grid block (the default
 # ConfirmationDialog size squeezes its columns). Widen it when adding a column.
-const GAME_OVER_DIALOG_SIZE := Vector2i(840, 360)
+const GAME_OVER_DIALOG_SIZE := Vector2i(840, 760)
+# Hero portraits on the Game Over dialog: the winner's above the headline, the
+# loser's below the stat block, greyed with the unavailable-card wash.
+const GAME_OVER_PORTRAIT_H := 170.0
 const AMBUSH_HIGHLIGHT := Color(1.0, 0.9, 0.2)
 const HOVER_MAGNIFY := 1.2   # local player's own hand cards magnify on hover
 var _in_ambush_mode: bool = false
@@ -168,8 +171,8 @@ var _cancel_btn: Button
 # Per-player resource readout beside each resource zone (world-space, mirrored):
 # "Available X / Total Y · N can be placed" on one line. pid -> RichTextLabel.
 var _res_info_labels: Dictionary = {}
-# Unrotated (camera-at-p1) top-left of every readout label, keyed by the Label:
-# _orient_res_info_labels re-derives the rotated placement from these.
+# Vestigial (kept so a stale rematch entry is still cleared); placement is now
+# derived from PASS_BLOCK_RECT in _orient_res_info_labels.
 var _res_info_base: Dictionary = {}
 var _res_info_size: Vector2 = Vector2.ZERO
 # Turn-step strips (Ready · Draw · Action · End), one per pass block: the local
@@ -235,8 +238,15 @@ var _chain_window_moved: bool = false
 var _combat_window:  Panel
 var _combat_body:    Control
 var _combat_steps_rtl: RichTextLabel   # the full 602 sequence, current step bolded
-var _combat_atk_lbl:   Label
-var _combat_def_lbl:   Label
+# The combatants are SHOWN, not named: one tall art crop each, in the body.
+# The attacker's appears as the combat is proposed; the defender's only AFTER
+# the protect point, because until then who is defending is not settled (602.2
+# can swap a protector in), and showing the proposed defender would be a lie.
+var _combat_atk_art: TextureRect
+var _combat_def_art: TextureRect
+# The step's message lives in the TITLE BAR ("Combat — you may respond …"),
+# where it reads as a caption on the window rather than as a line of body text
+# competing with the portraits. The protect point writes its own prompt here.
 var _combat_prompt_lbl: Label
 var _combat_btn_row:   Control
 # Combatant ids behind the two name labels, for Alt+hover examination.
@@ -253,11 +263,13 @@ var _x_dialog:       Panel
 var _x_label:        Label
 var _x_input:        LineEdit
 var _x_ok_btn:       Button
+var _x_cancel_btn:   Button
 var _x_hero_id:      String = ""
 var _x_max:          int = 0
 # ── Graveyard browser (quest rewards targeting graveyard cards) ────────────────
 var _gy_dialog:        Panel
 var _gy_dimmer:        ColorRect
+var _gy_art_bg:        TextureRect   # the source card's own art, washed out (see CardArt)
 var _gy_title:         Label
 var _gy_subtitle:      Label
 # Source card of the chain link currently resolving ("link_resolving" event), so
@@ -292,9 +304,20 @@ var _gy_filter_active: bool = false   # true = _gy_selectable is authoritative, 
 var _end_turn_dialog: ConfirmationDialog
 var _played_this_action_phase: Dictionary = {}   # player_id -> bool
 var _game_over: bool = false
+# The desaturate-and-dim overlay that marks the board as no longer in play.
+# See _end_playing_stage.
+var _endgame_layer: CanvasLayer
 var _stats: StatTracker = StatTracker.new()   # per-match card draw/play stats
 var _last_p1_deck_id: String = ""
 var _last_p2_deck_id: String = ""
+# The deck definitions actually being played — what the side-deck swapper
+# locked in, which is the on-disk deck when a player had no side deck or made
+# no swaps. The ENGINE only ever sees the runtime Deck built from these
+# (DeckManager.get_runtime_deck_from_def), so a swapped deck is indistinguishable
+# from one written that way on disk.
+var _p1_deck_def: DeckDefinition = null
+var _p2_deck_def: DeckDefinition = null
+var _swapper_layer: CanvasLayer = null
 var _prompt_first_player: bool = true   # false for Quick Start (autopick random)
 var _first_player_layer: CanvasLayer
 
@@ -319,6 +342,12 @@ var _turbo_mode: bool = false
 # window). Auto-passes the human's attack/defend windows until the opponent
 # responds (adds a link to the chain), then clears so the human can react.
 var _auto_pass_combat: bool = false
+## Armed by combat_concluded when the combat produced damage, spent by the
+## renderer's attack_impact signal (the frame the cards meet). One flag, not a
+## queue: combats resolve one at a time, and a conclusion with no lunge leaves
+## it set until the next one re-arms or clears it — which is harmless, since the
+## only way to spend it is a lunge that actually happened.
+var _pending_attack_impact: bool = false
 # One-shot "wrap up my turn" burst set by Ctrl+Space. Auto-passes every empty
 # priority window belonging to the human (ready/draw/action/end phases, and
 # any chain link the human just added themselves) regardless of Turbo/Tactical
@@ -545,6 +574,7 @@ func _build_scene() -> void:
 	_router.unique_sacrifice_mode_ended.connect(_on_unique_sacrifice_mode_ended)
 	_router.form_sacrifice_mode_ended.connect(_on_form_sacrifice_mode_ended)
 	_router.x_select_requested.connect(_on_x_select_requested)
+	_router.timing_warning_requested.connect(_on_timing_warning_requested)
 	_router.repeat_count_requested.connect(_on_repeat_count_requested)
 	_router.inert_play_confirm_requested.connect(_on_inert_play_confirm_requested)
 	_router.graveyard_select_requested.connect(_on_graveyard_select_requested)
@@ -555,6 +585,10 @@ func _build_scene() -> void:
 	_router.attachment_peek_requested.connect(_on_attachment_peek_requested)
 	_router.graveyard_peek_closed.connect(_on_graveyard_peek_closed)
 	_router.card_mute_changed.connect(_on_card_mute_changed)
+	# Attachment spread (view-only): the router owns the flag + the auto set,
+	# the renderer owns the layout.
+	_router.attachment_spread_changed.connect(_on_attachment_spread_changed)
+	_router.attachment_auto_spread_updated.connect(_on_attachment_auto_spread_updated)
 	_build_x_dialog()
 	_build_repeat_dialog()
 	_build_graveyard_dialog()
@@ -624,7 +658,8 @@ func _build_scene() -> void:
 	_cancel_btn.text     = "Retract last"
 	# Just below the block: it only appears while targeting, so giving it a
 	# permanent slot inside a bar would leave a hole the rest of the time.
-	_cancel_btn.position = Vector2(btn_x, PASS_BLOCK_RECT.end.y + 8.0)
+	# Below the seated player's resource readout, which now hugs the block.
+	_cancel_btn.position = Vector2(btn_x, PASS_BLOCK_RECT.end.y + 32.0)
 	_cancel_btn.size     = Vector2(160, 40)
 	_cancel_btn.visible  = false
 	_cancel_btn.pressed.connect(_on_cancel_btn_pressed)
@@ -768,7 +803,8 @@ func _build_scene() -> void:
 	# ── Far right: Animation speed slider (scales every GameTiming pause AND every
 	# renderer tween live — see GameTiming.anim) ──
 	# animation_speed: 0 = instant (no pauses/tweens), 1 = base timing,
-	# up to 3x slower. Cards already animate at GameTiming.DURATION_SCALE.
+	# up to 3x slower. It is the ONLY multiplier on a duration now — the base
+	# values in GameTiming (and every anim() call site) are real seconds at 1.0.
 	var speed_lbl := _add_label("Speed", Vector2(370, 11), 10, Color(0.55, 0.55, 0.55), true, ctl_body)
 	speed_lbl.size = Vector2(90, 16)
 	_speed_slider = HSlider.new()
@@ -818,6 +854,7 @@ func _build_scene() -> void:
 
 	_renderer.card_right_clicked.connect(_on_card_right_clicked)
 	_renderer.card_clicked.connect(_on_card_clicked_scene)
+	_renderer.attack_impact.connect(_on_attack_impact)
 
 	_end_turn_dialog = ConfirmationDialog.new()
 	_end_turn_dialog.title = "Wrap up without playing?"
@@ -845,8 +882,11 @@ func _build_menu() -> void:
 
 	var panel := PanelContainer.new()
 	panel.set_anchors_preset(Control.PRESET_CENTER)
-	panel.position = Vector2(-280, -170)
-	panel.custom_minimum_size = Vector2(560, 340)
+	# Wide enough for the four-button row below ("Adjust decks and start" is the
+	# long one) — the panel grows to fit its content, but `position` is the
+	# hardcoded top-left of a CENTER preset, so it must be half the width.
+	panel.position = Vector2(-360, -170)
+	panel.custom_minimum_size = Vector2(720, 340)
 	_menu_layer.add_child(panel)
 
 	var vbox := VBoxContainer.new()
@@ -928,8 +968,22 @@ func _build_menu() -> void:
 	var start_btn := Button.new()
 	start_btn.text = "Start Game"
 	start_btn.custom_minimum_size = Vector2(140, 40)
-	start_btn.pressed.connect(_on_start_game)
+	start_btn.pressed.connect(func(): _on_start_game(false))
 	btn_box.add_child(start_btn)
+
+	# Side-deck swapping is opt-in: "Start Game" locks in the decks as saved,
+	# this one opens the swapper first (see _run_side_deck_phase).
+	var adjust_btn := Button.new()
+	adjust_btn.text = "Adjust decks and start"
+	adjust_btn.custom_minimum_size = Vector2(190, 40)
+	adjust_btn.pressed.connect(func(): _on_start_game(true))
+	btn_box.add_child(adjust_btn)
+
+	var editor_btn := Button.new()
+	editor_btn.text = "Deck Editor"
+	editor_btn.custom_minimum_size = Vector2(140, 40)
+	editor_btn.pressed.connect(func(): get_tree().change_scene_to_file("res://deck_editor.tscn"))
+	btn_box.add_child(editor_btn)
 
 
 func _player_row(label_text: String, type_items: Array, type_default: int,
@@ -1090,7 +1144,7 @@ func _on_quick_start() -> void:
 	_launch_game("human", resolved[0], "recommended", resolved[1])
 
 
-func _on_start_game() -> void:
+func _on_start_game(adjust: bool) -> void:
 	_menu_error_label.visible = false
 	var resolved := _resolve_matchup(
 		_p1_deck_ids[_p1_deck_opt.selected], _p1_deck_ids,
@@ -1101,11 +1155,11 @@ func _on_start_game() -> void:
 		return
 	_prompt_first_player = true
 	_launch_game(_p1_ai_types[_p1_type_opt.selected], resolved[0],
-				 _p2_ai_types[_p2_type_opt.selected], resolved[1])
+				 _p2_ai_types[_p2_type_opt.selected], resolved[1], adjust)
 
 
 func _launch_game(p1_type: String, p1_deck_id: String,
-		p2_type: String, p2_deck_id: String) -> void:
+		p2_type: String, p2_deck_id: String, adjust: bool = false) -> void:
 	# Deck authorization (rule 100 legality against the card database) — the
 	# gate that catches hand-edited custom decks (unknown/unimplemented ids,
 	# >4 copies, wrong faction/class) with a readable message instead of a
@@ -1124,6 +1178,23 @@ func _launch_game(p1_type: String, p1_deck_id: String,
 			return
 	# Zone outlines are a layout aid, not gameplay — the menu decides, and the
 	# frames themselves are built once in _ready, so this only flips visibility.
+	# Side-deck swapping is a BETWEEN-GAMES step, so it happens here — after the
+	# decks are chosen and authorized, before anything about the game is built.
+	# It is OPT-IN (`adjust`): the plain "Start Game" / "Quick Start" path locks
+	# in each deck as saved, and only "Adjust decks and start" opens the screen.
+	# Even then, only the human players get it (there is no AI sideboarding), and
+	# only for a deck that actually has a side deck.
+	_run_side_deck_phase(
+		[["p1", p1_type, p1_deck_id], ["p2", p2_type, p2_deck_id]],
+		func(p1_def: DeckDefinition, p2_def: DeckDefinition) -> void:
+			_start_match(p1_type, p1_deck_id, p2_type, p2_deck_id, p1_def, p2_def),
+		func() -> void: _menu_layer.visible = true,
+		adjust)
+
+
+# The rest of _launch_game, resumed once both decks are locked in.
+func _start_match(p1_type: String, p1_deck_id: String, p2_type: String, p2_deck_id: String,
+		p1_def: DeckDefinition, p2_def: DeckDefinition) -> void:
 	if _draw_zones_cb:
 		_draw_zones = _draw_zones_cb.button_pressed
 	_apply_zone_frame_visibility()
@@ -1139,8 +1210,99 @@ func _launch_game(p1_type: String, p1_deck_id: String,
 	_last_p2_deck_id = p2_deck_id
 	_p1_ai   = _make_ai(p1_type, p1_deck_id)
 	_p2_ai   = _make_ai(p2_type, p2_deck_id)
-	_setup_game_state(DeckManager.get_runtime_deck(p1_deck_id),
-					  DeckManager.get_runtime_deck(p2_deck_id))
+	_p1_deck_def = p1_def
+	_p2_deck_def = p2_def
+	_setup_game_state(DeckManager.get_runtime_deck_from_def(p1_def),
+					  DeckManager.get_runtime_deck_from_def(p2_def))
+
+
+# ── Side-deck swapping (between games) ────────────────────────────────────────
+
+# Load each player's deck and hand both definitions to `on_ready`. With
+# `adjust` set, every HUMAN whose deck has a side deck first gets the swapper
+# (one at a time); otherwise each deck is locked in exactly as saved and no
+# screen opens at all — the decks are still LOADED either way, since that is
+# what `on_ready` is handed.
+# `on_cancel` runs if a player backs out of the launch entirely.
+# `picks` is [[player_key, type, deck_id], …].
+func _run_side_deck_phase(picks: Array, on_ready: Callable, on_cancel: Callable,
+		adjust: bool = false) -> void:
+	var defs := {}
+	var queue: Array = []
+	for pick in picks:
+		var key: String = pick[0]
+		var def := DeckManager.load_deck(pick[2])
+		defs[key] = def
+		if adjust and def != null and pick[1] == "human" \
+				and not def.side_entries.is_empty():
+			queue.append(key)
+	var ids := {}
+	for pick in picks:
+		ids[pick[0]] = pick[2]
+	var step := func(_self: Callable) -> void: pass
+	step = func(self_ref: Callable) -> void:
+		if queue.is_empty():
+			on_ready.call(defs["p1"], defs["p2"])
+			return
+		var key: String = queue.pop_front()
+		var who := "Player 1" if key == "p1" else "Player 2"
+		_show_side_deck_swapper(defs[key], ids[key], who,
+			func(locked: DeckDefinition) -> void:
+				defs[key] = locked
+				self_ref.call(self_ref),
+			on_cancel)
+	step.call(step)
+
+
+# One swapper screen, on its own layer above the menu and the board. The
+# swapper itself knows nothing about the game — it takes a definition and emits
+# the one to play (see renderer/side_deck_swapper.gd).
+func _show_side_deck_swapper(deck: DeckDefinition, deck_id: String, who: String,
+		on_locked: Callable, on_cancel: Callable) -> void:
+	_close_side_deck_swapper()
+	_swapper_layer = CanvasLayer.new()
+	_swapper_layer.layer = 28
+	add_child(_swapper_layer)
+	var swapper := SideDeckSwapper.new()
+	_swapper_layer.add_child(swapper)
+	# Saving is allowed here too: the swaps worth keeping are usually the ones
+	# you work out facing a real opponent, so a preset can be named from this
+	# screen as well as from the deck editor.
+	swapper.setup(deck, _db, who, true)
+	swapper.variations_changed.connect(func(vars: Array) -> void:
+		_persist_variations(deck_id, vars))
+	swapper.locked_in.connect(func(locked: DeckDefinition) -> void:
+		_close_side_deck_swapper()
+		on_locked.call(locked))
+	swapper.cancelled.connect(func() -> void:
+		_close_side_deck_swapper()
+		on_cancel.call())
+
+
+# Write a variation list back to the deck FILE. The swapper never touches disk
+# (it is engine- and storage-independent), so the two places that host it —
+# the deck editor and this scene — each own the write. The variations are put
+# on the deck AS SAVED, never on the swapped working copy: a preset is a note
+# about which swaps to make, and must not bake this game's swaps into the deck.
+func _persist_variations(deck_id: String, vars: Array) -> void:
+	if deck_id == "":
+		return
+	var on_disk := DeckManager.load_deck_for_edit(deck_id)
+	if on_disk == null:
+		return
+	var typed: Array[DeckVariation] = []
+	for v in vars:
+		typed.append(v)
+	on_disk.variations = typed
+	var err := DeckManager.save_deck(on_disk, DeckManager.category_of(deck_id), _db)
+	if err != "":
+		push_warning("Could not save variations for %s: %s" % [deck_id, err])
+
+
+func _close_side_deck_swapper() -> void:
+	if _swapper_layer != null:
+		_swapper_layer.queue_free()
+		_swapper_layer = null
 
 
 # Player type string for a player id ("human", "recommended", or an ai_id).
@@ -1706,6 +1868,9 @@ const ALLY_ROW_LINE := Color(1.0, 0.9, 0.2, 0.75)     # allies
 # clicking the card itself, not just its button).
 const COMBAT_WINDOW_AT   := Vector2(30, 380)
 const COMBAT_BODY_SIZE   := Vector2(560, 250)
+# The portrait band: below the step strip, above the button row.
+const COMBAT_ART_TOP     := 44.0
+const COMBAT_ART_BOTTOM  := 196.0
 const COMBAT_BTN_H       := 36.0
 const COMBAT_BTN_GAP     := 8.0
 
@@ -1723,38 +1888,61 @@ func _build_combat_window() -> void:
 	_combat_steps_rtl.position       = Vector2(12, 10)
 	_combat_steps_rtl.size           = Vector2(COMBAT_BODY_SIZE.x - 24, 26)
 	_combat_steps_rtl.mouse_filter   = Control.MOUSE_FILTER_IGNORE
-	_combat_steps_rtl.add_theme_font_size_override("normal_font_size", 14)
-	_combat_steps_rtl.add_theme_font_size_override("bold_font_size", 14)
+	# Seven steps on one line: 13px with a tight separator is what fits.
+	_combat_steps_rtl.add_theme_font_size_override("normal_font_size", 13)
+	_combat_steps_rtl.add_theme_font_size_override("bold_font_size", 13)
 	_combat_body.add_child(_combat_steps_rtl)
 
-	_combat_atk_lbl  = _add_label("", Vector2(12, 46), 15,
-		Color(0.92, 0.92, 0.95), true, _combat_body)
-	_combat_def_lbl  = _add_label("", Vector2(12, 70), 15,
-		Color(0.92, 0.92, 0.95), true, _combat_body)
-	# Alt+hover a combatant's NAME to examine the card it names — the magnified
+	# Portraits: one half of the body each, between the step strip and the
+	# button row. Alt+hover one to examine the card it shows — the magnified
 	# card appears beside the actual board card, which points out WHICH ally is
 	# meant when several share a name. Hover state is polled in _process so
-	# pressing Alt after the pointer is already on the name works too.
-	_wire_combat_name_hover(_combat_atk_lbl, true)
-	_wire_combat_name_hover(_combat_def_lbl, false)
-	_combat_prompt_lbl = _add_label("", Vector2(12, 104), 15,
-		Color(0.9, 0.5, 0.2), true, _combat_body)
-	_combat_prompt_lbl.size = Vector2(COMBAT_BODY_SIZE.x - 24, 40)
-	_combat_prompt_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD
+	# pressing Alt after the pointer is already on the art works too.
+	var half: float = (COMBAT_BODY_SIZE.x - 24.0) * 0.5
+	var art_h: float = COMBAT_ART_BOTTOM - COMBAT_ART_TOP
+	var art_w: float = art_h * float(CardArt.TALL.size.x) / float(CardArt.TALL.size.y)
+	for is_atk in [true, false]:
+		var tr := TextureRect.new()
+		tr.expand_mode  = TextureRect.EXPAND_IGNORE_SIZE
+		tr.stretch_mode = TextureRect.STRETCH_SCALE
+		tr.size     = Vector2(art_w, art_h)
+		tr.position = Vector2(12.0 + (0.0 if is_atk else half)
+			+ (half - art_w) * 0.5, COMBAT_ART_TOP)
+		_combat_body.add_child(tr)
+		_wire_combat_name_hover(tr, is_atk)
+		if is_atk:
+			_combat_atk_art = tr
+		else:
+			_combat_def_art = tr
+
+	# The prompt lives in the title bar, not the body — see _combat_prompt_lbl.
+	var bar := _combat_window.get_node_or_null("TitleBar") as ColorRect
+	# y 0 + full bar height + centred: anything else leaves the caption sitting
+	# a few pixels below the "Combat" baseline instead of on the same line.
+	_combat_prompt_lbl = _add_label("", Vector2(82, 0), 14,
+		Color(0.9, 0.5, 0.2), true, bar)
+	_combat_prompt_lbl.size = Vector2(COMBAT_BODY_SIZE.x - 92, TOOL_WINDOW_TITLE_H)
+	_combat_prompt_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 
 	# Buttons (protection point) are rebuilt per prompt; this just reserves the row.
 	_combat_btn_row = Control.new()
-	_combat_btn_row.position     = Vector2(12, 150)
+	_combat_btn_row.position     = Vector2(12, COMBAT_ART_BOTTOM + 8.0)
 	_combat_btn_row.size         = Vector2(COMBAT_BODY_SIZE.x - 24, COMBAT_BTN_H)
 	_combat_btn_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_combat_body.add_child(_combat_btn_row)
 
 
 # The full rule-602 sequence, always displayed; the live step is bolded.
+# The strike points (602.1 attacker / 602.3 defender) are listed as steps of
+# their own: they are not priority windows, but they are the only moment a hero
+# may strike with a weapon, and knowing WHERE they sit is what tells a player
+# that a strike-enabling play made later in the combat is wasted (see
+# data/ui_timing_warnings.md).
 const COMBAT_STEPS := [
-	["proposition", "Proposition"], ["attack", "Atk wind."],
-	["protect", "Protection"], ["defend", "Def wind."],
-	["conclusion", "Conclusion"]]
+	["proposition", "Propose"], ["atk_strike", "Atk strike"],
+	["attack", "Atk wind."], ["protect", "Protect"],
+	["def_strike", "Def strike"], ["defend", "Def wind."],
+	["conclusion", "Damage"]]
 
 # Which step of rule 602 the combat is in, or "" when no combat is live.
 func _combat_step_key() -> String:
@@ -1766,18 +1954,17 @@ func _combat_step_key() -> String:
 		return "defend"
 	if _state.combat_attack_window:
 		return "attack"
-	# Several points HOLD a window up rather than being a step of their own: the
-	# strike points (602.1/602.3), the ready-on-attack point, and the attack-exhaust
-	# trigger (Chops / Voss / Gartok). They resolve just before the window they
-	# precede opens, so report that window rather than falling through to the
-	# conclusion catch-all below — see _open_combat_window in stack_resolver.gd.
+	# The strike point and the ready-on-strike point that follows it (Windfury
+	# Weapon) are one step: 602.1 for the attacker, 602.3 for the defender.
 	if _state.pending_strike_player != "":
-		return "defend" if _state.pending_strike_side == "defend" else "attack"
+		return "def_strike" if _state.pending_strike_side == "defend" else "atk_strike"
 	if _state.pending_strike_ready_player != "":
-		return "defend" if _state.pending_strike_ready_side == "defend" else "attack"
+		return "def_strike" if _state.pending_strike_ready_side == "defend" else "atk_strike"
+	# The ready-on-attack point HOLDS a window up rather than being a step of its
+	# own: it resolves just before the window it precedes opens, so report that
+	# window rather than falling through to the conclusion catch-all below — see
+	# _open_combat_window in stack_resolver.gd.
 	if _state.pending_ready_player != "":
-		return "attack"
-	if _state.pending_attack_exhaust_player != "":
 		return "attack"
 	# Attacker committed, no window open and the protection point passed: damage is
 	# being dealt / the step is wrapping up.
@@ -1796,12 +1983,12 @@ func _combat_steps_bbcode(current: String) -> String:
 			parts.append("[b][color=#ff9e40]%s[/color][/b]" % step[1])
 		else:
 			parts.append("[color=#71717e]%s[/color]" % step[1])
-	return "  ·  ".join(parts)
+	return " · ".join(parts)
 
 
-# Alt+hover on a combatant NAME examines that card, anchored beside the real
+# Alt+hover on a combatant PORTRAIT examines that card, anchored beside the real
 # card on the board. Labels ignore the mouse by default, so opt this one in.
-func _wire_combat_name_hover(lbl: Label, is_attacker: bool) -> void:
+func _wire_combat_name_hover(lbl: Control, is_attacker: bool) -> void:
 	lbl.mouse_filter = Control.MOUSE_FILTER_STOP
 	lbl.mouse_entered.connect(func() -> void:
 		_combat_name_hover_id = _combat_atk_id if is_attacker else _combat_def_id)
@@ -1832,6 +2019,9 @@ func _update_combat_window() -> void:
 		_combat_atk_id = ""
 		_combat_def_id = ""
 		_combat_name_hover_id = ""
+		if _combat_atk_art:
+			_combat_atk_art.texture = null
+			_combat_def_art.texture = null
 		if _combat_prompt_lbl and not _in_protect_mode:
 			_combat_prompt_lbl.text = ""
 		if _combat_window.visible:
@@ -1843,13 +2033,13 @@ func _update_combat_window() -> void:
 	_combat_atk_id = who[0]
 	_combat_def_id = who[1]
 	_combat_steps_rtl.text = _combat_steps_bbcode(step)
-	# Nothing is committed until the proposal resolves (601.3 can still fizzle
-	# it), so the combatants are "proposed" only during that first step.
-	var proposed := step == "proposition"
-	_combat_atk_lbl.text = ("Proposed attacker:  %s" if proposed
-		else "Attacker:  %s") % _log_card(who[0])
-	_combat_def_lbl.text = ("Proposed defender:  %s" if proposed
-		else "Defender:  %s") % _log_card(who[1])
+	_combat_atk_art.texture = _combat_art_for(who[0])
+	# 602.2 can replace the proposed defender with a protector, so WHO is
+	# defending is not settled until the protect point has passed — showing the
+	# proposal's defender before then would name the wrong card. Steps are
+	# ordered, so "after protect" is the tail of COMBAT_STEPS.
+	var def_settled := COMBAT_STEPS_AFTER_PROTECT.has(step)
+	_combat_def_art.texture = _combat_art_for(who[1]) if def_settled else null
 	# The priority windows say their piece HERE, next to the step readout that
 	# already shows what follows them (attack window → protection → defend
 	# window) — they used to open the separate prompt window on top of it, which
@@ -1866,6 +2056,21 @@ func _update_combat_window() -> void:
 	if not _combat_window.visible:
 		_combat_window.visible = true
 		_refresh_card_input_shields()
+
+
+# The steps at which the defender is settled (602.3 onwards).
+const COMBAT_STEPS_AFTER_PROTECT := ["def_strike", "defend", "conclusion"]
+
+
+# Tall art crop of an in-play card, or null when there is none to show (no card,
+# or a def with no usable image — CardArt.crop says so).
+func _combat_art_for(id: String) -> AtlasTexture:
+	if id == "" or not _state or not _db:
+		return null
+	var card := _state.get_card(id)
+	if not card:
+		return null
+	return CardArt.crop(_db.get_def(card.card_def_id) as CardDef, CardArt.TALL)
 
 
 func _clear_combat_buttons() -> void:
@@ -2022,6 +2227,8 @@ const PASS_BLOCK_RECT   := Rect2(BLOCK_RIGHT_EDGE - PASS_BLOCK_W,
 	BOARD_MID_Y - PASS_HALF_H, PASS_BLOCK_W, PASS_HALF_H * 2.0)
 # Offsets from the mirror line for the seated player's half; the opponent's are
 # these negated (button and strip swap order, so their strip ends up outermost).
+# Gap between the pass block and each resource readout hugging it.
+const RES_INFO_GAP      := 4.0
 const PASS_BTN_DY       := 13.0
 const PASS_STRIP_DY     := 56.0
 # Pass buttons size themselves to their label and re-centre (_centre_in_pass_block).
@@ -2239,6 +2446,7 @@ func _setup_game_state(deck_p1: Deck, deck_p2: Deck) -> void:
 	_renderer.relayout_zone("p2_hand")
 
 	_router.muted_ids.clear()   # mutes are per-game (fresh instance ids each game)
+	_router.spread_hosts.clear()   # ditto for the attachment spread toggle
 	_router.setup(_state, _db, _local_player)
 	_orient_camera(_local_player, false)   # e.g. single human seated at p2 vs AI
 
@@ -2546,7 +2754,8 @@ func _enter_play_effect_text(action: PendingAction) -> String:
 		"destroy_ability":          return "destroy target ability"
 		"return_to_hand_ally":      return "return target ally to its owner's hand"
 		"exhaust_ally":             return "exhaust target ally"
-		"":                         return "enters play"
+		"ready_ally_cost_max":      return "ready target ally with cost %s or less" % (parts[2] if parts.size() > 2 else "2")
+		"":                       return "enters play"
 		_:                          return key
 
 
@@ -2678,6 +2887,14 @@ func _make_chain_entry(action: PendingAction, pos: Vector2, is_top: bool) -> Con
 
 	var caption := ""
 	var tex: Texture2D = null
+	# A WHOLE CARD FACE on the chain means "this card is being PLAYED", i.e. a
+	# link an interrupt can answer (711.3). Every other link — an activated
+	# power, a quest completion, a triggered effect — is an EFFECT whose source
+	# card is merely where it came from: those get the source's tall art crop
+	# (the attack cursor's portrait), so the two read as different kinds of
+	# thing at a glance and the full face never promises counterplay that the
+	# rules don't offer.
+	var portrait := false
 	match action.action_type:
 		"propose_combat":
 			# No card face — combat proposal rectangle: attacker + proposed defender.
@@ -2697,23 +2914,47 @@ func _make_chain_entry(action: PendingAction, pos: Vector2, is_top: bool) -> Con
 			tex = _chain_action_texture(action)
 		"use_ally_power", "activate_power":
 			caption = "power"
-			tex = _chain_action_texture(action)
+			portrait = true
+			tex = _chain_entry_art(action)
 		"use_quest":
 			caption = "quest"
-			tex = _chain_action_texture(action)
+			portrait = true
+			tex = _chain_entry_art(action)
 		"choose_enter_play_target":
 			# Text rect on purpose: the point of this link is WHAT the trigger
 			# does ("Bhenn Checks-the-Sky (exhaust target ally)"), which the card
 			# art at 90px can't convey.
 			caption = "enters play"
+		"resolve_turn_start_trigger":
+			caption = "turn start"
+			portrait = true
+			tex = _chain_entry_art(action)
+		"resolve_turn_end_trigger":
+			caption = "turn end"
+			portrait = true
+			tex = _chain_entry_art(action)
+		"resolve_combat_trigger":
+			caption = "combat"
+			portrait = true
+			tex = _chain_entry_art(action)
+		"resolve_play_trigger":
+			caption = "triggered"
+			portrait = true
+			tex = _chain_entry_art(action)
 		_:
 			caption = action.action_type
-			tex = _chain_action_texture(action)
+			portrait = true
+			tex = _chain_entry_art(action)
 
 	if tex:
 		var tr := TextureRect.new()
 		tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		tr.stretch_mode = TextureRect.STRETCH_SCALE
+		# A full card face is scaled to the frame (it already has the frame's
+		# proportions); an art crop is COVERED instead, so the portrait keeps
+		# its own aspect and is cropped by the frame's clip_contents rather than
+		# being squashed into a card-shaped box.
+		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED if portrait \
+			else TextureRect.STRETCH_SCALE
 		tr.custom_minimum_size = Vector2.ZERO
 		tr.position = Vector2(2, 2)
 		tr.size = Vector2(CHAIN_CARD_W - 4, CHAIN_CARD_H - 4)
@@ -2721,6 +2962,24 @@ func _make_chain_entry(action: PendingAction, pos: Vector2, is_top: bool) -> Con
 		tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		frame.add_child(tr)
 	else:
+		# No card FACE for this link (a combat proposal, an enter-play trigger),
+		# but there is still a card BEHIND it — the attacker, the trigger's
+		# source. Its tall art crop goes in as a washed-out backdrop so the entry
+		# reads as "that card is doing something" rather than as a plain text
+		# box; the wash is the graveyard dialog's art-background one, which
+		# exists precisely to keep text on top readable.
+		var art := _chain_entry_art(action)
+		if art:
+			var bg := TextureRect.new()
+			bg.expand_mode  = TextureRect.EXPAND_IGNORE_SIZE
+			bg.stretch_mode = TextureRect.STRETCH_SCALE
+			bg.position = Vector2(2, 2)
+			bg.size     = Vector2(CHAIN_CARD_W - 4, CHAIN_CARD_H - 4)
+			bg.texture  = art
+			bg.material = CardArt.make_wash_material(
+				CHAIN_ART_SATURATION, CHAIN_ART_BRIGHTNESS)
+			bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			frame.add_child(bg)
 		var txt := Label.new()
 		txt.text = _describe_pending_action(action)
 		txt.tooltip_text = txt.text
@@ -2815,6 +3074,37 @@ func _chain_action_targets(action: PendingAction) -> String:
 
 
 # The public card face for a pending action, or null (falls back to the text rect).
+# Wash for a chain entry's art backdrop. Same idea (and, for now, the same
+# numbers) as the graveyard dialog's: dim and desaturate enough that the white
+# text over it stays the thing you read. Tune HERE — one place, every entry.
+const CHAIN_ART_SATURATION := 0.35
+const CHAIN_ART_BRIGHTNESS := 0.30
+
+
+# The card a FACELESS link belongs to, as a tall art crop: the attacker of a
+# combat proposal, the source of a trigger. Null when there is none to show, so
+# the entry just falls back to the plain text box it was.
+func _chain_entry_art(action: PendingAction) -> AtlasTexture:
+	if not _db or not _state or action == null:
+		return null
+	var id := ""
+	if action.action_type == "propose_combat":
+		id = str(action.params.get("attacker_id", ""))
+	else:
+		# source_card_id is the enter-play trigger's own source (Will of Arlokk,
+		# Bhenn Checks-the-Sky) — without it those links got no art backdrop.
+		for key in ["card_id", "source_id", "source_card_id", "quest_id", "hero_id"]:
+			id = str(action.params.get(key, ""))
+			if id != "":
+				break
+	if id == "":
+		return null
+	var card := _state.get_card(id)
+	if not card:
+		return null
+	return CardArt.crop(_db.get_def(card.card_def_id) as CardDef, CardArt.TALL)
+
+
 func _chain_action_texture(action: PendingAction) -> Texture2D:
 	if not _db or not _state:
 		return null
@@ -2841,7 +3131,7 @@ func _update_cancel_btn() -> void:
 	_cancel_btn.visible = StackResolver.can_retract(_state, _local_player)
 
 
-# ── Resource readouts (beside each resource zone) ────────────────────────────
+# ── Resource readouts (hugging the pass / turn-phase block) ──────────────────
 
 func _build_resource_info_labels() -> void:
 	# Rematch rebuilds the scene after freeing every child, so anything still in
@@ -2849,14 +3139,14 @@ func _build_resource_info_labels() -> void:
 	# entry blows up the next iteration with "Trying to cast a freed object".
 	_res_info_base.clear()
 	_res_info_labels.clear()
-	var zone_size: Vector2 = BoardRenderer.res_grid_size(0)
-	# ONE line per player, hugging the near edge of that player's resource grid.
-	# It used to be two stacked lines sitting well clear of the zone; with the
-	# bigger cards that stack reached the pass block for the top player, so both
-	# readouts share a single row that stays inside the zone's own gutter.
-	var line := Vector2(RES_ZONE_CENTRE.x - zone_size.x * 0.5,
-		RES_ZONE_CENTRE.y - zone_size.y * 0.5 - 24.0)
-	var lbl_size := Vector2(zone_size.x, 20)
+	# These used to live in WORLD space beside each resource grid, which put the
+	# seated player's readout in the far corner from everything else they read.
+	# Both now hug the PASS BLOCK — the turn/phase panel — in the _hud layer:
+	# the opponent's above it, the seated player's below, mirroring the two turn
+	# strips inside it. Being HUD children they never rotate with the camera, so
+	# the counter-rotation that world space needed is gone; only WHICH label sits
+	# on which side changes at a handoff (see _orient_res_info_labels).
+	var lbl_size := Vector2(PASS_BLOCK_W, 20)
 	_res_info_size = lbl_size
 	for pid in ["p1", "p2"]:
 		# RichTextLabel, not Label: the two halves keep their own colours (the
@@ -2867,37 +3157,24 @@ func _build_resource_info_labels() -> void:
 		rtl.size           = lbl_size
 		rtl.mouse_filter   = Control.MOUSE_FILTER_IGNORE
 		rtl.add_theme_font_size_override("normal_font_size", 14)
-		add_child(rtl)
-		if pid == "p1":
-			_res_info_base[rtl] = _board_pos(line.x, line.y)
-		else:
-			# Mirrored POSITION (a rect's mirror image has its top-left at the
-			# mirror of its bottom-right).
-			var m := _mirror(line + lbl_size)
-			_res_info_base[rtl] = _board_pos(m.x, m.y)
+		_hud.add_child(rtl)
 		_res_info_labels[pid] = rtl
 	_orient_res_info_labels()
 
 
-# These readouts live in WORLD space (they must travel with the resource grid
-# they annotate), so the board camera turns them upside down when the p2 seat is
-# the one looking. Text exists for whoever is at the screen, so counter-rotate
-# it: a 180° turn about the label's own centre — expressed as rotation about the
-# top-left plus a shift by its size — keeps each readout over the same rect while
-# reading upright. Positions are re-derived from `_res_info_base` every time, so
-# repeated calls never drift. Same idea as `BoardRenderer.view_rotation_degrees`
-# for the transient overlays.
+# The seated player's readout goes under the pass block, the opponent's over it.
+# Positions are re-derived every time, so repeated calls never drift.
 func _orient_res_info_labels(pid: String = "") -> void:
-	if _res_info_base.is_empty():
+	if _res_info_labels.is_empty():
 		return
-	var flipped := (pid if pid != "" else _local_player) == "p2"
-	for lbl in _res_info_base:
-		if not is_instance_valid(lbl):
+	var seat := pid if pid != "" else _local_player
+	var x: float = PASS_BLOCK_RECT.position.x
+	for lid in _res_info_labels:
+		if not is_instance_valid(_res_info_labels[lid]):
 			continue
-		var l := lbl as Control
-		var base: Vector2 = _res_info_base[lbl]
-		l.rotation_degrees = 180.0 if flipped else 0.0
-		l.position = (base + _res_info_size) if flipped else base
+		var l := _res_info_labels[lid] as Control
+		l.position = Vector2(x, PASS_BLOCK_RECT.end.y + RES_INFO_GAP) if lid == seat \
+			else Vector2(x, PASS_BLOCK_RECT.position.y - _res_info_size.y - RES_INFO_GAP)
 
 
 func _update_resource_info() -> void:
@@ -3295,6 +3572,10 @@ func _update_combat_name_inspect() -> void:
 
 
 func _input(event: InputEvent) -> void:
+	# The game is decided — the board takes no keyboard input at all. The dialog
+	# is a Window and gets its own input, so its buttons still work.
+	if _game_over:
+		return
 	# Handoff overlay owns ALL input except its own confirm button.
 	if _handoff_pending:
 		if event is InputEventKey and event.pressed:
@@ -3383,10 +3664,7 @@ func _input(event: InputEvent) -> void:
 			return
 		# Escape: close the X dialog (cancels the whole power use).
 		if _x_dialog and _x_dialog.visible:
-			_x_dialog.visible = false
-			_set_board_block(false)
-			_router.cancel_targeting()
-			_set_status("")
+			_cancel_x_dialog()
 			get_viewport().set_input_as_handled()
 			return
 		# Escape: close the repeat-count dialog (Soul Link). Nothing was
@@ -3982,12 +4260,37 @@ func _blade_subtype(card_id: String) -> bool:
 	return def.card_subtype.to_lower().strip_edges() in BLADE_SUBTYPES
 
 
+## The lunging attacker has reached the defender (BoardRenderer.attack_impact).
+## Plays the clash only for a combat that actually produced damage — see
+## _pending_attack_impact, armed at the conclusion.
+func _on_attack_impact(_attacker_id: String, _defender_id: String) -> void:
+	if not _pending_attack_impact:
+		return
+	_pending_attack_impact = false
+	SoundManager.play_set("attack_impact")
+
+
 func _on_game_event(event: GameEvent, replay: bool = false) -> void:
 	if not replay:
 		_log_event(event)
 		_stats.record_event(event)
 	if not replay and event.event_type in BROWSER_CHOICE_EVENTS and _browser_selection_open():
 		_deferred_choice_events.append(event)
+		return
+	# The game is over: no choice point can be answered any more, so no handler
+	# that OPENS one may run. A killing blow routinely lands in the same batch
+	# as a trigger that wants a decision — Najan Spiritbinder's "you may destroy
+	# target ability" fires off the very combat damage that drops the hero — and
+	# without this the handler re-opens a targeting cursor AFTER
+	# _handle_game_over has already torn the playing stage down, leaving it
+	# tracking the mouse behind the dialog. The suffix test rather than a list
+	# is deliberate: every choice-opening event in the engine ends in _opened or
+	# _required, so a new one is covered without touching this. Board-state
+	# events (damage, destruction, zone moves) still render, so the final board
+	# is honest; the window_opened pair is harmless to drop, their handlers only
+	# calling _drain_passes, which is itself _game_over-guarded.
+	if _game_over and (event.event_type.ends_with("_opened")
+			or event.event_type.ends_with("_required")):
 		return
 	match event.event_type:
 		"turn_changed":
@@ -4050,13 +4353,18 @@ func _on_game_event(event: GameEvent, replay: bool = false) -> void:
 			if from_zone.ends_with("_deck") and to_zone.ends_with("_hand"):
 				SoundManager.play_random("SFX_CardGrab")
 			elif from_zone.ends_with("_hand") and not to_zone.ends_with("_hand"):
-				# A card leaving a hand for anywhere else is it being PLAYED (412.1a
+				# A card leaving a hand for the CHAIN is it being PLAYED (412.1a
 				# announces it onto the chain, so this fires at the announcement, not
-				# at resolution). A bladed weapon rings instead of the generic card
-				# slide: printed `card_subtype` (`db.get_def`, never `effective_def`
-				# — the card isn't in play, and a type line is a printed read anyway),
-				# so Dagger and Sword only, never an Axe, Mace, Staff or Polearm.
-				if _blade_subtype(moved_id):
+				# at resolution). The destination check is what distinguishes a play
+				# from every other way a card leaves a hand — a mulligan and a
+				# hand-to-deck shuffle (Moonshadow, Crown of the Earth, Ilandre) are
+				# hand→deck, a resource placement is hand→resource_row, and a discard
+				# is hand→graveyard; none of those is a play and none should ring.
+				# A bladed weapon rings instead of the generic card slide: printed
+				# `card_subtype` (`db.get_def`, never `effective_def` — the card isn't
+				# in play, and a type line is a printed read anyway), so Dagger and
+				# Sword only, never an Axe, Mace, Staff or Polearm.
+				if to_zone == "chain" and _blade_subtype(moved_id):
 					SoundManager.play_set("blade_played")
 				else:
 					SoundManager.play_random("SFX_CardMoveFast")
@@ -4166,6 +4474,30 @@ func _on_game_event(event: GameEvent, replay: bool = false) -> void:
 			# picks a different set HERE and needs no other change.
 			if not event.payload.get("cancelled", false):
 				SoundManager.play_set("attack")
+				# ...and the IMPACT, only when the combat produced damage at all.
+				# Either side's packet counts (the defender's retaliation is a hit
+				# too); a combat where every ATK is 0 — both reduced to 0, or a
+				# Long-Range 0-ATK attacker — swings and lands nothing, so it gets
+				# the swing and no impact. This reads the conclusion's packet
+				# AMOUNTS, which are pre-prevention, so a swing an armor pool
+				# absorbs in full still clangs — correct for a hit that connected
+				# and was blocked (717.2b is about damage, not about contact).
+				#
+				# WHEN it plays is the renderer's to say, not ours: this is a
+				# visual beat (the cards meeting mid-lunge), and a timer started
+				# here can only ever GUESS at it from the tween's length — which
+				# was wrong by a wide margin, the eased lunge reading as contact
+				# well before its tween ended. So we only ARM the hit here, where
+				# the rules question lives, and BoardRenderer.attack_impact fires
+				# it at the frame of contact. A combat with no lunge (the card
+				# left play, so _animate_attack bails) simply never fires it, and
+				# the next conclusion overwrites the flag.
+				_pending_attack_impact = int(event.payload.get("attacker_damage", 0)) \
+					+ int(event.payload.get("defender_damage", 0)) > 0
+			else:
+				# 603.1b cancelled: no lunge, so nothing will ever spend an armed
+				# flag — disarm rather than leave it for the next combat's lunge.
+				_pending_attack_impact = false
 			# F's auto-pass is a ONE-SHOT for the combat it was armed in. Clearing
 			# it only in _drain_passes' event scan leaked it across combats: a
 			# conclusion reached from choose_protector / choose_prevention emits
@@ -4192,9 +4524,6 @@ func _on_game_event(event: GameEvent, replay: bool = false) -> void:
 			_handle_strike_ready_point(event.payload)
 		"readied_on_strike":
 			_refresh_ui()   # reported by the game log (_log_event)
-		"attack_exhaust_opened":
-			_window_generation += 1
-			_handle_attack_exhaust(event.payload)
 		"attack_exhaust_resolved":
 			_refresh_ui()
 		"whelp_bounce_opened":
@@ -4270,6 +4599,8 @@ func _on_game_event(event: GameEvent, replay: bool = false) -> void:
 			_refresh_ui()
 		"form_broken":
 			_refresh_ui()
+		"link_resolving":
+			_gy_link_source = String(event.payload.get("source_id", ""))
 		"reveal_pick_opened":
 			_handle_reveal_pick(event.payload)
 		"quest_choice_opened":
@@ -4331,6 +4662,28 @@ func _on_game_event(event: GameEvent, replay: bool = false) -> void:
 		"game_over":
 			_handle_game_over(event.payload)
 	_refresh_atk_badges()
+	_refresh_hero_bars()
+
+
+# Re-draw each hero's HP bar from live state. Called after every event beside
+# _refresh_atk_badges and for the same reason: a hero's MAX health can move
+# with no hp_changed event of its own when a health aura arrives or leaves
+# (Heart of the Wild's bear-form +10, Last Stand, Power Word: Fortitude), so
+# the bar's ratio and label would otherwise keep the stale ceiling until the
+# next time the hero took damage or was healed.
+func _refresh_hero_bars() -> void:
+	if not _state or not _db:
+		return
+	for pid in _state.players:
+		var ps := _state.players.get(pid) as PlayerState
+		if not ps or ps.hero_instance_id == "":
+			continue
+		var hero := _state.cards.get(ps.hero_instance_id) as CardInstance
+		if not hero:
+			continue
+		var max_hp := _state.get_max_hp(ps.hero_instance_id, _db)
+		_renderer.refresh_hero_bar(pid, ps.hero_instance_id,
+				max_hp - hero.damage_taken, max_hp)
 
 
 # Recompute the current ATK of every in-play ally/hero and show/hide the
@@ -4441,8 +4794,6 @@ func _show_mulligan_panel() -> void:
 	if _turn_info_window and is_instance_valid(_turn_info_window):
 		_set_window_open(_turn_info_window, false)
 	_mulligan_awaiting_ack     = false
-		"link_resolving":
-			_gy_link_source = String(event.payload.get("source_id", ""))
 	_mulligan_btn.visible      = true
 	_mulligan_btn.disabled     = false
 	_mulligan_ready_btn.text   = "Ready  (keep hand)"
@@ -4549,6 +4900,14 @@ func _on_card_mute_changed(instance_id: String, muted: bool) -> void:
 	var cn := _renderer.card_nodes.get(instance_id) as CardNode
 	if cn:
 		cn.set_muted(muted)
+
+
+func _on_attachment_spread_changed(host_id: String, spread: bool) -> void:
+	_renderer.set_attachment_spread(host_id, spread)
+
+
+func _on_attachment_auto_spread_updated(host_ids: Array) -> void:
+	_renderer.set_auto_spread_hosts(host_ids)
 
 
 # ── Targeting ──────────────────────────────────────────────────────────────────
@@ -4960,7 +5319,7 @@ func _handle_reveal_pick(payload: Dictionary) -> void:
 			title = "Revealed top %d — no %scard to keep (all go to bottom of deck)" \
 					% [revealed.size(), type_label]
 		_open_gy_dialog(revealed, false, title, 1 if has_pick else 0, 1, true, [],
-				_gy_card_name(_gy_link_source))
+				_gy_card_name(_gy_link_source), _gy_link_source)
 		_gy_reveal_mode = true
 		_gy_cancel_btn.visible = false
 		_gy_confirm_btn.text = "Confirm (C)"
@@ -5143,6 +5502,33 @@ func _handle_enter_play_target(payload: Dictionary) -> void:
 		else:
 			_begin_enter_play_targeting(ctrl, card_id, dmg_type, amount)
 		return
+	# Broan Charges-the-Fight's optional ready ("you may ready target ally with
+	# cost 2 or less"). AI: our own EXHAUSTED ally that would be a productive
+	# attacker once readied (highest ATK); declines otherwise.
+	if enter_eff == "ready_ally_cost_max":
+		if ctrl_type != "human":
+			var best_id5 := ""
+			var best_atk5 := 0
+			for tid in StackResolver.get_enter_play_ready_targets(_state, _db, int(amount)):
+				var t5 := _state.get_card(tid)
+				if not t5 or t5.controller != ctrl or not t5.is_exhausted:
+					continue
+				var atk5: int = _state.get_atk(tid, _db)
+				if atk5 > best_atk5:
+					best_atk5 = atk5
+					best_id5 = tid
+			if best_id5 == "":
+				EventBus.emit_events(StackResolver.decline_enter_play_effect(_state))
+			else:
+				var dact5 := PendingAction.make("choose_enter_play_target", ctrl,
+					{"source_card_id": card_id, "target_id": best_id5})
+				EventBus.emit_events(StackResolver.submit_action(_state, dact5, _db))
+				EventBus.emit_events(StackResolver.pass_priority(_state, _db))
+			_refresh_ui()
+			_schedule_next_turn()
+		else:
+			_begin_enter_play_targeting(ctrl, card_id, dmg_type, amount)
+		return
 	# Sister Rot rides the same branch with the ability pool instead. So does
 	# Nyn'jah's steal, whose pool is opposing-only to begin with — the AI's
 	# "most expensive opposing target" heuristic is exactly right for it (the
@@ -5274,6 +5660,29 @@ func _handle_trigger_target(payload: Dictionary) -> void:
 	var amount: int      = payload.get("amount", 0)
 	var key: String      = payload.get("key", "")
 	var ctrl_type := _p1_type if ctrl == "p1" else _p2_type
+	# The attack-exhaust triggers (Chops / Voss — "target hero or ally"; Gartok —
+	# "target armor") share this choice point but want neither of the pools below:
+	# they are OPTIONAL, and what they are for is denying the protect point, which
+	# is BaseAI.choose_attack_exhaust's whole heuristic. "" declines.
+	if key == "on_attack_exhaust_target" or key == "on_attack_exhaust_armor":
+		if ctrl_type != "human":
+			var ai_obj: Object = _p1_ai if ctrl == "p1" else _p2_ai
+			var pick := ""
+			if ai_obj is BaseAI:
+				pick = (ai_obj as BaseAI).choose_attack_exhaust(_state, _db, ctrl)
+			var ex_events: Array[GameEvent] = []
+			if pick != "":
+				ex_events = StackResolver.choose_trigger_target(_state, pick, _db)
+			else:
+				ex_events = StackResolver.decline_trigger_target(_state, _db)
+			EventBus.emit_events(ex_events)
+			_refresh_ui()
+			_schedule_next_turn()
+		else:
+			# Esc = decline (see _on_targeting_cancelled) — the trigger is optional.
+			_router.start_trigger_targeting(card_id, "", 0)
+			_refresh_ui()
+		return
 	# Spiritual Healing's trigger HEALS, so the generic opponent-only enumeration
 	# below is exactly backwards for it — repair our own board instead (the same
 	# friendly arm Ra'chee's enter-play heal needed). Our most damaged character,
@@ -5455,9 +5864,10 @@ func _handle_circle_choice(payload: Dictionary) -> void:
 	_gy_confirm_btn.text = "Put into play (C)"
 	_gy_cancel_btn.text = "Decline (Esc)"
 	# Every candidate is a copy of the SAME card (same name), so the pick is a
-	# formality — preselect the first so the player can just confirm. They can
-	# still deselect it (decline) or pick another copy.
-	_gy_preselect_first()
+	# formality — preselect the LAST one (candidates are in deck order, so that
+	# is the copy nearest the BOTTOM, the one least likely to ever be drawn).
+	# They can still deselect it (decline) or pick another copy.
+	_gy_preselect_last()
 	_set_status("%s was destroyed — put another into play exhausted, or decline" % card_name)
 	_refresh_ui()
 
@@ -5482,7 +5892,7 @@ func _handle_deck_search_choice(payload: Dictionary) -> void:
 		return
 	_open_gy_dialog(card_ids, false,
 			"Search your deck for a %s card, or decline" % card_type, 0, 1, true, [],
-			_gy_card_name(_gy_link_source))
+			_gy_card_name(_gy_link_source), _gy_link_source)
 	_gy_herod_mode = true
 	_gy_confirm_btn.text = "Put on top (C)"
 	_gy_cancel_btn.text = "Decline (Esc)"
@@ -5676,8 +6086,11 @@ func _show_quest_choice_popup(quest_id: String, modes: Array, can_both: bool) ->
 				"text": "Both",
 				"callback": func() -> void: _pick_quest_modes(all_modes),
 			})
+	# The quest's own art backs the popup: these prompts are pure text buttons
+	# with no card shown, so without it there is nothing saying which quest fired.
 	_quest_choice_nodes.append(
-		_build_choice_popup(header, Color(0.95, 0.8, 0.3), buttons, true))
+		_build_choice_popup(header, Color(0.95, 0.8, 0.3), buttons, true, [],
+			null, quest_id))
 
 
 func _pick_quest_modes(chosen: Array) -> void:
@@ -6148,18 +6561,27 @@ func _enter_play_target_queued() -> bool:
 func _on_targeting_cancelled() -> void:
 	_set_status("")
 	_refresh_card_input_shields()   # targeting over — the chain window shields again
+	# The game is over (abort_targeting from _handle_game_over). Every branch
+	# below either answers a pending choice or RESTARTS a mandatory pick, and
+	# neither is wanted once nothing can be announced — a restarted cursor would
+	# track the mouse behind the game-over dialog.
+	if _game_over:
+		return
 	# The pick above was made through a choice peek and is now answered (or the
 	# effect is gone) — hand the router back to the seated player.
 	if _enter_play_peek and (not _state \
 			or _state.pending_enter_play_effect.is_empty() or _enter_play_target_queued()):
 		_enter_play_peek = false
 		_exit_choice_peek_mode()
-	# Attack-exhaust trigger (Chops / Voss Treebender) is optional ("you may") —
-	# Esc while picking resolves it as a decline, opening the held attack window.
-	if _state and _state.pending_attack_exhaust_player != "":
-		var ex_events := StackResolver.choose_attack_exhaust(_state, "", _db)
-		EventBus.emit_events(ex_events)
+	# An OPTIONAL targeted trigger ("you may exhaust target hero or ally" — Chops /
+	# Voss / Gartok) can be backed out of: Esc declines it, and the queue carries
+	# on. Every other targeted trigger is mandatory and falls through to the
+	# restart branches below.
+	if _state and _state.pending_trigger_target_player != "" \
+			and _state.pending_trigger_optional:
+		EventBus.emit_events(StackResolver.decline_trigger_target(_state, _db))
 		_refresh_ui()
+		_drain_passes()
 		return
 	# A totem trigger's damage is mandatory ("deals", not "may") — the player can't
 	# bow out of picking. If one is still pending after a cancel, restart targeting
@@ -6385,7 +6807,7 @@ func _confirm_repeat(text: String, then_pass: bool) -> void:
 func _build_x_dialog() -> void:
 	_x_dialog = Panel.new()
 	_x_dialog.visible = false
-	_x_dialog.custom_minimum_size = Vector2(280, 120)
+	_x_dialog.custom_minimum_size = Vector2(300, 150)
 	_x_dialog.z_index = 20
 	var vbox := VBoxContainer.new()
 	vbox.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 12)
@@ -6400,17 +6822,37 @@ func _build_x_dialog() -> void:
 	_x_input.placeholder_text = "enter X"
 	_x_input.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_x_input.text_submitted.connect(_on_x_submitted)
+	# A focused LineEdit swallows unhandled key input, so the Escape branch in
+	# _unhandled_input never sees it while the field has focus — which is always,
+	# since the dialog grabs it on open. Cancel from the field itself instead.
+	_x_input.gui_input.connect(_on_x_input_gui_input)
 	vbox.add_child(_x_input)
+
+	var btns := HBoxContainer.new()
+	btns.alignment = BoxContainer.ALIGNMENT_CENTER
+	vbox.add_child(btns)
 
 	_x_ok_btn = Button.new()
 	_x_ok_btn.text = "OK"
 	_x_ok_btn.pressed.connect(_on_x_ok_pressed)
-	vbox.add_child(_x_ok_btn)
+	btns.add_child(_x_ok_btn)
+
+	_x_cancel_btn = Button.new()
+	_x_cancel_btn.text = "Cancel"
+	_x_cancel_btn.pressed.connect(_cancel_x_dialog)
+	btns.add_child(_x_cancel_btn)
 
 	_hud.add_child(_x_dialog)
 
 
 func _on_x_select_requested(hero_id: String, max_x: int) -> void:
+	# Nothing to choose from: X must be at least 1, so a ceiling of 0 (no
+	# resources) would open a dialog whose OK can never validate. Refuse to open
+	# it rather than trapping the player behind a modal with no legal answer.
+	if max_x < 1:
+		_router.cancel_targeting()
+		_set_status("Not enough resources")
+		return
 	_x_hero_id = hero_id
 	_x_max = max_x
 	_x_label.text = "Choose X (1 – %d):" % max_x
@@ -6436,6 +6878,21 @@ func _on_x_select_requested(hero_id: String, max_x: int) -> void:
 		_set_status("Enter X resources to pay — Boris heals X from target hero or ally")
 	else:
 		_set_status("Enter X damage Dizdemona deals to herself and to target ally")
+
+
+func _on_x_input_gui_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+		_x_input.accept_event()
+		_cancel_x_dialog()
+
+
+func _cancel_x_dialog() -> void:
+	if not (_x_dialog and _x_dialog.visible):
+		return
+	_x_dialog.visible = false
+	_set_board_block(false)
+	_router.cancel_targeting()
+	_set_status("")
 
 
 func _on_x_submitted(text: String) -> void:
@@ -6473,6 +6930,17 @@ const GY_CARD_SIZE := Vector2(150, 210)
 # in both flows.
 const GY_SELECTED_COLOR := Color(0.35, 0.6, 1.0)
 const GY_SELECTED_BORDER := 5
+# Wash applied to the source card's art behind the browser. Tune freely: the
+# only requirement is that the card grid and the title stay readable on top.
+const GY_ART_SATURATION := 0.35
+const GY_ART_BRIGHTNESS := 0.30
+# Greying out a card the player can't pick (reveal-pick filter). Saturation 0 is
+# full greyscale; the LIFT is what makes it read as pale-and-disabled rather
+# than just dark — brightness alone can only dim, and a dim card on a dim
+# background is hard to tell from an available one.
+const GY_UNAVAILABLE_SATURATION := 0.0
+const GY_UNAVAILABLE_BRIGHTNESS := 0.8
+const GY_UNAVAILABLE_LIFT       := 0.0
 
 
 func _build_graveyard_dialog() -> void:
@@ -6486,7 +6954,25 @@ func _build_graveyard_dialog() -> void:
 	_gy_dialog = Panel.new()
 	_gy_dialog.visible = false
 	_gy_dialog.z_index = 20
+	# The art background is a full-rect child and the panel has rounded corners,
+	# so the panel clips it rather than the art squaring off the frame.
+	_gy_dialog.clip_contents = true
 	_hud.add_child(_gy_dialog)
+
+	# Added BEFORE the vbox so it draws behind the title, the cards and the
+	# buttons.
+	_gy_art_bg = TextureRect.new()
+	_gy_art_bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	# KEEP_ASPECT_COVERED: the crop is scaled up uniformly — aspect never
+	# distorted — until it covers the panel on BOTH axes, and whatever overflows
+	# the short axis is cropped off (the panel's clip_contents does the cutting).
+	# The art is landscape and the panel is usually taller, so in practice it is
+	# scaled to the panel's HEIGHT and loses its left and right edges.
+	_gy_art_bg.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	_gy_art_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_gy_art_bg.material = CardArt.make_wash_material(GY_ART_SATURATION, GY_ART_BRIGHTNESS)
+	_gy_art_bg.visible = false
+	_gy_dialog.add_child(_gy_art_bg)
 
 	var vbox := VBoxContainer.new()
 	vbox.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 16)
@@ -6497,6 +6983,12 @@ func _build_graveyard_dialog() -> void:
 	_gy_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_gy_title.add_theme_font_size_override("font_size", 24)
 	vbox.add_child(_gy_title)
+
+	_gy_subtitle = Label.new()
+	_gy_subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_gy_subtitle.add_theme_font_size_override("font_size", 17)
+	_gy_subtitle.add_theme_color_override("font_color", Color(0.8, 0.82, 0.88))
+	vbox.add_child(_gy_subtitle)
 
 	# Cards wrap into rows; the scroll container caps the dialog height when
 	# the graveyard grows large.
@@ -6585,7 +7077,7 @@ func _on_graveyard_select_requested(quest_id: String, candidate_ids: Array,
 		_open_gy_dialog(candidate_ids, false,
 				"%s — additional cost: remove up to %d %s card(s) from your graveyard"
 					% [quest_name, int(pc_spec.get("max", 0)), String(pc_spec.get("tag", ""))],
-				0, int(pc_spec.get("max", 0)), true)
+				0, int(pc_spec.get("max", 0)), true, [], "", quest_id)
 		return
 	# Cannibalize's "heals 2 damage for each card removed" rider drives the
 	# confirmation wording; 0 means the confirm just names the removal.
@@ -6596,7 +7088,7 @@ func _on_graveyard_select_requested(quest_id: String, candidate_ids: Array,
 	var noun := "cards" if any_number else "card(s)"
 	_open_gy_dialog(candidate_ids, false,
 			"%s — choose %s %s from %s" % [quest_name, count_str, noun, source],
-			min_count, max_count, true, sections)
+			min_count, max_count, true, sections, "", quest_id)
 
 
 # Dramla Lifebender: "You can play ally cards from your graveyard." Only the
@@ -6644,7 +7136,11 @@ const GY_MAX_DIALOG_H := 920
 
 func _open_gy_dialog(card_ids: Array, view_only: bool, title: String,
 		min_count: int, max_count: int, modal: bool = true,
-		sections: Array = [], source_name: String = "") -> void:
+		sections: Array = [], source_name: String = "",
+		source_card_id: String = "") -> void:
+	# Instance id of the card the effect comes from; its art becomes the panel
+	# background. Optional, so a caller that passes none keeps the flat grey.
+	_gy_set_art(source_card_id)
 	_gy_selected.clear()
 	_gy_view_only = view_only
 	_gy_peek_active = not modal
@@ -6688,6 +7184,7 @@ func _open_gy_dialog(card_ids: Array, view_only: bool, title: String,
 	var cols: int = clamp(count, 1, GY_MAX_COLS)
 	var card_rows := 0
 	var head_lines := 0
+	var badge_rows := false   # a deck search adds a position badge under each card
 	for g in groups:
 		var ids: Array = g.get("ids", [])
 		var label: String = str(g.get("label", ""))
@@ -6705,6 +7202,10 @@ func _open_gy_dialog(card_ids: Array, view_only: bool, title: String,
 			_gy_body.add_child(empty)
 			head_lines += 1
 			continue
+		# A deck search (Premeditation, The Missing Diplomat, Circle of Life)
+		# lists its candidates in DECK ORDER, top first, so the position badge
+		# on each card (_gy_deck_position_badge) reads as a sequence.
+		ids = _gy_sorted_by_deck_position(ids)
 		var grid := GridContainer.new()
 		grid.add_theme_constant_override("h_separation", 14)
 		grid.add_theme_constant_override("v_separation", 14)
@@ -6713,7 +7214,10 @@ func _open_gy_dialog(card_ids: Array, view_only: bool, title: String,
 		grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 		grid.columns = cols
 		for cid in ids:
-			grid.add_child(_make_gy_card_button(cid as String))
+			var entry := _make_gy_card_entry(cid as String)
+			if entry is VBoxContainer:
+				badge_rows = true
+			grid.add_child(entry)
 		_gy_body.add_child(grid)
 		card_rows += ceili(float(ids.size()) / cols)
 
@@ -6736,7 +7240,8 @@ func _open_gy_dialog(card_ids: Array, view_only: bool, title: String,
 					lbl.text, HORIZONTAL_ALIGNMENT_LEFT, -1,
 					lbl.get_theme_font_size("font_size")).x
 			content_w = max(content_w, int(w) + 80)
-	var content_h: int = card_rows * int(GY_CARD_SIZE.y + 14) + head_lines * 34 + 140 \
+	var row_h := int(GY_CARD_SIZE.y + 14) + (22 if badge_rows else 0)
+	var content_h: int = card_rows * row_h + head_lines * 34 + 140 \
 			+ (30 if _gy_subtitle.visible else 0)
 	_gy_dialog.size = Vector2(max(content_w, 480), min(content_h, GY_MAX_DIALOG_H))
 	_gy_dialog.position = (Vector2(1920, 1080) - _gy_dialog.size) * 0.5
@@ -6746,17 +7251,101 @@ func _open_gy_dialog(card_ids: Array, view_only: bool, title: String,
 	_update_gy_confirm()
 
 
+# Index of a card in its owner's deck (0 = top, the next card drawn —
+# GameLogic.draw_one takes card_ids[0]), or -1 when it is not in a deck.
+func _gy_deck_index(card: CardInstance) -> int:
+	if card == null or not card.zone_id.ends_with("_deck"):
+		return -1
+	var deck := _state.zones.get(card.zone_id) as Zone
+	return deck.card_ids.find(card.instance_id) if deck else -1
+
+
+func _gy_sorted_by_deck_position(ids: Array) -> Array:
+	var out := ids.duplicate()
+	out.sort_custom(func(a, b) -> bool:
+		var ia := _gy_deck_index(_state.get_card(a as String))
+		var ib := _gy_deck_index(_state.get_card(b as String))
+		if ia < 0 or ib < 0:
+			return false   # not deck cards: keep the given order
+		return ia < ib)
+	return out
+
+
+# Deck searches show WHERE each candidate sits, as browsing a real deck would:
+# with two copies, the player can take the deep one and draw the shallow one
+# naturally. The searcher is looking through their own deck, so this reveals
+# nothing they couldn't see at the table — and the deck is shuffled afterwards
+# (413.2), so the information only matters for the pick itself.
+#
+# Returns the badge Label, or null when the card isn't in a deck. The caller
+# puts it UNDER the card rather than over it — overlaying the art was readable
+# on flat grey, but the browser now has a painted background and an overlay
+# hides part of the very card it labels.
+func _gy_deck_position_badge(card: CardInstance) -> Label:
+	var idx := _gy_deck_index(card)
+	if idx < 0:
+		return null
+	var deck := _state.zones.get(card.zone_id) as Zone
+	var total: int = deck.card_ids.size()
+	var text := "#%d / %d" % [idx + 1, total]
+	var lbl := Label.new()
+	lbl.text = text
+	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl.add_theme_font_size_override("font_size", 14)
+	lbl.add_theme_color_override("font_color", Color(1, 1, 1))
+	lbl.add_theme_color_override("font_outline_color", Color(0, 0, 0))
+	lbl.add_theme_constant_override("outline_size", 5)
+	var bg := StyleBoxFlat.new()
+	bg.bg_color = Color(0.05, 0.08, 0.15, 0.85)
+	bg.set_content_margin_all(3)
+	bg.set_corner_radius_all(3)
+	lbl.add_theme_stylebox_override("normal", bg)
+	return lbl
+
+
+# Paint the browser's background with the WIDE crop of the source card's art.
+# A card with no usable image, or no source at all, leaves the panel flat grey.
+func _gy_set_art(instance_id: String) -> void:
+	if _gy_art_bg == null:
+		return
+	var c := _state.get_card(instance_id) if instance_id != "" else null
+	var d: CardDef = _db.get_def(c.card_def_id) if c else null
+	var tex: Texture2D = CardArt.wide(d)
+	_gy_art_bg.texture = tex
+	_gy_art_bg.visible = tex != null
+
+
+# Display name of a card instance (or "" — the popup then shows no source line).
+func _gy_card_name(instance_id: String) -> String:
+	var c := _state.get_card(instance_id) if instance_id != "" else null
+	var d: CardDef = _db.get_def(c.card_def_id) if c else null
+	return d.card_name if d else ""
+
+
+# One grid cell: the card button, plus — for a deck search — the position badge
+# UNDER it, centred. Returns the bare Button when there is no badge, so the
+# common case adds no node; `_gy_preselect_first` searches recursively for this
+# reason, and so must anything else that walks the grid looking for cards.
+func _make_gy_card_entry(instance_id: String) -> Control:
+	var btn := _make_gy_card_button(instance_id)
+	var card := _state.get_card(instance_id)
+	var badge := _gy_deck_position_badge(card) if card else null
+	if badge == null:
+		return btn
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 2)
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_child(btn)
+	box.add_child(badge)
+	return box
+
+
 func _make_gy_card_button(instance_id: String) -> Button:
 	var card := _state.get_card(instance_id)
 	var def: CardDef = _db.get_def(card.card_def_id) if card else null
 	# Reveal-pick: cards that fail the filter are shown (important context) but
-	# tinted red and non-selectable. Empty _gy_selectable ⇒ every card selectable.
-	_gy_subtitle = Label.new()
-	_gy_subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_gy_subtitle.add_theme_font_size_override("font_size", 17)
-	_gy_subtitle.add_theme_color_override("font_color", Color(0.8, 0.82, 0.88))
-	vbox.add_child(_gy_subtitle)
-
+	# greyed out and non-selectable. Empty _gy_selectable ⇒ every card selectable.
 	var pickable := (not _gy_filter_active) or _gy_selectable.has(instance_id)
 	var btn := Button.new()
 	btn.custom_minimum_size = GY_CARD_SIZE
@@ -6778,9 +7367,16 @@ func _make_gy_card_button(instance_id: String) -> Button:
 		btn.text = "%s\n(%d) %s" % [def.card_name if def else instance_id,
 				def.cost if def else 0, def.card_type if def else ""]
 	if not pickable:
-		# Red overlay + no interaction — visible but not choosable.
+		# Greyed out + no interaction — visible but not choosable. Godot's own
+		# `disabled` look fades the icon's ALPHA, which used to read fine on flat
+		# grey but now lets the card-art background show straight through it; the
+		# override forces the icon fully opaque and the wash material (saturation
+		# 0 = full greyscale) is what makes it read as unavailable instead.
 		btn.disabled = true
-		btn.modulate = Color(1.0, 0.45, 0.45)
+		btn.add_theme_color_override("icon_disabled_color", Color(1, 1, 1, 1))
+		btn.material = CardArt.make_wash_material(
+				GY_UNAVAILABLE_SATURATION, GY_UNAVAILABLE_BRIGHTNESS,
+				GY_UNAVAILABLE_LIFT)
 		return btn
 	if not _gy_view_only:
 		# Blue selection frame, drawn over the card art (children render after the
@@ -6816,10 +7412,38 @@ func _gy_preselect_first() -> void:
 	for grid in _gy_body.get_children():
 		if not (grid is GridContainer):
 			continue
-		for btn in grid.get_children():
-			if btn is Button and (btn as Button).toggle_mode and not (btn as Button).disabled:
-				(btn as Button).button_pressed = true
-				return
+		# Recursive: a deck-search entry wraps its Button in a VBox (badge below).
+		if _gy_preselect_in(grid as Node):
+			return
+
+
+# Preselect the LAST selectable entry (Circle of Life: the bottom-most copy).
+func _gy_preselect_last() -> void:
+	var last: Button = null
+	for grid in _gy_body.get_children():
+		if grid is GridContainer:
+			last = _gy_last_toggle_in(grid as Node, last)
+	if last != null:
+		last.button_pressed = true
+
+
+func _gy_last_toggle_in(node: Node, last: Button) -> Button:
+	for child in node.get_children():
+		if child is Button and (child as Button).toggle_mode and not (child as Button).disabled:
+			last = child as Button
+		elif child is Node:
+			last = _gy_last_toggle_in(child, last)
+	return last
+
+
+func _gy_preselect_in(node: Node) -> bool:
+	for child in node.get_children():
+		if child is Button and (child as Button).toggle_mode and not (child as Button).disabled:
+			(child as Button).button_pressed = true
+			return true
+		if child is Node and _gy_preselect_in(child):
+			return true
+	return false
 
 
 func _update_gy_confirm() -> void:
@@ -6948,10 +7572,6 @@ func _on_gy_cancel_pressed() -> void:
 		_resolve_vestia_choice("")   # "you may" — Esc/Cancel declines the return
 		return
 	if _gy_fk_mode:
-		# A deck search (Premeditation, The Missing Diplomat, Circle of Life)
-		# lists its candidates in DECK ORDER, top first, so the position badge
-		# on each card (_gy_deck_position_badge) reads as a sequence.
-		ids = _gy_sorted_by_deck_position(ids)
 		# The draw has already been replaced, so there is nothing to decline:
 		# Esc/Cancel simply re-opens the same pick.
 		_handle_forbidden_pick({"player": _state.pending_fk_pick_player,
@@ -6982,61 +7602,6 @@ func _on_gy_cancel_pressed() -> void:
 
 # Shared exit for the Recombobulation browser: "" declines. Another queued
 # death re-opens the browser through recomb_choice_opened, so this only has to
-# Index of a card in its owner's deck (0 = top, the next card drawn —
-# GameLogic.draw_one takes card_ids[0]), or -1 when it is not in a deck.
-func _gy_deck_index(card: CardInstance) -> int:
-	if card == null or not card.zone_id.ends_with("_deck"):
-		return -1
-	var deck := _state.zones.get(card.zone_id) as Zone
-	return deck.card_ids.find(card.instance_id) if deck else -1
-
-
-func _gy_sorted_by_deck_position(ids: Array) -> Array:
-	var out := ids.duplicate()
-	out.sort_custom(func(a, b) -> bool:
-		var ia := _gy_deck_index(_state.get_card(a as String))
-		var ib := _gy_deck_index(_state.get_card(b as String))
-		if ia < 0 or ib < 0:
-			return false   # not deck cards: keep the given order
-		return ia < ib)
-	return out
-
-
-# Deck searches show WHERE each candidate sits, as browsing a real deck would:
-# with two copies, the player can take the deep one and draw the shallow one
-# naturally. The searcher is looking through their own deck, so this reveals
-# nothing they couldn't see at the table — and the deck is shuffled afterwards
-# (413.2), so the information only matters for the pick itself.
-func _gy_deck_position_badge(btn: Button, card: CardInstance) -> void:
-	var idx := _gy_deck_index(card)
-	if idx < 0:
-		return
-	var deck := _state.zones.get(card.zone_id) as Zone
-	var total: int = deck.card_ids.size()
-	var text := "#%d / %d" % [idx + 1, total]
-	var lbl := Label.new()
-	lbl.text = text
-	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	lbl.add_theme_font_size_override("font_size", 14)
-	lbl.add_theme_color_override("font_color", Color(1, 1, 1))
-	lbl.add_theme_color_override("font_outline_color", Color(0, 0, 0))
-	lbl.add_theme_constant_override("outline_size", 5)
-	var bg := StyleBoxFlat.new()
-	bg.bg_color = Color(0.05, 0.08, 0.15, 0.85)
-	bg.set_content_margin_all(3)
-	bg.set_corner_radius_all(3)
-	lbl.add_theme_stylebox_override("normal", bg)
-	lbl.position = Vector2(4, 4)
-	btn.add_child(lbl)
-
-
-# Display name of a card instance (or "" — the popup then shows no source line).
-func _gy_card_name(instance_id: String) -> String:
-	var c := _state.get_card(instance_id) if instance_id != "" else null
-	var d: CardDef = _db.get_def(c.card_def_id) if c else null
-	return d.card_name if d else ""
-
-
 # hand input back to the seated player and resume driving.
 func _resolve_recomb_choice(pick: String) -> void:
 	_close_gy_dialog()
@@ -7062,7 +7627,6 @@ func _resolve_jocasta_choice(pick: String) -> void:
 	else:
 		var act := PendingAction.make("choose_enter_play_target", picker,
 			{"source_card_id": source_id, "target_id": pick})
-	_gy_deck_position_badge(btn, card)
 		EventBus.emit_events(StackResolver.submit_action(_state, act, _db))
 	_exit_choice_peek_mode()
 	_set_status("")
@@ -7346,6 +7910,11 @@ const CHOICE_POPUP_CENTER := Vector2(960, 470)
 # dragged). Kept below the graveyard browser's dimmer (19) and every dialog
 # above it, which are choice UI in their own right and never co-exist with one.
 const CHOICE_POPUP_Z := 15
+# Wash applied to a choice popup's art background. Dimmer than the browser's:
+# these panels are small and the text sits directly over the art, with no card
+# grid between the two.
+const CHOICE_ART_SATURATION := 0.30
+const CHOICE_ART_BRIGHTNESS := 0.24
 
 
 # Single entry point for the modal board block. `allowed_ids` (only meaningful
@@ -7371,7 +7940,12 @@ func _set_board_block(blocked: bool, allowed_ids: Array = []) -> void:
 # Alt+hover examinable like any card in a popup — see set_ui_hover_texture.
 func _build_choice_popup(header_text: String, header_color: Color, buttons: Array,
 		block_board: bool = false, allowed_ids: Array = [],
-		card_tex: Texture2D = null) -> Panel:
+		card_tex: Texture2D = null, art_source_id: String = "") -> Panel:
+	# `art_source_id` is the instance id of the card the choice comes from. Pass
+	# one and its WIDE art crop becomes the popup's background, washed out so the
+	# header and the buttons stay readable (see CardArt and _choice_popup_art).
+	# Every choice prompt in the game is built here, so any of them can opt in
+	# with one argument; passing nothing keeps the flat dark panel.
 	if block_board:
 		_set_board_block(true, allowed_ids)
 	const PAD        := 26
@@ -7379,49 +7953,74 @@ func _build_choice_popup(header_text: String, header_color: Color, buttons: Arra
 	const BTN_GAP    := 12
 	const HEADER_H   := 30
 	const HEADER_GAP := 20
-	# Button sizing: width grows with the label up to MAX_BTN_W, then the label
-	# WRAPS onto extra lines instead of overflowing into the next button (long
-	# quest reward modes: "Put your hand on the bottom of your deck, …").
+	# Buttons are stacked VERTICALLY, one per line, all the same width and
+	# centred. A row of them made the panel wide and short, which fought the
+	# landscape art background and wrapped long quest-reward labels into tiny
+	# columns; a column makes the panel taller and narrower, closer to the art's
+	# own aspect, and gives each label the full width before it has to wrap.
 	const MIN_BTN_W  := 150
 	const MAX_BTN_W  := 360
-	const BTN_CHAR_W := 10   # approx px per character at the button's font size
-	const BTN_LINE_H := 22
 	const BTN_TEXT_PAD := 36
+	const BTN_V_PAD  := 16
 
-	# Per-button width from label length (clamped); total row width from those.
-	# The tallest wrapped label sets one shared row height, so the buttons stay
-	# aligned however many lines any one of them needs.
-	var btn_widths: Array[int] = []
-	var row_w := 0
-	var max_lines := 1
+	# One shared column width, from the LONGEST label (clamped). Each button then
+	# gets its own height from how many lines its label needs at that width, so a
+	# one-word option stays compact next to a wrapped sentence.
+	#
+	# MEASURED with the Button theme's own font, never guessed from the character
+	# count: a per-character estimate is pessimistic for the widest label (the one
+	# that sets col_w and is therefore clamped to MAX_BTN_W), so the longest
+	# option read as two lines and got a two-line box it then rendered one line
+	# inside. Ask the font and the two questions — how wide, and how tall once
+	# wrapped to that width — can't disagree.
+	var font: Font = _choice_button_font()
+	var font_size: int = _choice_button_font_size()
+	var longest_px := 0.0
 	for b in buttons:
-		var text_len: int = str(b.get("text", "")).length()
-		var w: int = clampi(text_len * BTN_CHAR_W + BTN_TEXT_PAD, MIN_BTN_W, MAX_BTN_W)
-		var chars_per_line: int = maxi(int(float(w - BTN_TEXT_PAD) / float(BTN_CHAR_W)), 1)
-		max_lines = maxi(max_lines, ceili(float(text_len) / float(chars_per_line)))
-		btn_widths.append(w)
-		row_w += w
-	row_w += max(buttons.size() - 1, 0) * BTN_GAP
-	var row_h: int = maxi(BTN_H, max_lines * BTN_LINE_H + 16)
+		longest_px = maxf(longest_px,
+			font.get_string_size(str(b.get("text", "")), HORIZONTAL_ALIGNMENT_LEFT,
+				-1.0, font_size).x)
+	var col_w: int = clampi(int(ceil(longest_px)) + BTN_TEXT_PAD, MIN_BTN_W, MAX_BTN_W)
+	var wrap_w: float = float(col_w - BTN_TEXT_PAD)
+	var btn_heights: Array[int] = []
+	var col_h := 0
+	for b in buttons:
+		var text_h: float = font.get_multiline_string_size(
+			str(b.get("text", "")), HORIZONTAL_ALIGNMENT_CENTER, wrap_w, font_size).y
+		var h: int = maxi(BTN_H, int(ceil(text_h)) + BTN_V_PAD)
+		btn_heights.append(h)
+		col_h += h
+	col_h += max(buttons.size() - 1, 0) * BTN_GAP
 
-	const IMG_W := 200
+	# Fixed HEIGHT, width from the texture's own aspect: the slot takes a full
+	# card face (5:7) and a tall art crop alike, and neither is letterboxed into
+	# the other's shape. A full face comes out at the 200 it always was.
 	const IMG_H := 280
 	const IMG_GAP := 18
+	var img_w: int = 200
+	if card_tex and card_tex.get_height() > 0:
+		img_w = int(round(IMG_H * float(card_tex.get_width())
+			/ float(card_tex.get_height())))
 	var img_block: int = (IMG_H + IMG_GAP) if card_tex else 0
 
+	# The header is the one thing that can still force the panel wide: it does
+	# not wrap, so a long prompt sets the width on its own.
 	var header_w: int = header_text.length() * 8 + 40
-	var content_w: int = max(row_w, header_w)
+	var content_w: int = max(col_w, header_w)
 	if card_tex:
-		content_w = max(content_w, IMG_W)
+		content_w = max(content_w, img_w)
 	var panel_w: int = content_w + PAD * 2
-	var panel_h: int = PAD * 2 + HEADER_H + HEADER_GAP + img_block + row_h
+	var panel_h: int = PAD * 2 + HEADER_H + HEADER_GAP + img_block + col_h
 
 	var panel := Panel.new()
 	panel.size     = Vector2(panel_w, panel_h)
 	panel.position = CHOICE_POPUP_CENTER - Vector2(panel_w, panel_h) * 0.5
 	panel.z_index  = CHOICE_POPUP_Z
 	panel.add_theme_stylebox_override("panel", _make_stylebox(Color(0.10, 0.11, 0.16, 0.97)))
+	panel.clip_contents = true   # so the art respects the panel's rounded corners
 	_hud.add_child(panel)
+	# Added before the header and buttons, so it draws behind them.
+	_choice_popup_art(panel, art_source_id)
 
 	var header := Label.new()
 	header.text = header_text
@@ -7437,8 +8036,8 @@ func _build_choice_popup(header_text: String, header_color: Color, buttons: Arra
 		img.texture      = card_tex
 		img.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		img.expand_mode  = TextureRect.EXPAND_IGNORE_SIZE
-		img.size         = Vector2(IMG_W, IMG_H)
-		img.position     = Vector2((panel_w - IMG_W) * 0.5, PAD + HEADER_H + HEADER_GAP)
+		img.size         = Vector2(img_w, IMG_H)
+		img.position     = Vector2((panel_w - img_w) * 0.5, PAD + HEADER_H + HEADER_GAP)
 		img.mouse_filter = Control.MOUSE_FILTER_STOP
 		img.mouse_entered.connect(func() -> void: _renderer.set_ui_hover_texture(card_tex))
 		img.mouse_exited.connect(func() -> void: _renderer.clear_ui_hover_texture(card_tex))
@@ -7446,27 +8045,66 @@ func _build_choice_popup(header_text: String, header_color: Color, buttons: Arra
 		panel.add_child(img)
 
 	@warning_ignore("integer_division")
-	var btn_x := (panel_w - row_w) / 2
+	var btn_x := (panel_w - col_w) / 2
 	var btn_y := PAD + HEADER_H + HEADER_GAP + img_block
 	for i in buttons.size():
 		var btn := Button.new()
 		btn.text = str(buttons[i].get("text", ""))
-		# Wrap rather than bleed over the neighbouring button. Order matters:
-		# a Control can never be sized below its combined MINIMUM size, and a
-		# Button's minimum includes its full single-line text width — so a long
-		# label silently ignored the width set here and painted over the next
-		# button. clip_text takes the text out of that minimum, and
-		# custom_minimum_size then pins the box we actually laid out.
+		# Wrap rather than bleed out of the panel. Order matters: a Control can
+		# never be sized below its combined MINIMUM size, and a Button's minimum
+		# includes its full single-line text width — so a long label silently
+		# ignored the width set here. clip_text takes the text out of that
+		# minimum, and custom_minimum_size then pins the box we laid out.
 		btn.autowrap_mode      = TextServer.AUTOWRAP_WORD_SMART
 		btn.clip_text          = true
-		btn.custom_minimum_size = Vector2(btn_widths[i], row_h)
+		btn.custom_minimum_size = Vector2(col_w, btn_heights[i])
 		btn.position = Vector2(btn_x, btn_y)
-		btn.size     = Vector2(btn_widths[i], row_h)
+		btn.size     = Vector2(col_w, btn_heights[i])
 		btn.pressed.connect(buttons[i].get("callback") as Callable)
 		panel.add_child(btn)
-		btn_x += btn_widths[i] + BTN_GAP
+		btn_y += btn_heights[i] + BTN_GAP
 
 	return panel
+
+
+# The font a choice-popup Button actually renders with, so the popup's layout
+# measures the same text the user sees. This scene's root is a plain Node and
+# the popups carry no theme override, so a Button in one draws with the DEFAULT
+# theme; ThemeDB's fallback is the last resort and is never null.
+func _choice_button_font() -> Font:
+	var def := ThemeDB.get_default_theme()
+	if def and def.has_font("font", "Button"):
+		return def.get_font("font", "Button")
+	return ThemeDB.fallback_font
+
+
+func _choice_button_font_size() -> int:
+	var def := ThemeDB.get_default_theme()
+	if def and def.has_font_size("font_size", "Button"):
+		return def.get_font_size("font_size", "Button")
+	return ThemeDB.fallback_font_size
+
+
+# Paint a choice popup with the WIDE art crop of the card the choice comes from.
+# Shared by every prompt built through _build_choice_popup; a card with no usable
+# image, or no source at all, leaves the panel as it was.
+func _choice_popup_art(panel: Panel, instance_id: String) -> void:
+	var c := _state.get_card(instance_id) if instance_id != "" else null
+	var d: CardDef = _db.get_def(c.card_def_id) if c else null
+	var tex: Texture2D = CardArt.wide(d)
+	if tex == null:
+		return
+	var bg := TextureRect.new()
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	# KEEP_ASPECT_COVERED: scaled up uniformly until it covers the panel on both
+	# axes, overflow cropped — never distorted. These popups are WIDE and short,
+	# so unlike the browser they usually scale to width and lose top and bottom.
+	bg.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bg.texture  = tex
+	bg.material = CardArt.make_wash_material(
+			CHOICE_ART_SATURATION, CHOICE_ART_BRIGHTNESS)
+	panel.add_child(bg)
 
 
 # ── Transient notice (no choice — just tells the player what happened) ────────
@@ -7545,7 +8183,12 @@ func _on_modal_choice_opened(card_id: String, mode_labels: Array) -> void:
 		"callback": func() -> void: _router.cancel_modal_choice(),
 	})
 
-	_modal_nodes.append(_build_choice_popup(header_text, Color(0.9, 0.5, 0.2), buttons, true))
+	# The card making the choice is SHOWN — its tall art crop fills the popup's
+	# image slot — so a prompt that is otherwise four words of rules text is
+	# anchored to the card it came from. Null for a card with no usable art,
+	# which collapses the slot and leaves the popup as it was.
+	_modal_nodes.append(_build_choice_popup(header_text, Color(0.9, 0.5, 0.2),
+		buttons, true, [], CardArt.tall(def)))
 
 
 # ── Shield Bash (azeroth_147) — the alternative-cost prompt ──────────────────
@@ -7578,8 +8221,12 @@ func _on_alt_cost_choice_opened(card_id: String, shield_ids: Array,
 		"text": "Cancel",
 		"callback": func() -> void: _router.cancel_alt_cost(),
 	})
+	# The card making the choice is SHOWN — its tall art crop fills the popup's
+	# image slot — so a prompt that is otherwise four words of rules text is
+	# anchored to the card it came from. Null for a card with no usable art,
+	# which collapses the slot and leaves the popup as it was.
 	_modal_nodes.append(_build_choice_popup(header_text, Color(0.9, 0.5, 0.2),
-			buttons, true))
+			buttons, true, [], CardArt.tall(def)))
 
 
 # ── Multi-modal "choose one or more" (Totemic Call) ───────────────────────────
@@ -7598,7 +8245,12 @@ func _on_multi_modal_prompt(card_id: String, _mode_index: int, label: String) ->
 		{"text": "No",  "callback": func() -> void: _router.answer_multi_modal(false)},
 		{"text": "Cancel", "callback": func() -> void: _router.cancel_multi_modal()},
 	]
-	_modal_nodes.append(_build_choice_popup(header_text, Color(0.9, 0.5, 0.2), buttons, true))
+	# The card making the choice is SHOWN — its tall art crop fills the popup's
+	# image slot — so a prompt that is otherwise four words of rules text is
+	# anchored to the card it came from. Null for a card with no usable art,
+	# which collapses the slot and leaves the popup as it was.
+	_modal_nodes.append(_build_choice_popup(header_text, Color(0.9, 0.5, 0.2),
+		buttons, true, [], CardArt.tall(def)))
 
 
 func _on_modal_choice_cancelled() -> void:
@@ -8042,26 +8694,6 @@ func _resolve_strike_ready(pay: bool) -> void:
 	_refresh_ui()
 	# NOTE: no _drain_passes() here — choose_ready_on_strike opens the held combat
 	# window, whose handler drains synchronously inside emit_events above.
-
-
-# ── Attack-exhaust point (Chops / Voss Treebender) ─────────────────────────────
-
-func _handle_attack_exhaust(payload: Dictionary) -> void:
-	var player: String = payload.get("player", "")
-	var player_type := _p1_type if player == "p1" else _p2_type
-	var ai: Object = _p1_ai if player == "p1" else _p2_ai
-	if player_type != "human":
-		# AI decides immediately (BaseAI.choose_attack_exhaust; "" = decline).
-		var target: String = ai.choose_attack_exhaust(_state, _db, player) if ai else ""
-		var events := StackResolver.choose_attack_exhaust(_state, target, _db)
-		EventBus.emit_events(events)
-		_refresh_ui()
-		_schedule_next_turn()
-	else:
-		# Human: enter targeting mode to pick the hero or ally to exhaust.
-		# Esc = decline (see _on_targeting_cancelled) — the trigger is optional.
-		_router.start_attack_exhaust_targeting(payload.get("source_id", ""))
-		_refresh_ui()
 
 
 # ── Green Whelp Armor bounce point ─────────────────────────────────────────────
@@ -8659,17 +9291,141 @@ func _resolve_feral_rage(pay: bool) -> void:
 
 # ── Game over ──────────────────────────────────────────────────────────────────
 
+# Take the board OUT of its playing stage. Called once, from _handle_game_over,
+# before the dialog goes up: the game is decided, so nothing on screen may still
+# be asking for an input, and the board should read as finished rather than as a
+# live table with a window parked over it.
+#
+# Two halves, and both matter.
+#
+# (1) EXIT EVERY STAGE. A damage effect routinely ends the game while something
+# is still up — a targeting cursor (Najan Spiritbinder's "destroy target
+# ability" off the killing blow), a combat window's button row, a graveyard
+# browser, a modal popup — and none of those can be answered now. The router's
+# cursor and in-flight picks go first, then every inline choice popup, every
+# scene-side mode flag, the browser, the board-block and the combat highlight.
+# Clearing the FLAGS as well as the nodes is what stops _refresh_ui and the
+# pass-button logic from re-deriving a prompt for a point nobody can answer.
+# New choice points are kept out by the suffix guard at the top of
+# _on_game_event rather than by being listed here.
+#
+# (2) SAY SO VISUALLY. _endgame_layer desaturates and dims everything behind it
+# (a screen-texture shader, so it covers the board, the HUD and the cards in one
+# pass), tweened in over a moment. It ignores the mouse — the dialog is a Window
+# and renders above it either way — and it is freed with the rest of the scene
+# on a rematch.
+func _end_playing_stage() -> void:
+	_ai_timer.stop()
+	if _router:
+		_router.abort_targeting()
+		# Nothing can be announced, passed or retracted any more, so the router
+		# stops listening entirely: Space and Esc are inert over a finished board
+		# rather than firing pass_priority / retract_last into a dead game. The
+		# rematch builds a fresh router, so this is never re-enabled.
+		_router.set_process_unhandled_input(false)
+	_exit_ambush_mode()
+	_exit_choice_peek_mode()
+	_close_gy_dialog()
+	_clear_combat_buttons()
+	_clear_quest_choice_nodes()
+	_clear_modal_buttons()
+	_clear_ally_exhaust_nodes()
+	_clear_prevention_nodes()
+	_clear_weapon_break_popup()
+	_clear_pass_hint()
+	_clear_combat_highlight()
+	for arr: Array in [
+			_protect_nodes, _strike_nodes, _ready_nodes, _strike_ready_nodes,
+			_whelp_bounce_nodes, _feral_rage_nodes, _upkeep_nodes,
+			_gy_return_nodes, _trigger_order_nodes, _ready_choice_nodes,
+			_track_look_nodes, _form_return_nodes]:
+		for n in arr:
+			if is_instance_valid(n):
+				n.queue_free()
+		arr.clear()
+	_in_protect_mode       = false
+	_in_strike_mode        = false
+	_in_ready_mode         = false
+	_in_strike_ready_mode  = false
+	_in_whelp_bounce_mode  = false
+	_in_weapon_break_mode  = false
+	_in_feral_rage_mode    = false
+	_in_upkeep_mode        = false
+	_in_gy_return_mode     = false
+	_in_trigger_order_mode = false
+	_in_ready_choice_mode  = false
+	_in_track_look_mode    = false
+	_in_form_return_mode   = false
+	_in_quest_choice_mode  = false
+	_in_prevention_mode    = false
+	_in_ally_exhaust_mode  = false
+	if _combat_window:
+		_combat_window.visible = false
+	_set_board_block(true)   # the board is no longer interactive
+	if _renderer:
+		_renderer.highlight_cards([])   # drop every outline, red ones included
+	_show_endgame_overlay()
+
+
+# The desaturate-and-dim pass over the finished board. Layer 14: above the HUD
+# (10) so the pass bar and the log grey out too, below the handoff layer (25)
+# and outside the dialog, which is a Window and draws above every CanvasLayer.
+const ENDGAME_FADE_SECONDS := 0.9
+const ENDGAME_DIM          := 0.4    # how far toward black the board settles
+const ENDGAME_DESATURATE   := 0.85   # 1.0 would be fully black & white
+
+func _show_endgame_overlay() -> void:
+	if _endgame_layer != null and is_instance_valid(_endgame_layer):
+		return
+	_endgame_layer = CanvasLayer.new()
+	_endgame_layer.layer = 14
+	add_child(_endgame_layer)
+	var shader := Shader.new()
+	shader.code = """
+shader_type canvas_item;
+uniform sampler2D screen_tex : hint_screen_texture, filter_linear_mipmap;
+uniform float desaturate : hint_range(0.0, 1.0) = 0.0;
+uniform float dim : hint_range(0.0, 1.0) = 0.0;
+void fragment() {
+	vec3 c = texture(screen_tex, SCREEN_UV).rgb;
+	float g = dot(c, vec3(0.299, 0.587, 0.114));
+	COLOR = vec4(mix(c, vec3(g), desaturate) * (1.0 - dim), 1.0);
+}
+"""
+	var mat := ShaderMaterial.new()
+	mat.shader = shader
+	mat.set_shader_parameter("desaturate", 0.0)
+	mat.set_shader_parameter("dim", 0.0)
+	var veil := ColorRect.new()
+	veil.material = mat
+	veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	veil.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_endgame_layer.add_child(veil)
+	var tw := create_tween()
+	tw.set_parallel(true)
+	tw.tween_method(func(v: float) -> void:
+			mat.set_shader_parameter("desaturate", v),
+			0.0, ENDGAME_DESATURATE, ENDGAME_FADE_SECONDS)
+	tw.tween_method(func(v: float) -> void:
+			mat.set_shader_parameter("dim", v),
+			0.0, ENDGAME_DIM, ENDGAME_FADE_SECONDS)
+
+
 func _handle_game_over(payload: Dictionary) -> void:
 	if _game_over:
 		return   # already handled — game_over can fire twice if both heroes die simultaneously
 	_game_over = true
-	_ai_timer.stop()
+	_end_playing_stage()
 	var is_draw: bool  = bool(payload.get("draw", false))
 	var winner: String = str(payload.get("winner", ""))
 	# Headline = who won; the line under it is the win condition explanation
 	# (GameEvent.game_over_explanation — one place for every reason).
+	# "after X turns" uses the ROUND number shown on the turn badge (both players
+	# take a T1, a T2...), not the engine's per-player turn_number.
+	var rounds: int = (_state.turn_number + 1) / 2 if _state else 0
 	var headline: String = "☯  DRAW" if is_draw \
-			else "★  %s %s  wins!" % [_log_player(winner), _play_order_marker(winner)]
+			else "★  %s %s  wins after %d turn%s!" % [_log_player(winner),
+					_play_order_marker(winner), rounds, "" if rounds == 1 else "s"]
 	var dialog := ConfirmationDialog.new()
 	dialog.title            = "Game Over"
 	# The dialog's own label is left empty: an AcceptDialog lays out only that
@@ -8690,6 +9446,10 @@ func _handle_game_over(payload: Dictionary) -> void:
 	body.offset_right  = -16
 	body.offset_bottom = -16
 	body.add_theme_constant_override("separation", 8)
+	# The winner is ANNOUNCED, so their hero leads the dialog.
+	var win_art := _hero_portrait(winner, false)
+	if win_art:
+		body.add_child(win_art)
 	var head_lbl := Label.new()
 	head_lbl.text = headline
 	head_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -8708,8 +9468,27 @@ func _handle_game_over(payload: Dictionary) -> void:
 	rematch_btn.custom_minimum_size = Vector2(160, 40)
 	rematch_btn.pressed.connect(func() -> void:
 		dialog.hide()
-		_on_rematch())
+		_on_rematch(false))
 	btns.add_child(rematch_btn)
+	# Same split as the menu, but the left half differs: plain Rematch replays the
+	# decks EXACTLY AS PLAYED (unsaved swaps included), while this one re-reads
+	# them from disk and opens the side-deck swapper first.
+	var adjust_btn := Button.new()
+	adjust_btn.text = "Adjust decks and rematch"
+	adjust_btn.custom_minimum_size = Vector2(210, 40)
+	adjust_btn.pressed.connect(func() -> void:
+		dialog.hide()
+		_on_rematch(true))
+	btns.add_child(adjust_btn)
+	# Same round trip as the menu's Deck Editor button — the editor's own
+	# "◀ Back" returns to playtest.tscn, which boots the menu again.
+	var editor_btn := Button.new()
+	editor_btn.text = "Deck Editor"
+	editor_btn.custom_minimum_size = Vector2(160, 40)
+	editor_btn.pressed.connect(func() -> void:
+		dialog.hide()
+		get_tree().change_scene_to_file("res://deck_editor.tscn"))
+	btns.add_child(editor_btn)
 	var leave_btn := Button.new()
 	leave_btn.text = "Leave Game"
 	leave_btn.custom_minimum_size = Vector2(160, 40)
@@ -8718,7 +9497,19 @@ func _handle_game_over(payload: Dictionary) -> void:
 	body.add_child(btns)
 	var sep := HSeparator.new()
 	body.add_child(sep)
-	body.add_child(_stats_grid())
+	body.add_child(_stats_grid(winner))
+	# The loser closes it, greyed out — the same wash an unavailable card gets.
+	# `loser` is authoritative (a draw has no winner and several losers); fall
+	# back to "whoever isn't the winner" only when the payload omits it.
+	var loser: String = str(payload.get("loser", ""))
+	if loser == "" and winner != "":
+		for pid in _state.players:
+			if pid != winner:
+				loser = pid
+				break
+	var lose_art := _hero_portrait(loser, true)
+	if lose_art:
+		body.add_child(lose_art)
 	dialog.add_child(body)
 	# The titlebar close button still emits `canceled` — treat it as Leave Game.
 	dialog.canceled.connect(func() -> void: get_tree().quit())
@@ -8727,12 +9518,47 @@ func _handle_game_over(payload: Dictionary) -> void:
 	dialog.popup_centered(GAME_OVER_DIALOG_SIZE)
 
 
+# A player's HERO, as a tall art crop, centred — the Game Over dialog's bookends.
+# Returns null when there is no hero to show (a draw names no winner, and a def
+# with no usable image makes CardArt.crop say so), so the caller just skips it.
+func _hero_portrait(pid: String, greyed: bool) -> Control:
+	if pid == "" or not _state or not _db:
+		return null
+	var ps: PlayerState = _state.players.get(pid)
+	if not ps:
+		return null
+	var hero := _state.get_card(ps.hero_instance_id)
+	if not hero:
+		return null
+	var tex := CardArt.crop(_db.get_def(hero.card_def_id) as CardDef, CardArt.TALL)
+	if tex == null:
+		return null
+	var tr := TextureRect.new()
+	tr.texture      = tex
+	tr.expand_mode  = TextureRect.EXPAND_IGNORE_SIZE
+	tr.stretch_mode = TextureRect.STRETCH_SCALE
+	tr.custom_minimum_size = Vector2(GAME_OVER_PORTRAIT_H
+		* float(CardArt.TALL.size.x) / float(CardArt.TALL.size.y),
+		GAME_OVER_PORTRAIT_H)
+	if greyed:
+		tr.material = CardArt.make_wash_material(
+			GY_UNAVAILABLE_SATURATION, GY_UNAVAILABLE_BRIGHTNESS,
+			GY_UNAVAILABLE_LIFT)
+	# A VBox stretches its children to full width, which would distort the crop;
+	# a CenterContainer keeps it at its natural size, centred.
+	var centre := CenterContainer.new()
+	centre.add_child(tr)
+	return centre
+
+
 # Compact per-player stat block for the Game Over dialog.
 # A GridContainer, NOT space-padded text: the dialog label uses a proportional
 # font, so padding never lines a column up with its header. Adding a column here
 # is enough — the grid sizes itself; only keep GAME_OVER_DIALOG_SIZE wide enough.
-func _stats_grid() -> Control:
-	var headers := ["", "Drawn", "Played", "Resources", "Dmg prev",
+# `first_pid` leads the rows — the WINNER, so the dialog's first line is about
+# the player it just announced. "" (a draw) keeps seat order.
+func _stats_grid(first_pid: String = "") -> Control:
+	var headers := ["", "Drawn", "Played", "Face down", "Dmg prev",
 			"Hero combat", "Hero ability", "Ally dmg"]
 	var grid := GridContainer.new()
 	grid.columns = headers.size()
@@ -8740,7 +9566,10 @@ func _stats_grid() -> Control:
 	grid.add_theme_constant_override("v_separation", 4)
 	for h in headers:
 		grid.add_child(_stats_cell(h, true))
-	for pid in ["p1", "p2"]:
+	var order := ["p1", "p2"]
+	if first_pid == "p2":
+		order = ["p2", "p1"]
+	for pid in order:
 		# The player NAME, not the seat id: "P1" means nothing to someone reading
 		# their own scoreboard, and every other readout already uses the names.
 		var row := [_player_name(pid), _stats.drawn(pid), _stats.played(pid),
@@ -8764,7 +9593,7 @@ func _stats_cell(text: String, header: bool, right_align: bool = false) -> Label
 	return lbl
 
 
-func _on_rematch() -> void:
+func _on_rematch(adjust: bool) -> void:
 	for child in get_children():
 		child.queue_free()
 	await get_tree().process_frame
@@ -8790,6 +9619,7 @@ func _on_rematch() -> void:
 	_choice_peek_hides_hand      = false
 	_enter_play_peek             = false
 	_handoff_pending              = false
+	_endgame_layer                = null   # freed with the other children above
 	_handoff_layer                = null   # freed with the other children above
 	_handoff_next_player          = ""
 	_handoff_on_confirm           = Callable()
@@ -8824,8 +9654,33 @@ func _on_rematch() -> void:
 	_p1_ai = _make_ai(_p1_type, _last_p1_deck_id)
 	_p2_ai = _make_ai(_p2_type, _last_p2_deck_id)
 	_build_scene()
-	_setup_game_state(DeckManager.get_runtime_deck(_last_p1_deck_id),
-					  DeckManager.get_runtime_deck(_last_p2_deck_id))
+	# A rematch IS "between games", so the side deck may be adjusted again — but
+	# only from "Adjust decks and rematch", which re-reads both decks from DISK
+	# and opens the swapper. Plain Rematch replays the decks EXACTLY AS PLAYED,
+	# last game's swaps included, even ones that were never saved to disk: the
+	# definitions are already in hand (`_p1_deck_def` / `_p2_deck_def` are plain
+	# Resources, so the teardown above doesn't touch them) and nothing in a game
+	# mutates them — `get_runtime_deck_from_def` only reads `card_entries` and
+	# shuffles — so the same pair can be replayed any number of times. That is
+	# what the word means, and it is also the only way to play a second game on a
+	# variation you worked out at the table and chose not to save.
+	if not adjust and _p1_deck_def != null and _p2_deck_def != null:
+		_setup_game_state(DeckManager.get_runtime_deck_from_def(_p1_deck_def),
+						  DeckManager.get_runtime_deck_from_def(_p2_deck_def))
+		return
+	_run_side_deck_phase(
+		[["p1", _p1_type, _last_p1_deck_id], ["p2", _p2_type, _last_p2_deck_id]],
+		func(p1_def: DeckDefinition, p2_def: DeckDefinition) -> void:
+			_p1_deck_def = p1_def
+			_p2_deck_def = p2_def
+			_setup_game_state(DeckManager.get_runtime_deck_from_def(p1_def),
+							  DeckManager.get_runtime_deck_from_def(p2_def)),
+		func() -> void:
+			# Backing out of a rematch's swap screen returns to the menu. The
+			# rematch teardown already freed the menu layer along with the rest
+			# of the scene, so the honest way back is a fresh scene.
+			get_tree().reload_current_scene(),
+		adjust)
 
 
 func _schedule_next_turn() -> void:
@@ -8867,8 +9722,6 @@ func _schedule_next_turn() -> void:
 		return  # wait for the ready-on-attack choice (Windseer Tarus) before advancing
 	if _state.pending_strike_ready_player != "" or _in_strike_ready_mode:
 		return  # wait for the ready-on-strike choice (Windfury Weapon) before advancing
-	if _state.pending_attack_exhaust_player != "":
-		return  # wait for the attack-exhaust choice (Chops / Voss) before advancing
 	if _state.pending_whelp_bounce_player != "":
 		return  # wait for the Green Whelp Armor bounce choice before advancing
 	if _state.pending_vestia_return_player != "" or _gy_vestia_mode:
@@ -8969,7 +9822,6 @@ func _trace_pending_reason() -> String:
 	var flags := {
 		"protect_point": _state.in_protect_point, "strike": _state.pending_strike_player != "",
 		"ready": _state.pending_ready_player != "", "strike_ready": _state.pending_strike_ready_player != "",
-		"attack_exhaust": _state.pending_attack_exhaust_player != "",
 		"prevention": _state.pending_prevention_player != "",
 		"enter_play": not _state.pending_enter_play_effect.is_empty(),
 		"discard": _state.pending_discard_count > 0,
@@ -9023,7 +9875,6 @@ func _drain_passes() -> void:
 				or _state.pending_strike_player != "" or _in_strike_mode \
 				or _state.pending_ready_player != "" or _in_ready_mode \
 				or _state.pending_strike_ready_player != "" or _in_strike_ready_mode \
-				or _state.pending_attack_exhaust_player != "" \
 				or _state.pending_prevention_player != "" or _in_prevention_mode \
 				or _in_ally_exhaust_mode:
 			_trace_drain("break: point (%s)" % _trace_pending_reason())
@@ -9701,4 +10552,38 @@ func _on_inert_warn_cancel() -> void:
 	_dismiss_inert_warn_popup()
 	_router.cancel_inert_play()
 	_set_status("")
+	_refresh_ui()
+
+
+# ── UI timing warning ─────────────────────────────────────────────────────────
+# A legal-but-probably-wasted play (see data/ui_timing_warnings.md). Nothing has
+# been submitted yet, so Cancel leaves the game state byte-identical.
+var _timing_warn_nodes: Array = []
+
+func _on_timing_warning_requested(_source_id: String, text: String) -> void:
+	_dismiss_timing_warning()
+	var popup := _build_choice_popup(text, Color(0.95, 0.65, 0.3), [
+		{"text": "Use it anyway", "callback": Callable(self, "_on_timing_warn_confirm")},
+		{"text": "Cancel",        "callback": Callable(self, "_on_timing_warn_cancel")},
+	])
+	popup.z_index = 25
+	_timing_warn_nodes.append(popup)
+
+
+func _dismiss_timing_warning() -> void:
+	for n in _timing_warn_nodes:
+		if is_instance_valid(n):
+			(n as Node).queue_free()
+	_timing_warn_nodes.clear()
+
+
+func _on_timing_warn_confirm() -> void:
+	_dismiss_timing_warning()
+	_router.confirm_timing_warning()
+	_refresh_ui()
+
+
+func _on_timing_warn_cancel() -> void:
+	_dismiss_timing_warning()
+	_router.cancel_timing_warning()
 	_refresh_ui()

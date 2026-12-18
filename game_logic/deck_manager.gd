@@ -24,6 +24,10 @@ extends RefCounted
 #     instead of breaking mid-game.
 
 const TARGET_SIZE := 60
+# Side deck size (cards swapped into the main deck between games). A deck with
+# NO side deck is perfectly legal — only an over-size one is an error — so this
+# is a ceiling for the authorizer and a target for the editor's counter.
+const SIDE_SIZE := 10
 const MAX_COPIES_PER_NAME := 4   # rule 100.4 (Constructed)
 const AI_PROFILES_ROOT := "res://ai_profiles"
 const GENERIC_AI_PROFILE_ID := "ai_generic"
@@ -72,6 +76,9 @@ static func validate_deck(deck: DeckDefinition) -> Array[String]:
 	var total := deck.total_cards()
 	if total < TARGET_SIZE:
 		errors.append("Deck has %d cards, minimum is %d." % [total, TARGET_SIZE])
+	var side := deck.side_total()
+	if side > SIDE_SIZE:
+		errors.append("Side deck has %d cards, maximum is %d." % [side, SIDE_SIZE])
 	return errors
 
 
@@ -112,65 +119,84 @@ static func authorize_deck_def(deck: DeckDefinition, db) -> Array[String]:
 	# hero-match branch of 100.2c goes here.
 	var deck_talent_spec := ""       # first Talent spec seen
 	var deck_talent_card := ""       # its card name (for the error message)
-	for entry in deck.card_entries:
-		if entry.count < 1:
-			errors.append("Card '%s' has a non-positive count (%d)." % [entry.card_def_id, entry.count])
-			continue
-		var def: CardDef = db.get_def(entry.card_def_id)
-		if def == null:
-			errors.append("Card '%s' is unknown or not implemented." % entry.card_def_id)
-			continue
-		# 100.1: decks can't include heroes.
-		if def.card_type == "Hero":
-			errors.append("'%s' is a Hero — heroes can't be deck cards (rule 100.1)." % def.card_name)
-			continue
-		# Tokens (data/tokens.csv) resolve in the database because the engine
-		# looks every card up by id, but they exist only once an effect creates
-		# them — they are not deck cards.
-		if def.is_token:
-			errors.append("'%s' is a token — tokens can't be deck cards." % def.card_name)
-			continue
-		copies_by_name[def.card_name] = copies_by_name.get(def.card_name, 0) + entry.count
-		var spec := talent_spec(def)
-		if spec != "":
-			if deck_talent_spec == "":
-				deck_talent_spec = spec
-				deck_talent_card = def.card_name
-			elif spec != deck_talent_spec:
-				errors.append("'%s' is a %s Talent but the deck already has the %s Talent '%s' — Talents of different specs can't share a deck (rule 100.2c)."
-					% [def.card_name, spec, deck_talent_spec, deck_talent_card])
-		if hero_def:
-			# 100.2b: "[Trait] Hero Required" — the deck's hero must have that
-			# trait. Data-driven via a `requires_hero_race:RACE` effects segment
-			# (War Stomp: "Tauren Hero Required"); the hero's race lives in its
-			# tags column ("Tauren Shaman"), so a substring match covers
-			# multi-word races (Night Elf) too.
-			var req_race := required_hero_race(def)
-			if req_race != "" and req_race not in hero_def.tags:
-				errors.append("'%s' requires a %s hero — illegal for %s (%s) (rule 100.2b)."
-					% [def.card_name, req_race, hero_def.card_name, hero_def.tags.strip_edges()])
-			# 100.2a: faction icons must match the hero's ("" = neutral, always legal).
-			if def.alignment != "" and def.alignment != hero_def.alignment:
-				errors.append("'%s' is %s — illegal for a %s hero (rule 100.2a)."
-					% [def.card_name, def.alignment, hero_def.alignment])
-			# 100.2a: class icons must share a class with the hero. Only Abilities
-			# and Equipment carry class ICONS — an ally's class column is its
-			# flavor subtype (e.g. Boneshanks "Undead Warrior"), never a
-			# deckbuilding restriction.
-			if def.card_type in ["Ability", "Equipment"]:
-				var classes := _parse_class_restriction(def.card_class)
-				if classes.size() == 1 and classes[0] == "?":
-					errors.append("'%s' has an unrecognized class restriction '%s'."
-						% [def.card_name, def.card_class])
-				elif not classes.is_empty() and hero_def.card_class not in classes:
-					errors.append("'%s' is %s-restricted (%s) — illegal for a %s hero (rule 100.2a)."
-						% [def.card_name, "/".join(classes), def.card_class, hero_def.card_class])
+	# SIDE DECK CARDS ARE CHECKED THE SAME WAY, and count toward the same
+	# per-name and Talent-spec accounting: any of them may be swapped into the
+	# main deck between games, so one that could never legally be played there
+	# is a deckbuilding error wherever it sits.
+	for pair in [[deck.card_entries, ""], [deck.side_entries, "Side deck: "]]:
+		var where: String = pair[1]
+		for entry in pair[0]:
+			if entry.count < 1:
+				errors.append("%sCard '%s' has a non-positive count (%d)." % [where, entry.card_def_id, entry.count])
+				continue
+			var def: CardDef = db.get_def(entry.card_def_id)
+			if def == null:
+				errors.append("%sCard '%s' is unknown or not implemented." % [where, entry.card_def_id])
+				continue
+			# 100.1: decks can't include heroes.
+			if def.card_type == "Hero":
+				errors.append("%s'%s' is a Hero — heroes can't be deck cards (rule 100.1)." % [where, def.card_name])
+				continue
+			# Tokens (data/tokens.csv) resolve in the database because the engine
+			# looks every card up by id, but they exist only once an effect creates
+			# them — they are not deck cards.
+			if def.is_token:
+				errors.append("%s'%s' is a token — tokens can't be deck cards." % [where, def.card_name])
+				continue
+			copies_by_name[def.card_name] = copies_by_name.get(def.card_name, 0) + entry.count
+			var spec := talent_spec(def)
+			if spec != "":
+				if deck_talent_spec == "":
+					deck_talent_spec = spec
+					deck_talent_card = def.card_name
+				elif spec != deck_talent_spec:
+					errors.append("%s'%s' is a %s Talent but the deck already has the %s Talent '%s' — Talents of different specs can't share a deck (rule 100.2c)."
+						% [where, def.card_name, spec, deck_talent_spec, deck_talent_card])
+			if hero_def:
+				for e in hero_legality_errors(def, hero_def):
+					errors.append(where + e)
 
 	# 100.4: max 4 copies of any card with the same name.
 	for card_name in copies_by_name:
 		if copies_by_name[card_name] > MAX_COPIES_PER_NAME:
 			errors.append("%d copies of '%s' — maximum is %d (rule 100.4)."
 				% [copies_by_name[card_name], card_name, MAX_COPIES_PER_NAME])
+	return errors
+
+
+# The rules that depend on the HERO (100.2a faction and class icons, 100.2b
+# "[Race] Hero Required") for one card. Shared by authorize_deck_def and the
+# deck editor's "legal for this hero" pool filter so the two can't disagree.
+static func hero_legality_errors(def: CardDef, hero_def: CardDef) -> Array[String]:
+	var errors: Array[String] = []
+	# 100.2b: "[Trait] Hero Required" — the deck's hero must have that
+	# trait. Data-driven via a `requires_hero_race:RACE` effects segment
+	# (War Stomp: "Tauren Hero Required"); the hero's race lives in its
+	# tags column ("Tauren Shaman"), so a substring match covers
+	# multi-word races (Night Elf) too.
+	var req_race := required_hero_race(def)
+	if req_race != "" and req_race not in hero_def.tags:
+		errors.append("'%s' requires a %s hero — illegal for %s (%s) (rule 100.2b)."
+			% [def.card_name, req_race, hero_def.card_name, hero_def.tags.strip_edges()])
+	# 100.2a: faction icons must match the hero's ("" = neutral, always legal).
+	if def.alignment != "" and def.alignment != hero_def.alignment:
+		errors.append("'%s' is %s — illegal for a %s hero (rule 100.2a)."
+			% [def.card_name, def.alignment, hero_def.alignment])
+	# 100.2a: class icons must share a class with the hero. Abilities and
+	# Equipment always carry their class as an ICON. For an ally it depends
+	# on the faction: a faction ally's class column is its flavor subtype
+	# (Boneshanks "Undead Warrior"), never a restriction, but a NEUTRAL ally
+	# with a class — every Pet (Hootie "Hunter", Sarmoth "Warlock") — prints
+	# that class as an icon and is legal only for that class's heroes.
+	var class_is_icon: bool = def.card_type in ["Ability", "Equipment"] 		or (def.is_ally_card() and def.alignment == "")
+	if class_is_icon:
+		var classes := _parse_class_restriction(def.card_class)
+		if classes.size() == 1 and classes[0] == "?":
+			errors.append("'%s' has an unrecognized class restriction '%s'."
+				% [def.card_name, def.card_class])
+		elif not classes.is_empty() and hero_def.card_class not in classes:
+			errors.append("'%s' is %s-restricted (%s) — illegal for a %s hero (rule 100.2a)."
+				% [def.card_name, "/".join(classes), def.card_class, hero_def.card_class])
 	return errors
 
 
@@ -209,7 +235,15 @@ static func _parse_class_restriction(raw: String) -> Array[String]:
 # ── DeckDefinition → runtime Deck ──────────────────────────────────────────────
 
 static func get_runtime_deck(deck_id: String) -> Deck:
-	var def := load_deck(deck_id)
+	return get_runtime_deck_from_def(load_deck(deck_id))
+
+
+# The runtime Deck for a DeckDefinition already in memory. This is the ONE place
+# a definition becomes something the engine can play, and it reads `card_entries`
+# alone — a side deck is never shuffled in (SideDeckSwap moves cards BETWEEN the
+# two lists before the deck gets here, so what it hands over is an ordinary
+# definition the engine can't tell from one written that way on disk).
+static func get_runtime_deck_from_def(def: DeckDefinition) -> Deck:
 	if def == null:
 		return null
 	return Deck.make(def.hero_card_def_id, def.expand_card_ids())
@@ -268,6 +302,260 @@ static func _resolve_path(deck_id: String) -> String:
 		return DeckLibrary.path_for(deck_id, "battle_ready")
 	if index.ideas.has(deck_id):
 		return DeckLibrary.path_for(deck_id, "ideas")
+	return ""
+
+
+# ── Deck editing (renderer/deck_editor) ────────────────────────────────────────
+#
+# The editor works on a DeckDefinition in memory and only touches disk on
+# save / delete / rename. Every function here that writes returns "" on
+# success or a human-readable error string.
+#
+# Writes go to res://decks/<category>/, which works when running from the
+# Godot editor (how the game is playtested) but NOT in an exported build,
+# where res:// is read-only — DeckLibrary.DECKS_ROOT is the one path to switch
+# to user:// if that ever matters.
+
+const EDITOR_CATEGORIES: Array[String] = ["battle_ready", "ideas"]
+
+
+# The category folder a deck id lives in ("battle_ready" / "ideas"), or "".
+static func category_of(deck_id: String) -> String:
+	var index := get_available_decks()
+	if index.battle_ready.has(deck_id):
+		return "battle_ready"
+	if index.ideas.has(deck_id):
+		return "ideas"
+	return ""
+
+
+# The deck-file ordering convention (CLAUDE.md Deck system): Quests, then
+# Equipment, then everything else; inside each block rarity Epic → Rare →
+# Uncommon → Common → blank, then cheapest printed cost first (an X card
+# sorts on its printed number: "1+X" → 1, "X" → 0). Stable — ties keep their
+# current relative order. Ids the database doesn't know go last.
+const SORT_RARITY_ORDER: Array[String] = ["Epic", "Rare", "Uncommon", "Common"]
+
+static func sort_entries(deck: DeckDefinition, db) -> void:
+	deck.card_entries = sorted_entries(deck.card_entries, db)
+	deck.side_entries = sorted_entries(deck.side_entries, db)
+
+
+# The same ordering applied to one entry list (the main deck's or the side
+# deck's), returned as a new array.
+static func sorted_entries(entries: Array[DeckCardEntry], db) -> Array[DeckCardEntry]:
+	var keyed: Array = []
+	for i in entries.size():
+		var entry := entries[i]
+		var def: CardDef = db.get_def(entry.card_def_id) if db else null
+		var block := 3
+		var rarity := SORT_RARITY_ORDER.size()
+		var cost := 0
+		if def:
+			block = 0 if def.card_type == "Quest" else (1 if def.card_type == "Equipment" else 2)
+			var r := SORT_RARITY_ORDER.find(def.rarity)
+			rarity = r if r >= 0 else SORT_RARITY_ORDER.size()
+			cost = def.cost_base if def.cost_x else max(def.cost, 0)
+		keyed.append([block, rarity, cost, i, entry])
+	keyed.sort_custom(func(a, b) -> bool:
+		for k in 4:
+			if a[k] != b[k]:
+				return a[k] < b[k]
+		return false)
+	var sorted: Array[DeckCardEntry] = []
+	for row in keyed:
+		sorted.append(row[4])
+	return sorted
+
+
+# ── Side-deck variations (named presets) ──────────────────────────────────────
+
+# The variations `deck` can no longer apply, as ["name: reason", …]. A variation
+# stores its swaps rather than a finished deck (see DeckVariation), so this is a
+# LOCAL check per swap — which is what lets an edit invalidate the one variation
+# it actually broke and leave every other one alone.
+static func invalid_variations(deck: DeckDefinition, db = null) -> Array[String]:
+	var out: Array[String] = []
+	for v in deck.variations:
+		var reason := v.invalid_reason(deck, db)
+		if reason != "":
+			out.append("%s: %s" % [v.name, reason])
+	return out
+
+
+# Drop the obsolete ones, returning their names. Called when the deck editor
+# SAVES, not on every edit — an edit passes through states where a variation is
+# momentarily unsupported (a card removed before its replacement is added), and
+# deleting the player's presets under them would be the wrong answer to that.
+static func prune_invalid_variations(deck: DeckDefinition) -> Array[String]:
+	var dropped: Array[String] = []
+	var kept: Array[DeckVariation] = []
+	for v in deck.variations:
+		if v.is_valid_for(deck):
+			kept.append(v)
+		else:
+			dropped.append(v.name)
+	deck.variations = kept
+	return dropped
+
+
+# The variations that can be applied right now, in saved order.
+static func valid_variations(deck: DeckDefinition) -> Array[DeckVariation]:
+	var out: Array[DeckVariation] = []
+	for v in deck.variations:
+		if v.is_valid_for(deck):
+			out.append(v)
+	return out
+
+
+static func deck_exists(deck_id: String) -> bool:
+	return category_of(deck_id) != ""
+
+
+# Load for EDITING: unlike load_deck there is no structural validation (a
+# 12-card work in progress must open), and unknown / not-yet-implemented card
+# ids are kept as-is so a save never silently drops them. Records the BOM and
+# sets `source` from the folder the file is actually in.
+static func load_deck_for_edit(deck_id: String) -> DeckDefinition:
+	var path := _resolve_path(deck_id)
+	if path.is_empty():
+		return null
+	var bytes := FileAccess.get_file_as_bytes(path)
+	var parsed = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if parsed == null or not (parsed is Dictionary):
+		push_error("DeckManager: cannot parse %s" % path)
+		return null
+	var deck := DeckDefinition.from_dict(parsed)
+	deck.deck_id = deck_id   # the filename stem is authoritative
+	deck.source = category_of(deck_id)
+	deck.file_has_bom = bytes.size() >= 3 and bytes[0] == 0xEF and bytes[1] == 0xBB and bytes[2] == 0xBF
+	return deck
+
+
+static func new_deck(hero_id: String, display_name: String = "") -> DeckDefinition:
+	var deck := DeckDefinition.new()
+	deck.hero_card_def_id = hero_id
+	deck.display_name = display_name
+	deck.recommended_ai_id = GENERIC_AI_PROFILE_ID
+	deck.source = "ideas"
+	return deck
+
+
+# Display name → filename-safe deck id ("Horde Mage Ta'zo" → "horde_mage_tazo").
+static func slugify(display_name: String) -> String:
+	var out := ""
+	var last_us := true
+	for ch in display_name.to_lower():
+		if (ch >= "a" and ch <= "z") or (ch >= "0" and ch <= "9"):
+			out += ch
+			last_us = false
+		elif ch == "'" or ch == "\"":
+			continue
+		elif not last_us:
+			out += "_"
+			last_us = true
+	return out.trim_suffix("_")
+
+
+# The JSON text exactly as a deck file stores it: the established key order,
+# 2-space indent, trailing newline, and the `_card_name` / `_hero_name`
+# comment fields regenerated from the database (so a swapped card can never
+# leave a stale name behind). An id the database doesn't know keeps no name.
+# Entry ORDER is left exactly as the editor has it — sorting is a separate job.
+static func deck_to_json(deck: DeckDefinition, db) -> String:
+	# Built key by key rather than as one literal: JSON.stringify preserves
+	# insertion order, and "side_entries" belongs right after "card_entries"
+	# while being omitted entirely when there is no side deck — so resaving one
+	# of the shipped decks never adds a key (keeps diffs honest).
+	var d := {}
+	d["deck_id"] = deck.deck_id
+	d["display_name"] = deck.display_name
+	d["hero_card_def_id"] = deck.hero_card_def_id
+	d["card_entries"] = _entries_json(deck.card_entries, db)
+	if not deck.side_entries.is_empty():
+		d["side_entries"] = _entries_json(deck.side_entries, db)
+	if not deck.variations.is_empty():
+		var vars_out := []
+		for v in deck.variations:
+			vars_out.append(v.to_dict())
+		d["variations"] = vars_out
+	d["recommended_ai_id"] = deck.recommended_ai_id
+	if deck.strategy != "":
+		d["strategy"] = deck.strategy
+	d["source"] = deck.source
+	d["metadata"] = deck.metadata
+	var hero: CardDef = db.get_def(deck.hero_card_def_id) if db else null
+	if hero:
+		d["_hero_name"] = hero.card_name
+	return JSON.stringify(d, "  ", false) + "\n"
+
+
+static func _entries_json(entries: Array[DeckCardEntry], db) -> Array:
+	var out := []
+	for entry in entries:
+		var e := {"card_def_id": entry.card_def_id, "count": entry.count}
+		var def: CardDef = db.get_def(entry.card_def_id) if db else null
+		if def:
+			e["_card_name"] = def.card_name
+		out.append(e)
+	return out
+
+
+# Write `deck` to res://decks/<category>/<deck.deck_id>.json. If the same id
+# lived in the OTHER category, that file is removed — saving to a different
+# folder is a move, never a duplicate id (deck ids must be unique).
+static func save_deck(deck: DeckDefinition, category: String, db) -> String:
+	if category not in EDITOR_CATEGORIES:
+		return "Unknown category '%s'." % category
+	if deck.deck_id.is_empty() or slugify(deck.deck_id) != deck.deck_id:
+		return "Invalid deck id '%s'." % deck.deck_id
+	var old_category := category_of(deck.deck_id)
+	deck.source = category
+	var path := DeckLibrary.path_for(deck.deck_id, category)
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f == null:
+		return "Cannot write %s (error %d)." % [path, FileAccess.get_open_error()]
+	var bytes := deck_to_json(deck, db).to_utf8_buffer()
+	if deck.file_has_bom:
+		f.store_buffer(PackedByteArray([0xEF, 0xBB, 0xBF]))
+	f.store_buffer(bytes)
+	f.close()
+	if old_category != "" and old_category != category:
+		DirAccess.remove_absolute(DeckLibrary.path_for(deck.deck_id, old_category))
+	get_available_decks(true)
+	return ""
+
+
+static func delete_deck(deck_id: String) -> String:
+	var category := category_of(deck_id)
+	if category == "":
+		return "Deck '%s' doesn't exist." % deck_id
+	var err := DirAccess.remove_absolute(DeckLibrary.path_for(deck_id, category))
+	get_available_decks(true)
+	return "" if err == OK else "Cannot delete '%s' (error %d)." % [deck_id, err]
+
+
+# Rename an existing deck: new display name, and a new file/deck_id derived
+# from it. The deck stays in its category; the old file is removed only once
+# the new one has been written.
+static func rename_deck(deck_id: String, new_display_name: String, db) -> String:
+	var deck := load_deck_for_edit(deck_id)
+	if deck == null:
+		return "Deck '%s' doesn't exist." % deck_id
+	var new_id := slugify(new_display_name)
+	if new_id.is_empty():
+		return "Name must contain letters or digits."
+	if new_id != deck_id and deck_exists(new_id):
+		return "A deck named '%s' already exists." % new_id
+	var category := deck.source
+	deck.display_name = new_display_name
+	deck.deck_id = new_id
+	var err := save_deck(deck, category, db)
+	if err != "":
+		return err
+	if new_id != deck_id:
+		DirAccess.remove_absolute(DeckLibrary.path_for(deck_id, category))
+		get_available_decks(true)
 	return ""
 
 

@@ -41,6 +41,35 @@ var _attachment_hosts: Dictionary = {}
 const ATTACH_PEEK := 21.0 * TABLE_CARD_SCALE
 const ATTACH_STACK_GAP := 26.0 * TABLE_CARD_SCALE   # extra peek per additional attachment
 
+# ── Attachment SPREAD (view-only; see "Attachment spread" in CLAUDE.md) ───────
+# A host with two or more attachments stacks them at ATTACH_STACK_GAP, which
+# leaves each one ~75% buried: readable as "something is attached", but only the
+# outermost card has a comfortable click strip. That is a real problem for a
+# targeted effect that may legally name ANY of them (Lafiel / Kavai destroying
+# target ability, Vestia returning one, Stoneform's multi-pick), so the stack
+# can be SPREAD so every attachment exposes half its height.
+#
+# Two independent sources, OR'd together by `_is_spread`:
+#   • `_spread_hosts`      — the player's own Spread/Stack context-menu toggle,
+#                            owned by InputRouter.spread_hosts and pushed here.
+#   • `_auto_spread_hosts` — set for the duration of a targeting flow in which
+#                            2+ of that host's attachments are legal targets,
+#                            and cleared when the flow ends. The mid-targeting
+#                            case is the one the player actually hits, and
+#                            cancelling the cast to spread by hand and starting
+#                            over is three steps at the wrong moment.
+#
+# Geometry: the gap is half an attachment's height, so each card's exposed strip
+# is exactly the half that sticks out past the one in front of it, and NO two
+# hit rects overlap (CardNode does its own rect test in _input rather than
+# relying on z-ordered Area2D picking, so every card under the pointer sees the
+# click and a geometric overlap is genuinely ambiguous — z_index would not fix
+# it). The first attachment is pushed clear of the host itself (peek = the
+# host's own half-height), which is why `host_half` is read from the host node:
+# a hero renders at HERO_CARD_SCALE.
+var _spread_hosts: Dictionary = {}
+var _auto_spread_hosts: Dictionary = {}
+
 
 # card_id -> Tween of an in-flight death overlay fade. card_moved defers the
 # move-to-graveyard animation until this finishes, so the card doesn't slide
@@ -422,6 +451,14 @@ func _close_graveyard_peek() -> void:
 
 signal card_right_clicked(instance_id: String)
 signal card_clicked(instance_id: String)
+## Fired the instant the lunging attacker reaches the defender — the VISUAL
+## moment of contact, as a signal rather than a duration anyone has to predict.
+## Timing an impact SFX off the tween's length instead is wrong twice over: the
+## out-tween eases, so the card reads as having connected well before the tween
+## ends, and any retune of ATTACK_LUNGE_OUT silently desyncs the sound. Fired on
+## EVERY lunge; whether a hit is audible is the listener's call (playtest arms it
+## off combat_concluded's damage, 603).
+signal attack_impact(attacker_id: String, defender_id: String)
 
 
 func has_card_node(instance_id: String) -> bool:
@@ -530,6 +567,28 @@ func _on_game_event(event: GameEvent) -> void:
 				if is_instance_valid(death_tw):
 					await death_tw.finished
 				_death_tweens.erase(moved_card)
+				# Awaiting the death flash hands control back to EventBus.emit_events,
+				# which keeps emitting — so a LATER move of this same card (Bear/Cat
+				# Form's pay-return out of the graveyard, Masten Everspirit, Wisp) can
+				# be animated to completion while this handler is suspended. Replaying
+				# the stale graveyard move on resume would drag the node back out of
+				# its real zone and re-show its face, leaking an opponent's returned
+				# card in their hidden hand. The engine state is the authority: if the
+				# card has moved on, this event is already superseded.
+				if _stack_state != null:
+					var moved_now = _stack_state.get_card(moved_card)
+					if moved_now != null and moved_now.zone_id != to_z:
+						var stale_cn := card_nodes.get(moved_card) as CardNode
+						if stale_cn and stale_cn.has_method("update_damage"):
+							stale_cn.update_damage(0)   # 400.6a — it left play either way
+						# The later move ran while we were suspended, and it tried to
+						# remove this card from the zone it had not been put into yet
+						# (this stale event never got to do its bookkeeping). So the
+						# card is still a member of the zone it LEFT, and the next
+						# relayout of that zone drags the node back onto the board —
+						# a Cat Form paid back to hand would sit in the hero row.
+						_resync_zone_membership(moved_card, moved_now.zone_id)
+						return
 			await _animate_move(moved_card, from_z, to_z)
 			if from_z.ends_with("_deck"):
 				_deck_counts[from_z] = max(0, _deck_counts.get(from_z, 0) - 1)
@@ -596,7 +655,7 @@ func _on_game_event(event: GameEvent) -> void:
 			if _pulsing_id == dead_id:
 				var dcn := card_nodes.get(dead_id) as CardNode
 				if dcn:
-					dcn.stop_pulse(2.0)
+					dcn.stop_pulse(6.0)
 				_pulsing_id = ""
 			_play_death_animation(dead_id)
 		"card_revealed":
@@ -640,10 +699,10 @@ func _on_game_event(event: GameEvent) -> void:
 				# If we were pulsing this card (targeted hero power), transition to a 2-sec
 				# post-resolution pulse; otherwise start a fresh 2-sec one (AoE / instant).
 				if _pulsing_id == hero_id:
-					hcn.stop_pulse(2.0)
+					hcn.stop_pulse(6.0)
 					_pulsing_id = ""
 				else:
-					hcn.pulse_for(2.0)
+					hcn.pulse_for(6.0)
 		"ally_power_used":
 			var ally_id: String = event.payload.get("ally_id", "")
 			var acn := card_nodes.get(ally_id) as CardNode
@@ -652,9 +711,9 @@ func _on_game_event(event: GameEvent) -> void:
 				# has to wait out (or fight) the exhaust rotation tween.
 				if _pulsing_id == ally_id:
 					_pulsing_id = ""
-					acn.stop_pulse(2.0)
+					acn.stop_pulse(6.0)
 				else:
-					acn.pulse_for(2.0)
+					acn.pulse_for(6.0)
 		"action_proposed":
 			if event.payload.get("action_type") == "place_resource" \
 					and not event.payload.get("face_up", true):
@@ -772,6 +831,14 @@ func _animate_move(card_id: String, from_zone: String, to_zone: String) -> void:
 		_update_host_z(old_host)
 		if card_node is CardNode:
 			(card_node as CardNode).is_attachment = false
+			card_node.z_index = 0   # was raised as part of the host's fan
+		# Down to one attachment (or none) there is nothing to spread, so drop
+		# the flag rather than leave a stale "Stack attachments" menu entry;
+		# re-lay the survivor out at its stacked slot.
+		if _attachments_of(old_host).size() < 2:
+			_spread_hosts.erase(old_host)
+			_auto_spread_hosts.erase(old_host)
+		relayout_attachments(old_host)
 
 	# Flip face based on destination zone and perspective: a hand is private to
 	# its owner (opponent hands are hidden in a real game), everything else but
@@ -821,7 +888,7 @@ func _animate_move(card_id: String, from_zone: String, to_zone: String) -> void:
 			_kill_pos_tween(card_id)
 			var tween := create_tween()
 			tween.set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
-			tween.tween_property(card_node, "global_position", anchor.global_position, GameTiming.anim(0.3))
+			tween.tween_property(card_node, "global_position", anchor.global_position, GameTiming.anim(0.9))
 			_pos_tweens[card_id] = tween
 
 	# The Chain window (playtest's _update_chain_panel) now shows every link, so
@@ -831,7 +898,7 @@ func _animate_move(card_id: String, from_zone: String, to_zone: String) -> void:
 	# window. The node stays alive (hidden), so resolving/retracting can fly it
 	# back out from the same spot.
 	if to_zone == "chain":
-		await get_tree().create_timer(GameTiming.anim(0.22)).timeout   # the 0.2s layout tween
+		await get_tree().create_timer(GameTiming.anim(0.66)).timeout   # outlasts the 0.6s layout tween
 		if _zone_of_card(card_id) == "chain" and is_instance_valid(card_node):
 			card_node.visible = false
 		return
@@ -846,7 +913,7 @@ func _animate_move(card_id: String, from_zone: String, to_zone: String) -> void:
 	# Deck cards have no persistent node — destroy the node after the move tween
 	# so it's cleanly gone before the next draw spawns a fresh one.
 	if to_zone.ends_with("_deck"):
-		await get_tree().create_timer(GameTiming.anim(0.3)).timeout
+		await get_tree().create_timer(GameTiming.anim(0.9)).timeout
 		var still_in_deck: Array = _zone_cards.get(to_zone, [])
 		if card_id in still_in_deck:
 			_remove_from_zone(card_id, to_zone)
@@ -860,7 +927,7 @@ func _animate_exhaust(card_id: String) -> void:
 		return
 	var tween := create_tween()
 	tween.set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
-	tween.tween_property(card_node, "rotation_degrees", card_node.facing_degrees + 90.0, GameTiming.anim(0.2))
+	tween.tween_property(card_node, "rotation_degrees", card_node.facing_degrees + 90.0, GameTiming.anim(0.6))
 
 
 func _animate_ready(card_id: String) -> void:
@@ -872,8 +939,17 @@ func _animate_ready(card_id: String) -> void:
 		card_node.hide_sick_badge()
 	var tween := create_tween()
 	tween.set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
-	tween.tween_property(card_node, "rotation_degrees", card_node.facing_degrees, GameTiming.anim(0.2))
+	tween.tween_property(card_node, "rotation_degrees", card_node.facing_degrees, GameTiming.anim(0.6))
 
+
+## Attack lunge timing. Tuned against the sword SFX rather than in the abstract:
+## the swing clip is ~0.5s of whoosh, so the card has to still be travelling when
+## its transient lands or the sound reads as a separate beat from the motion.
+## Retuning these does NOT desync the impact SFX: that is driven by the
+## attack_impact signal fired from the tween itself, not by a copy of this
+## number. Both go through GameTiming.anim, so the speed slider scales them.
+const ATTACK_LUNGE_OUT  := 0.75   # start -> contact
+const ATTACK_LUNGE_BACK := 0.60   # contact -> start
 
 func _animate_attack(attacker_id: String, defender_id: String) -> void:
 	var atk_node := card_nodes.get(attacker_id) as Node2D
@@ -892,9 +968,18 @@ func _animate_attack(attacker_id: String, defender_id: String) -> void:
 	var distance  := atk_node.global_position.distance_to(def_node.global_position)
 	var punch     := start + direction * distance * 0.5
 	var tween := create_tween()
-	tween.set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
-	tween.tween_property(atk_node, "global_position", punch, GameTiming.anim(0.12))
-	tween.tween_property(atk_node, "global_position", start, GameTiming.anim(0.10))
+	tween.set_trans(Tween.TRANS_CUBIC)
+	# The strike ACCELERATES into contact (EASE_IN) and the recoil settles out of
+	# it (EASE_OUT). EASE_OUT on the way in put most of the travel in the first
+	# third and then crept, so the card looked like it had already landed long
+	# before the tween ended — which is what desynced the impact SFX. With
+	# EASE_IN the closest point and the end of the tween are the same instant,
+	# so the callback below really is contact.
+	tween.set_ease(Tween.EASE_IN)
+	tween.tween_property(atk_node, "global_position", punch, GameTiming.anim(ATTACK_LUNGE_OUT))
+	tween.tween_callback(func() -> void: attack_impact.emit(attacker_id, defender_id))
+	tween.set_ease(Tween.EASE_OUT)
+	tween.tween_property(atk_node, "global_position", start, GameTiming.anim(ATTACK_LUNGE_BACK))
 	_pos_tweens[attacker_id] = tween  # tracked so _kill_pos_tween can cancel mid-lunge
 	await tween.finished
 	_pos_tweens.erase(attacker_id)
@@ -952,6 +1037,25 @@ func _add_to_zone(card_id: String, zone_id: String) -> void:
 func _remove_from_zone(card_id: String, zone_id: String) -> void:
 	if _zone_cards.has(zone_id):
 		(_zone_cards[zone_id] as Array).erase(card_id)
+
+
+# Make the layout bookkeeping agree with the engine: this card belongs to
+# `real_zone` and to no other zone list. Used when a card_moved handler is
+# superseded mid-await and its own add/remove pair never ran.
+func _resync_zone_membership(card_id: String, real_zone: String) -> void:
+	var dirty: Array[String] = []
+	for zone_id: String in _zone_cards.keys():
+		if zone_id == real_zone:
+			continue
+		var zc: Array = _zone_cards[zone_id]
+		if zc.has(card_id):
+			zc.erase(card_id)
+			dirty.append(zone_id)
+	_add_to_zone(card_id, real_zone)
+	if not dirty.has(real_zone):
+		dirty.append(real_zone)
+	for zone_id: String in dirty:
+		_relayout_zone(zone_id)
 
 
 
@@ -1273,7 +1377,7 @@ func fly_to_zone_anchor(card_id: String, zone_id: String) -> void:
 	_kill_pos_tween(card_id)
 	var tween := create_tween()
 	tween.set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
-	tween.tween_property(node, "global_position", anchor.global_position, GameTiming.anim(0.3))
+	tween.tween_property(node, "global_position", anchor.global_position, GameTiming.anim(0.9))
 	_pos_tweens[card_id] = tween
 
 
@@ -1389,11 +1493,11 @@ func _relayout_zone(zone_id: String) -> void:
 			if not is_equal_approx(node.rotation_degrees, ang):
 				var rt := create_tween()
 				rt.set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
-				rt.tween_property(node, "rotation_degrees", ang, GameTiming.anim(0.2))
+				rt.tween_property(node, "rotation_degrees", ang, GameTiming.anim(0.6))
 		_kill_pos_tween(cid)
 		var tween  := create_tween()
 		tween.set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
-		tween.tween_property(node, "global_position", target, GameTiming.anim(0.2))
+		tween.tween_property(node, "global_position", target, GameTiming.anim(0.6))
 		_pos_tweens[cid] = tween
 		_move_attachments_with_host(cid, target)
 
@@ -1406,7 +1510,7 @@ func _relayout_zone(zone_id: String) -> void:
 				_kill_pos_tween(hero_id)
 				var htween := create_tween()
 				htween.set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
-				htween.tween_property(hnode, "global_position", hero_anchor.global_position, GameTiming.anim(0.2))
+				htween.tween_property(hnode, "global_position", hero_anchor.global_position, GameTiming.anim(0.6))
 				_pos_tweens[hero_id] = htween
 
 
@@ -1424,14 +1528,23 @@ func _attachments_of(host_id: String) -> Array:
 # position. The peek offset composes with the host's facing so it always
 # points toward the opponent's side of the board.
 func _attachment_target_pos(host_cn: CardNode, host_pos: Vector2, index: int,
-		att_cn: CardNode = null) -> Vector2:
+		att_cn: CardNode = null, spread: bool = false) -> Vector2:
 	# The visible sliver is measured from the HOST'S EDGE, not from its center —
 	# a hero renders at HERO_CARD_SCALE, so a fixed center offset tuned for a
 	# normal ally would leave the attachment entirely buried under it.
 	var host_half := CardNode.H * 0.5 * host_cn.scale.y
 	var att_half  := CardNode.H * 0.5 * (att_cn.scale.y if att_cn else 1.0)
-	var peek := (host_half - att_half) + ATTACH_PEEK + index * ATTACH_STACK_GAP
+	# Spread: push the first attachment fully clear of the host (peek =
+	# host_half puts its center on the host's edge, exposing its outer half),
+	# then step by half a card so each one exposes exactly its own outer half.
+	var peek := (host_half + index * att_half) if spread \
+		else ((host_half - att_half) + ATTACH_PEEK + index * ATTACH_STACK_GAP)
 	return host_pos + Vector2(0.0, -peek).rotated(deg_to_rad(host_cn.facing_degrees))
+
+
+# Is this host's attachment stack currently fanned out? Either source counts.
+func _is_spread(host_id: String) -> bool:
+	return _spread_hosts.has(host_id) or _auto_spread_hosts.has(host_id)
 
 
 # Tween every attachment of host_id toward its slot behind host_target
@@ -1441,23 +1554,71 @@ func _move_attachments_with_host(host_id: String, host_target: Vector2) -> void:
 	if not host_cn:
 		return
 	var atts := _attachments_of(host_id)
-	for i in atts.size():
+	var spread := _is_spread(host_id)
+	var n := atts.size()
+	for i in n:
 		var node := card_nodes.get(atts[i]) as CardNode
 		if not node:
 			continue
+		# Nearer the host draws in front, so each attachment's exposed strip is
+		# the part beyond the card ahead of it (and the whole fan sits above the
+		# neighbouring rows, which a spread stack reaches into).
+		node.z_index = n - i
 		_kill_pos_tween(atts[i])
 		var tween := create_tween()
 		tween.set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
 		tween.tween_property(node, "global_position",
-			_attachment_target_pos(host_cn, host_target, i, node), GameTiming.anim(0.2))
+			_attachment_target_pos(host_cn, host_target, i, node, spread),
+			GameTiming.anim(0.6))
 		_pos_tweens[atts[i]] = tween
 
 
-# A host with attachments draws above them (z 1); a bare card sits at z 0.
+# Re-run the layout for one host in place (its own position is unchanged) —
+# used when only the spread state changed.
+func relayout_attachments(host_id: String) -> void:
+	var host_cn := card_nodes.get(host_id) as CardNode
+	if host_cn:
+		_move_attachments_with_host(host_id, host_cn.global_position)
+
+
+# The player's own Spread/Stack toggle (InputRouter.spread_hosts).
+func set_attachment_spread(host_id: String, spread: bool) -> void:
+	if spread:
+		_spread_hosts[host_id] = true
+	else:
+		_spread_hosts.erase(host_id)
+	relayout_attachments(host_id)
+
+
+# Hosts auto-spread for the current targeting flow; [] collapses them all.
+# Only the hosts whose state actually changed are relaid out, so this is safe
+# to call from refresh_highlights (which fires on every click).
+func set_auto_spread_hosts(host_ids: Array) -> void:
+	var wanted: Dictionary = {}
+	for id in host_ids:
+		wanted[id] = true
+	var changed: Array = []
+	for id in _auto_spread_hosts:
+		if not wanted.has(id):
+			changed.append(id)
+	for id in wanted:
+		if not _auto_spread_hosts.has(id):
+			changed.append(id)
+	if changed.is_empty():
+		return
+	_auto_spread_hosts = wanted
+	for id in changed:
+		relayout_attachments(id)
+
+
+# A host with attachments draws above all of them; a bare card sits at z 0.
+# The attachments' own z is set in _move_attachments_with_host, which runs
+# whenever the fan is (re)laid out.
 func _update_host_z(host_id: String) -> void:
 	var host_cn := card_nodes.get(host_id) as CardNode
 	if host_cn:
-		host_cn.z_index = 1 if not _attachments_of(host_id).is_empty() else 0
+		var n := _attachments_of(host_id).size()
+		host_cn.z_index = n + 1 if n > 0 else 0
 
 
 func _kill_pos_tween(card_id: String) -> void:
@@ -1551,7 +1712,9 @@ func reconcile_from_state(state, force := false) -> void:
 				if not _has_live_pos_tween(card.attached_to):
 					var idx := _attachments_of(card.attached_to).find(card_id)
 					cn.global_position = _attachment_target_pos(
-						host_cn, host_cn.global_position, max(idx, 0), cn)
+						host_cn, host_cn.global_position, max(idx, 0), cn,
+						_is_spread(card.attached_to))
+					cn.z_index = _attachments_of(card.attached_to).size() - max(idx, 0)
 			continue
 		cn.is_attachment = false
 		_update_sick_badge(cn, card, _stack_db, state)
@@ -1782,6 +1945,14 @@ func init_hero_bar(player_id: String, card_id: String, max_hp: int) -> void:
 	_update_hero_bar(player_id, card_id, max_hp, max_hp)
 
 
+# Public refresh for a bar whose MAX changed with no hp_changed event of its
+# own — a health aura arriving or leaving (Heart of the Wild, Last Stand,
+# Power Word: Fortitude). The scene calls this after every event, beside
+# _refresh_atk_badges, since such an aura moves the ceiling silently.
+func refresh_hero_bar(player_id: String, card_id: String, new_hp: int, max_hp: int) -> void:
+	_update_hero_bar(player_id, card_id, new_hp, max_hp)
+
+
 func _update_hero_bar(player_id: String, card_id: String, new_hp: int, max_hp: int) -> void:
 	_ensure_hero_bar(player_id)
 	var bar: Dictionary = _hero_bars[player_id]
@@ -1935,7 +2106,7 @@ func _show_float_number(card_id: String, text: String, color: Color) -> void:
 	get_tree().root.add_child(label)
 	_float_labels.append(label)
 
-	var dur := GameTiming.anim(0.9)
+	var dur := GameTiming.anim(2.7)
 	var tween := label.create_tween()
 	tween.tween_property(label, "global_position",
 			origin + Vector2(0, -60).rotated(deg_to_rad(view_rotation_degrees)), dur)

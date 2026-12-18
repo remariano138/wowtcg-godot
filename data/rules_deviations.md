@@ -405,10 +405,12 @@ framework replaced. Note the strike points (602.1/602.3) and the protect point
 words, "none of this uses the chain".
 
 **Still resolved outside the chain:** the "you may pay COST" attack points
-(Windseer Tarus, Windfury Totem) and the optional targeted attack-exhaust points
-(Chops / Voss Treebender / Gartok Skullsplitter). These are genuine triggered
-effects and belong on the chain too, but each carries a direct-call choice with
-its own UI and AI flow — see their own entries above and below.
+(Windseer Tarus, Windfury Totem). These are genuine triggered effects and belong
+on the chain too, but each carries a direct-call PAYMENT choice with its own UI
+and AI flow — see their own entries above and below. (The optional TARGETED
+attack-exhaust triggers — Chops / Voss Treebender / Gartok Skullsplitter — were
+listed here too until they moved onto this framework; see "RESOLVED —
+Attack-exhaust triggers are on the chain".)
 
 ---
 
@@ -554,31 +556,55 @@ heuristic would mostly throw away its own board. Declining is always legal
 
 ---
 
-## Attack-exhaust triggers — resolved immediately, not on the chain
+## RESOLVED — Attack-exhaust triggers are on the chain
 
 **Cards:** Chops (`dark_portal_32`), Voss Treebender (`azeroth_266`) — "When
 [this] attacks, you may exhaust target hero or ally", recipe flag
 `on_attack_exhaust_target`; Gartok Skullsplitter (`azeroth_238`) — "When Gartok
 Skullsplitter attacks, you may exhaust target armor", recipe flag
-`on_attack_exhaust_armor`. Only the target pool differs; both open the same
-point and this deviation covers both.
+`on_attack_exhaust_armor`.
 
-**Deviation:** by the rules this is a triggered effect (703/708) that should
-be ADDED TO THE CHAIN as the attack window opens (602.1) — targeted at
-announce, respondable, resolvable after responses. The engine instead resolves
-it as a direct-call choice point (`pending_attack_exhaust_*`,
-`choose_attack_exhaust`) at combat-step start, after the strike /
-ready-on-attack points and BEFORE the attack window opens — the same
-immediate-resolution pattern as Windseer Tarus. The opponent cannot respond
-to the trigger itself (they still get the full attack window afterward).
+**Was:** a direct-call choice point (`pending_attack_exhaust_*`,
+`choose_attack_exhaust`) resolved at combat-step start, before the attack window
+opened — so the opponent could not respond to the trigger at all, and killing the
+source in response was impossible because there was no window to do it in. The
+entry justified that with "the engine has no generic chain-based triggered-effect
+machinery yet", which stopped being true when the **Combat-step triggered
+effects** framework landed with Grunt Baranka.
 
-**Why:** the engine has no generic chain-based triggered-effect machinery yet;
-every triggered choice (strike, Windseer, Whelp Armor, totems) uses direct-call
-points. The gameplay-relevant timing is preserved exactly: the exhaust lands
-before the protect point (602.2), so exhausting a ready Protector denies the
-protect, and exhausting the proposed defender does NOT cancel the combat
-(601.3 already passed). Enforcement site: `_open_attack_exhaust_point` /
-`choose_attack_exhaust` in `game_logic/stack_resolver.gd`.
+**Now:** all three are ordinary `COMBAT_TRIGGERS` entries (`moment: "attack"`,
+`scope: "self"`), announced onto the chain by `advance_combat_triggers` as the
+attack window opens and resolved in `_resolve_combat_trigger` — respondable and
+707.3-correct, which is the whole gain: **killing Voss in the response window no
+longer stops the exhaust.**
+
+What it cost was the two things no combat trigger had needed before, and both are
+**generic**, so a future targeted or optional combat trigger is a registry entry
+plus a `match` arm:
+
+- **`target`** — the POOL the trigger announces from (`"character"` / `"armor"`).
+  It opens the SHARED trigger-target choice point (`pending_trigger_target_player`
+  + `pending_trigger_kind = "combat"`), which is what let it reuse the turn-start
+  queue's entire UI and AI flow. `pending_trigger_target_kind` is the pool
+  selector (the old `pending_attack_exhaust_kind`, generalised), read by the one
+  `get_active_trigger_targets`, so the router, its click handler and the AI ask
+  for "the legal targets" without knowing which queue or trigger opened the point.
+- **`optional`** — "you MAY exhaust …", answered by `decline_trigger_target`.
+  Every other targeted trigger is mandatory, so declining is refused for them and
+  `InputRouter.targeting_is_mandatory` reads the flag rather than the action type.
+
+**The gameplay timing is unchanged**, which is why this was safe: the link
+resolves INSIDE the attack window, still before the protect point (602.2), so
+exhausting a ready Protector denies the protect exactly as it did — and
+exhausting the proposed DEFENDER still does not stop the combat (601.3 has
+passed; exhaustion is not a remove-from-combat effect). An optional trigger with
+an EMPTY pool still opens no point at all, but now by the general rule rather
+than a special case: 707.1d / 708.2 drop a targeted trigger with no legal target,
+so there is never a point offering nothing but "decline".
+
+**Still deviating, and still listed below:** the "you may pay COST" attack points
+(Windseer Tarus, Windfury Totem). Those are triggered effects too, but each
+carries a direct-call PAYMENT choice rather than a target.
 
 ---
 
@@ -668,9 +694,10 @@ screen, this one is PROMPTED for a human controller even when they are the
 off-screen player — the router is pointed at the controller for the pick. This
 is safe because the choice is fully board-public (no hidden hand information).
 
-**Why:** the engine has no generic chain-based triggered-effect machinery yet;
-every triggered choice (strike, totems, Whelp Armor, attack-exhaust) uses
-direct-call points. Enforcement site: `_fire_on_destroyed` (`destroy_target`
+**Why:** a death trigger fires from the middle of a destruction rather than at a
+priority point, so there is no PPP to add it in; every triggered choice the
+framework does not cover (strike, Whelp Armor, the pay-to-ready attack points)
+uses direct-call points. Enforcement site: `_fire_on_destroyed` (`destroy_target`
 branch) / `_open_next_death_trigger` / `choose_death_target` in
 `game_logic/stack_resolver.gd`.
 

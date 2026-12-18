@@ -511,14 +511,9 @@ static func upkeep_paid(player_id: String, card_id: String, cost: int) -> GameEv
 static func upkeep_declined(player_id: String, card_id: String) -> GameEvent:
 	return make("upkeep_declined", {"player": player_id, "card_id": card_id})
 
-# Chops / Voss Treebender: attack-exhaust point opened (attacker's controller MAY
-# exhaust target hero or ally), and resolved (target_id == "" = declined).
-static func attack_exhaust_opened(player_id: String, source_id: String) -> GameEvent:
-	return make("attack_exhaust_opened", {
-		"player":    player_id,
-		"source_id": source_id,
-	})
-
+# Chops / Voss Treebender / Gartok Skullsplitter: an attack-exhaust trigger's
+# link resolved. The point it was announced at is the SHARED trigger-target
+# choice (trigger_target_required), so there is no opened event of its own.
 static func attack_exhaust_resolved(player_id: String, source_id: String,
 		target_id: String) -> GameEvent:
 	return make("attack_exhaust_resolved", {

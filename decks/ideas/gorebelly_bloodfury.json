@@ -1,0 +1,176 @@
+{
+  "deck_id": "gorebelly_bloodfury",
+  "display_name": "Gorebelly_Bloodfury",
+  "hero_card_def_id": "azeroth_9",
+  "card_entries": [
+    {
+      "card_def_id": "azeroth_343",
+      "count": 1,
+      "_card_name": "Counterattack!"
+    },
+    {
+      "card_def_id": "dark_portal_303",
+      "count": 4,
+      "_card_name": "Lazy Peons"
+    },
+    {
+      "card_def_id": "outland_237",
+      "count": 2,
+      "_card_name": "Kodo Roundup"
+    },
+    {
+      "card_def_id": "azeroth_348",
+      "count": 1,
+      "_card_name": "Big Game Hunter"
+    },
+    {
+      "card_def_id": "dark_portal_302",
+      "count": 2,
+      "_card_name": "Hidden Enemies"
+    },
+    {
+      "card_def_id": "azeroth_358",
+      "count": 2,
+      "_card_name": "Sunken Treasure"
+    },
+    {
+      "card_def_id": "azeroth_350",
+      "count": 2,
+      "_card_name": "Chasing A-Me 01"
+    },
+    {
+      "card_def_id": "azeroth_352",
+      "count": 1,
+      "_card_name": "In Dreams"
+    },
+    {
+      "card_def_id": "azeroth_339",
+      "count": 1,
+      "_card_name": "Wraith Scythe"
+    },
+    {
+      "card_def_id": "azeroth_336",
+      "count": 2,
+      "_card_name": "Thrash Blade"
+    },
+    {
+      "card_def_id": "dark_portal_286",
+      "count": 2,
+      "_card_name": "Viking Warhammer"
+    },
+    {
+      "card_def_id": "azeroth_312",
+      "count": 1,
+      "_card_name": "Annihilator"
+    },
+    {
+      "card_def_id": "azeroth_326",
+      "count": 1,
+      "_card_name": "Heartseeker"
+    },
+    {
+      "card_def_id": "azeroth_286",
+      "count": 1,
+      "_card_name": "Edgemaster's Handguards"
+    },
+    {
+      "card_def_id": "dark_portal_115",
+      "count": 2,
+      "_card_name": "Anger Management"
+    },
+    {
+      "card_def_id": "dark_portal_241",
+      "count": 1,
+      "_card_name": "Warmaster Hork"
+    },
+    {
+      "card_def_id": "azeroth_257",
+      "count": 2,
+      "_card_name": "Rak Skyfury"
+    },
+    {
+      "card_def_id": "azeroth_137",
+      "count": 1,
+      "_card_name": "Charge"
+    },
+    {
+      "card_def_id": "dark_portal_127",
+      "count": 1,
+      "_card_name": "Dual Wield"
+    },
+    {
+      "card_def_id": "dark_portal_135",
+      "count": 2,
+      "_card_name": "Blood Fury"
+    },
+    {
+      "card_def_id": "azeroth_146",
+      "count": 4,
+      "_card_name": "Rend"
+    },
+    {
+      "card_def_id": "dark_portal_121",
+      "count": 4,
+      "_card_name": "Intercept"
+    },
+    {
+      "card_def_id": "azeroth_240",
+      "count": 4,
+      "_card_name": "Guardian Steelhorn"
+    },
+    {
+      "card_def_id": "dark_portal_212",
+      "count": 4,
+      "_card_name": "Grunt Baranka"
+    },
+    {
+      "card_def_id": "azeroth_156",
+      "count": 2,
+      "_card_name": "Burn Away"
+    },
+    {
+      "card_def_id": "dark_portal_224",
+      "count": 2,
+      "_card_name": "Morik"
+    },
+    {
+      "card_def_id": "azeroth_135",
+      "count": 2,
+      "_card_name": "Battle Shout"
+    },
+    {
+      "card_def_id": "dark_portal_213",
+      "count": 4,
+      "_card_name": "Guardian Steppestrider"
+    },
+    {
+      "card_def_id": "dark_portal_210",
+      "count": 1,
+      "_card_name": "Ghank"
+    },
+    {
+      "card_def_id": "dark_portal_227",
+      "count": 1,
+      "_card_name": "Outrider Zarg"
+    }
+  ],
+  "side_entries": [
+    {
+      "card_def_id": "azeroth_312",
+      "count": 3,
+      "_card_name": "Annihilator"
+    },
+    {
+      "card_def_id": "azeroth_334",
+      "count": 2,
+      "_card_name": "The Shatterer"
+    }
+  ],
+  "recommended_ai_id": "ai_generic",
+  "strategy": "Orc berserker supported by Tauren Guardians.",
+  "source": "ideas",
+  "metadata": {
+
+  },
+  "_hero_name": "Gorebelly"
+}

@@ -4,9 +4,29 @@
   "hero_card_def_id": "azeroth_6",
   "card_entries": [
     {
-      "card_def_id": "azeroth_361",
-      "count": 4,
-      "_card_name": "Zapped Giants"
+      "card_def_id": "azeroth_341",
+      "count": 1,
+      "_card_name": "Dragonkin Menace"
+    },
+    {
+      "card_def_id": "azeroth_342",
+      "count": 1,
+      "_card_name": "The Missing Diplomat"
+    },
+    {
+      "card_def_id": "azeroth_354",
+      "count": 2,
+      "_card_name": "It's a Secret to Everybody"
+    },
+    {
+      "card_def_id": "azeroth_351",
+      "count": 1,
+      "_card_name": "A Donation of Wool"
+    },
+    {
+      "card_def_id": "azeroth_349",
+      "count": 2,
+      "_card_name": "Blueleaf Tubers"
     },
     {
       "card_def_id": "dark_portal_289",
@@ -15,18 +35,53 @@
     },
     {
       "card_def_id": "azeroth_350",
-      "count": 4,
+      "count": 3,
       "_card_name": "Chasing A-Me 01"
     },
     {
-      "card_def_id": "azeroth_349",
+      "card_def_id": "azeroth_360",
       "count": 2,
-      "_card_name": "Blueleaf Tubers"
+      "_card_name": "Your Fortune Awaits You"
     },
     {
-      "card_def_id": "azeroth_342",
+      "card_def_id": "azeroth_322",
       "count": 1,
-      "_card_name": "The Missing Diplomat"
+      "_card_name": "Gift of the Elven Magi"
+    },
+    {
+      "card_def_id": "azeroth_332",
+      "count": 1,
+      "_card_name": "Rod of the Ogre Magi"
+    },
+    {
+      "card_def_id": "azeroth_28",
+      "count": 1,
+      "_card_name": "Nature's Swiftness"
+    },
+    {
+      "card_def_id": "dark_portal_168",
+      "count": 1,
+      "_card_name": "Ilandre Moonspear"
+    },
+    {
+      "card_def_id": "azeroth_23",
+      "count": 2,
+      "_card_name": "Innervate"
+    },
+    {
+      "card_def_id": "azeroth_19",
+      "count": 1,
+      "_card_name": "Circle of Life"
+    },
+    {
+      "card_def_id": "azeroth_30",
+      "count": 3,
+      "_card_name": "Primal Mending"
+    },
+    {
+      "card_def_id": "dark_portal_131",
+      "count": 1,
+      "_card_name": "Shadowmeld"
     },
     {
       "card_def_id": "azeroth_222",
@@ -35,48 +90,8 @@
     },
     {
       "card_def_id": "azeroth_197",
-      "count": 4,
+      "count": 3,
       "_card_name": "Latro Abiectus"
-    },
-    {
-      "card_def_id": "azeroth_221",
-      "count": 4,
-      "_card_name": "Tristan Rapidstrike"
-    },
-    {
-      "card_def_id": "dark_portal_197",
-      "count": 1,
-      "_card_name": "Wisp"
-    },
-    {
-      "card_def_id": "azeroth_216",
-      "count": 1,
-      "_card_name": "Seva Shadowdancer"
-    },
-    {
-      "card_def_id": "dark_portal_131",
-      "count": 1,
-      "_card_name": "Shadowmeld"
-    },
-    {
-      "card_def_id": "dark_portal_168",
-      "count": 1,
-      "_card_name": "Ilandre Moonspear"
-    },
-    {
-      "card_def_id": "dark_portal_173",
-      "count": 4,
-      "_card_name": "Kavai the Wanderer"
-    },
-    {
-      "card_def_id": "azeroth_194",
-      "count": 1,
-      "_card_name": "Lady Courtney Noel"
-    },
-    {
-      "card_def_id": "dark_portal_194",
-      "count": 4,
-      "_card_name": "Vestia Abiectus"
     },
     {
       "card_def_id": "azeroth_24",
@@ -84,19 +99,14 @@
       "_card_name": "Mark of the Wild"
     },
     {
-      "card_def_id": "azeroth_28",
-      "count": 1,
-      "_card_name": "Nature's Swiftness"
+      "card_def_id": "dark_portal_154",
+      "count": 3,
+      "_card_name": "Avanthera"
     },
     {
-      "card_def_id": "azeroth_189",
-      "count": 1,
-      "_card_name": "Kailis Truearc"
-    },
-    {
-      "card_def_id": "azeroth_19",
-      "count": 1,
-      "_card_name": "Circle of Life"
+      "card_def_id": "dark_portal_194",
+      "count": 3,
+      "_card_name": "Vestia Abiectus"
     },
     {
       "card_def_id": "azeroth_27",
@@ -104,28 +114,48 @@
       "_card_name": "Natural Selection"
     },
     {
-      "card_def_id": "azeroth_23",
-      "count": 1,
-      "_card_name": "Innervate"
+      "card_def_id": "azeroth_221",
+      "count": 4,
+      "_card_name": "Tristan Rapidstrike"
     },
     {
-      "card_def_id": "azeroth_30",
-      "count": 3,
-      "_card_name": "Primal Mending"
+      "card_def_id": "dark_portal_173",
+      "count": 4,
+      "_card_name": "Kavai the Wanderer"
     },
     {
       "card_def_id": "dark_portal_156",
       "count": 4,
       "_card_name": "Bretander of the Claw"
-    },
+    }
+  ],
+  "side_entries": [
     {
-      "card_def_id": "azeroth_210",
-      "count": 1,
-      "_card_name": "Nerra Lifeboon"
+      "card_def_id": "azeroth_209",
+      "count": 4,
+      "_card_name": "Moira Darkheart"
+    }
+  ],
+  "variations": [
+    {
+      "name": "Moira Disarms",
+      "description": "Skipping ability removal for faster disarm",
+      "out": [
+        {
+          "card_def_id": "dark_portal_173",
+          "count": 4
+        }
+      ],
+      "in": [
+        {
+          "card_def_id": "azeroth_209",
+          "count": 4
+        }
+      ]
     }
   ],
   "recommended_ai_id": "ai_generic",
-  "strategy": "Guide powerful allies to a swift victory",
+  "strategy": "Support versatile Night Elves with heals and spells until Circle of Life can be cast.",
   "source": "battle_ready",
   "metadata": {
     "author": "playtest",

@@ -76,6 +76,13 @@ signal scream_bounce_mode_started(candidate_ids: Array)
 signal scream_bounce_mode_ended()
 signal quest_facedown_mode_started(candidate_ids: Array)
 signal quest_facedown_mode_ended()
+# A UI-only "are you sure?" for a play that is LEGAL but whose usefulness
+# depends on a timing point that has already passed this combat. The UI shows a
+# confirm popup and must then call confirm_timing_warning() or
+# cancel_timing_warning(). Nothing has been submitted when this fires.
+# Catalogue: data/ui_timing_warnings.md
+signal timing_warning_requested(source_id: String, text: String)
+
 # Emitted when a power requires the player to select a numeric X value before targeting.
 # hero_id: the hero whose power is being used. max_x: maximum selectable value (hero HP - 1).
 signal x_select_requested(hero_id: String, max_x: int)
@@ -108,6 +115,12 @@ signal graveyard_play_requested(candidate_ids: Array)
 # Emitted when a card's muted flag flips (context-menu Mute/Unmute) so the
 # renderer can show/hide the 🔇 badge.
 signal card_mute_changed(instance_id: String, muted: bool)
+
+# Attachment spread (view-only — see `spread_hosts`). The first is the player's
+# own Spread/Stack toggle; the second is the auto-spread set recomputed on every
+# refresh_highlights, which the renderer diffs.
+signal attachment_spread_changed(host_id: String, spread: bool)
+signal attachment_auto_spread_updated(host_ids: Array)
 # A play that is perfectly LEGAL but provably does NOTHING right now (Point
 # Blank cast while our hero isn't defending — 707.1 never asks whether an
 # effect will accomplish anything, so the announcement stands and the link
@@ -226,6 +239,18 @@ var _highlight_color: Color = Color(0.2, 1.0, 0.3)
 # speed (e.g. an always-completable quest) removes the constant "Skip" clicks.
 # Session-level UI state, shared by both hotseat seats; cleared on a new game.
 var muted_ids: Dictionary = {}
+
+# ── Attachment spread (view-only) ─────────────────────────────────────────────
+# host instance_id -> true while the player has asked for that host's
+# attachments to be fanned out instead of stacked. PURE UI STATE: the renderer
+# owns the layout (BoardRenderer._spread_hosts / ATTACH_SPREAD geometry) and
+# nothing in game_logic/ can see it — `attached` is a real zone, but WHERE the
+# node sits is not a rules question. It lives here rather than in the renderer
+# because this is where the context menu is built and needs the current state
+# for its label. Session-level, shared by both hotseat seats, cleared on a new
+# game (fresh instance ids). Pruned by refresh_highlights once a host is down to
+# fewer than two attachments, so a stale entry can't linger.
+var spread_hosts: Dictionary = {}
 
 
 func setup(p_state: GameState, p_db, p_player: String) -> void:
@@ -1390,13 +1415,6 @@ func _handle_quest_facedown_click(instance_id: String) -> void:
 	quest_flow_resolved.emit()
 
 
-# Convenience wrapper for the attack-exhaust trigger (Chops / Voss Treebender):
-# "When [this] attacks, you may exhaust target hero or ally." Optional — Esc
-# cancels, which the scene resolves as a decline.
-func start_attack_exhaust_targeting(card_id: String) -> void:
-	start_targeting(card_id, "choose_attack_exhaust", "", 0)
-
-
 func targeting_action_type() -> String:
 	return _targeting_action_type
 
@@ -1407,7 +1425,12 @@ func targeting_action_type() -> String:
 # offering a cancel that doesn't exist.
 func targeting_is_mandatory() -> bool:
 	match _targeting_action_type:
-		"choose_trigger_target", "choose_death_target", "choose_quest_ally_grant":
+		"choose_trigger_target":
+			# Every turn-start and play trigger is mandatory; a combat trigger may
+			# be optional ("you MAY exhaust target hero or ally" — Chops / Voss /
+			# Gartok), and then Esc declines it.
+			return state == null or not state.pending_trigger_optional
+		"choose_death_target", "choose_quest_ally_grant":
 			return true
 		"choose_enter_play_target":
 			# Optional enter-play triggers (Ghank, Karkas, Sister Rot, Bhenn) can
@@ -1415,6 +1438,17 @@ func targeting_is_mandatory() -> bool:
 			return state != null and not state.pending_enter_play_effect.is_empty() \
 				and not state.pending_enter_play_effect.get("optional", false)
 	return false
+
+
+# Hard abort — the game ENDED while a cursor was up (a damage effect killed a
+# hero mid-targeting). Nothing further can ever be announced, so every in-flight
+# pick is dropped WITHOUT running any flow's continuation: plain
+# cancel_targeting() would treat a multi-modal cast as "this mode declined" and
+# open the next prompt, which then floats over the game-over dialog.
+func abort_targeting() -> void:
+	_reset_multi_modal()
+	multi_modal_prompt_closed.emit()
+	cancel_targeting()
 
 
 # Abort targeting — called by Escape key or scene logic.
@@ -1819,7 +1853,6 @@ func _handle_targeting_click(instance_id: String) -> void:
 		"choose_quest_ally_grant":     _handle_quest_ally_grant_targeting_click(instance_id)
 		"choose_quest_ready":        _handle_quest_ready_targeting_click(instance_id)
 		"choose_weapon_ready":       _handle_weapon_ready_targeting_click(instance_id)
-		"choose_attack_exhaust":     _handle_attack_exhaust_targeting_click(instance_id)
 		"play_instant":              _handle_instant_targeting_click(instance_id)
 		"play_ability":              _handle_ability_targeting_click(instance_id)
 		"use_ally_power":            _handle_ally_power_targeting_click(instance_id)
@@ -1864,8 +1897,7 @@ func _handle_trigger_targeting_click(instance_id: String) -> void:
 	# mandatory direct-call point; choose_trigger_target then puts the trigger on the
 	# chain and opens a priority window (the emitted action_proposed drives the
 	# scene's _drain_passes) before the damage resolves (rule 501.1a / 410).
-	if instance_id in StackResolver.get_turn_start_trigger_targets(state, db,
-			state.pending_trigger_target_player):
+	if instance_id in StackResolver.get_active_trigger_targets(state, db):
 		var events := StackResolver.choose_trigger_target(state, instance_id, db)
 		cancel_targeting()
 		EventBus.emit_events(events)
@@ -1914,16 +1946,6 @@ func _handle_weapon_ready_targeting_click(instance_id: String) -> void:
 		quest_flow_resolved.emit()
 
 
-func _handle_attack_exhaust_targeting_click(instance_id: String) -> void:
-	# Chops / Voss Treebender attack-exhaust trigger. Optional, direct-call
-	# resolution (no chain) — like the ready-on-attack point. Resolving opens
-	# the held attack window, whose scene handler drains passes.
-	if instance_id in StackResolver.get_attack_exhaust_targets(state, db):
-		var events := StackResolver.choose_attack_exhaust(state, instance_id, db)
-		cancel_targeting()
-		EventBus.emit_events(events)
-
-
 func _handle_ability_targeting_click(instance_id: String) -> void:
 	# Chain Lightning: up to 3 targets, one click per wave — see
 	# _handle_chain_lightning_click / _submit_chain_lightning below.
@@ -1970,7 +1992,8 @@ func _is_multi_target(card_id: String) -> bool:
 		return false
 	return StackResolver._has_effect_flag_prefix(def, "chain_lightning") \
 		or StackResolver._has_effect_flag_prefix(def, "multi_shot") \
-		or StackResolver.is_cleave_def(def)
+		or StackResolver.is_cleave_def(def) \
+		or StackResolver.is_two_target_weapon_damage_def(def)
 
 
 # The slot cap for a multi-target card — 3 for Chain Lightning / Multi-Shot,
@@ -1982,7 +2005,8 @@ func _multi_target_max(card_id: String) -> int:
 		return 3
 	var card := state.get_card(card_id)
 	var def := db.get_def(card.card_def_id) as CardDef if card else null
-	return 2 if def and StackResolver.is_cleave_def(def) else 3
+	return 2 if def and (StackResolver.is_cleave_def(def) \
+			or StackResolver.is_two_target_weapon_damage_def(def)) else 3
 
 
 func _chain_lightning_params(extra_target_id: String = "") -> Dictionary:
@@ -2645,10 +2669,15 @@ func get_playable_card_ids() -> Array:
 			discard_ids.append(card.instance_id)
 		return discard_ids
 
-	if state.priority_player != local_player:
-		return []
-
-	# Targeting mode: highlight valid targets.
+	# Targeting mode: highlight valid targets. Checked BEFORE the priority gate
+	# below: several targeting flows are direct-call choice points that HARD-BLOCK
+	# priority while they are open (Najan's / Sister Rot's enter-play destroy, the
+	# trigger / death / quest points), so priority_player is not the deciding
+	# player — and returning [] there left the pool unhighlighted. Nothing is
+	# lost by it: every branch validates through can_submit or its own engine
+	# pool. The symptom was an ATTACHMENT (CardNode only accepts a click on one
+	# while it is highlighted, so clicks fall through to the host) being
+	# impossible to pick as a target.
 	if _targeting_source != "":
 		match _targeting_action_type:
 			"propose_combat":
@@ -2660,8 +2689,7 @@ func get_playable_card_ids() -> Array:
 			"choose_enter_play_target":
 				return _get_enter_play_targets(_targeting_source)
 			"choose_trigger_target":
-				return StackResolver.get_turn_start_trigger_targets(state, db,
-					state.pending_trigger_target_player)
+				return StackResolver.get_active_trigger_targets(state, db)
 			"choose_death_target":
 				return StackResolver.get_active_death_target_targets(state, db)
 			"choose_quest_ally_grant":
@@ -2671,14 +2699,15 @@ func get_playable_card_ids() -> Array:
 			"choose_weapon_ready":
 				return StackResolver.get_weapon_ready_candidates(
 					state, state.pending_weapon_ready_player, db)
-			"choose_attack_exhaust":
-				return StackResolver.get_attack_exhaust_targets(state, db)
 			"play_instant":
 				return _get_instant_targets(_targeting_source)
 			"play_ability":
 				return _get_ability_targets(_targeting_source)
 			"use_ally_power":
 				return _get_ally_power_targets(_targeting_source)
+		return []
+
+	if state.priority_player != local_player:
 		return []
 
 	var result: Array = []
@@ -2829,10 +2858,60 @@ func get_conditional_quest_ids() -> Array:
 
 
 func refresh_highlights() -> void:
-	highlights_updated.emit(get_playable_card_ids(), _highlight_color)
+	var playable := get_playable_card_ids()
+	highlights_updated.emit(playable, _highlight_color)
 	conditional_highlights_updated.emit(get_conditional_quest_ids())
 	# Last, so it paints over the two passes above.
 	selected_highlights_updated.emit(get_selected_target_ids())
+	_refresh_attachment_spread(playable)
+
+
+# Auto-spread (view-only): while a targeting flow has two or more of ONE host's
+# attachments in its legal-target set, fan that host's stack out so each is
+# clickable, and collapse it again when the flow ends. During targeting
+# get_playable_card_ids returns the legal TARGETS, which is exactly the set to
+# read; outside targeting it returns playable cards, none of which is in the
+# `attached` zone, so the set is naturally empty and the fan collapses with no
+# explicit "targeting ended" hook.
+#
+# Also prunes `spread_hosts` (the manual toggle) of hosts that no longer have
+# two attachments to spread — an attachment destroyed with its host (400.5) or
+# answered on its own would otherwise leave a stale flag behind.
+func _refresh_attachment_spread(target_ids: Array) -> void:
+	if not state:
+		return
+	var counts: Dictionary = {}
+	for id in target_ids:
+		var card = state.get_card(id)
+		if card == null or card.zone_id != "attached" or card.attached_to == "":
+			continue
+		counts[card.attached_to] = int(counts.get(card.attached_to, 0)) + 1
+	var auto_hosts: Array = []
+	for host_id in counts:
+		if int(counts[host_id]) >= 2:
+			auto_hosts.append(host_id)
+	attachment_auto_spread_updated.emit(auto_hosts)
+
+	for host_id in spread_hosts.keys():
+		if attachment_count(host_id) < 2:
+			spread_hosts.erase(host_id)
+			attachment_spread_changed.emit(host_id, false)
+
+
+# How many cards are attached to this one right now (rule 400.5 guarantees each
+# is in play, since an attachment dies with its host).
+func attachment_count(host_id: String) -> int:
+	if not state:
+		return 0
+	var card = state.get_card(host_id)
+	if card == null:
+		return 0
+	var n := 0
+	for att_id in card.attachments:
+		var att = state.get_card(att_id)
+		if att != null and att.zone_id == "attached":
+			n += 1
+	return n
 
 
 # Everything the player has already picked in the announcement currently being
@@ -3226,7 +3305,13 @@ func get_context_actions(instance_id: String) -> Array:
 			"enabled": true})
 		return gy_entries
 
+	# Attachment spread/stack is pure view state, so it is offered on EITHER
+	# player's host — their board is where a destroy-ability target usually
+	# sits. This sits ahead of the controller check for that reason, and is the
+	# only entry an opposing card ever gets.
 	if card.controller != local_player:
+		if attachment_count(instance_id) >= 2:
+			return [_attachment_spread_entry(instance_id)]
 		return []
 	# Effective def (700.3): a card whose text box has been blanked offers no
 	# "Activate Power" entry, matching what the engine will accept.
@@ -3369,6 +3454,8 @@ func get_context_actions(instance_id: String) -> Array:
 							{"hero_id": instance_id}),
 						"enabled": can_power})
 
+			if attachment_count(instance_id) >= 2:
+				char_actions.append(_attachment_spread_entry(instance_id))
 			char_actions.append(_mute_entry(instance_id))
 			return char_actions
 
@@ -3408,6 +3495,19 @@ func get_context_actions(instance_id: String) -> Array:
 	return result
 
 
+# Context-menu Spread/Stack attachments toggle — see `spread_hosts`. Offered
+# only on a host with TWO OR MORE attachments: one attachment already shows a
+# clickable strip, so there is nothing to spread and the entry would be noise.
+# Always enabled (pure UI state).
+func _attachment_spread_entry(instance_id: String) -> Dictionary:
+	var label := "Stack attachments" if spread_hosts.has(instance_id) \
+		else "Spread attachments"
+	return {"label": label,
+		"action": PendingAction.make("toggle_attachment_spread", local_player,
+			{"card_id": instance_id}),
+		"enabled": true}
+
+
 # Context-menu Mute/Unmute toggle — see `muted_ids`. Always enabled: muting is
 # pure UI state, legal on any of the local player's cards at any time.
 func _mute_entry(instance_id: String) -> Dictionary:
@@ -3424,6 +3524,14 @@ func handle_context_action(action: PendingAction) -> void:
 	if not state:
 		return
 	match action.action_type:
+		"toggle_attachment_spread":
+			var host_id: String = action.params.get("card_id", "")
+			if spread_hosts.has(host_id):
+				spread_hosts.erase(host_id)
+			else:
+				spread_hosts[host_id] = true
+			attachment_spread_changed.emit(host_id, spread_hosts.has(host_id))
+			return
 		"toggle_mute":
 			var mute_id: String = action.params.get("card_id", "")
 			if muted_ids.has(mute_id):
@@ -3536,6 +3644,14 @@ func handle_context_action(action: PendingAction) -> void:
 			var hero_id: String = action.params.get("hero_id", "")
 			var act := PendingAction.make("activate_power", local_player,
 				{"hero_id": hero_id, "target_id": ""})
+			# UI-only: the power is legal, but its payoff may already be out of
+			# reach this combat. Ask once; nothing is submitted until the answer
+			# comes back. See data/ui_timing_warnings.md.
+			var warn := timing_warning_for(hero_id)
+			if warn != "":
+				_pending_timing_action = act
+				timing_warning_requested.emit(hero_id, warn)
+				return
 			var direct_power_events := StackResolver.submit_action(state, act, db)
 			if direct_power_events.is_empty():
 				return
@@ -4326,7 +4442,7 @@ func _card_dmg_type(card_id: String) -> String:
 		var key := entry.strip_edges().split(":")[0].strip_edges()
 		match key:
 			"destroy_target", "destroy_exhausted_ally", "destroy_targets_per_cost_removed": return "destroy"
-			"deal_damage_to_target", "deal_damage_and_heal", "attach_deal_damage", 					"deal_damage_weapon_atk", "cleave_weapon_atk":
+			"deal_damage_to_target", "deal_damage_and_heal", "attach_deal_damage", 					"deal_damage_weapon_atk", "cleave_weapon_atk", "two_target_damage_if_weapon":
 				var parts := entry.strip_edges().split(":")
 				if parts.size() > 2: return parts[2].to_lower()
 			"chain_lightning":
@@ -4362,6 +4478,8 @@ func _chain_lightning_amount_for(card_id: String, picked_count: int) -> int:
 		# Cleave: live weapon read (flat part plus the best Melee weapon's ATK),
 		# same amount to every target — same live-board convention as Mortal
 		# Strike's single-target deal_damage_weapon_atk.
+		if parts[0].strip_edges() == "two_target_damage_if_weapon" and parts.size() > 1:
+			return _preview_dmg(int(parts[1]), _card_dmg_type(card_id), true)
 		if parts[0].strip_edges() == "cleave_weapon_atk":
 			return _preview_dmg(StackResolver.cleave_damage_amount(
 				state, def, local_player, db), _card_dmg_type(card_id), true)
@@ -5049,3 +5167,70 @@ func play_from_graveyard(card_id: String) -> void:
 	EventBus.emit_events(events)
 	_pass_own_proposal(action)
 	refresh_highlights()
+
+
+# ── UI timing warnings ────────────────────────────────────────────────────────
+# Some plays are perfectly LEGAL at a given priority but can no longer do what
+# the player wants, because the point they feed has already passed this combat.
+# The engine must not refuse them (that would be an engine-only restriction the
+# card doesn't print — the For the Horde! deviation), so the convenience half
+# lives here: a confirm popup, and nothing else. Every warning is catalogued in
+# `data/ui_timing_warnings.md`; add a case here AND a row there.
+var _pending_timing_action: PendingAction = null
+
+
+# Has `player`'s strike point (602.1 attacking / 602.3 defending) for the live
+# combat already gone by? Nothing is committed until the proposal resolves, so
+# an empty `combat_attacker` means the question doesn't arise yet.
+func _strike_point_passed_for(player: String) -> bool:
+	if not state or state.combat_attacker == "":
+		return false
+	if state.pending_strike_player == player:
+		return false   # we are standing AT it
+	var atk := state.get_card(state.combat_attacker)
+	if atk and atk.controller == player:
+		# 602.1: the attacker's point resolves before the attack window opens,
+		# so by the time anyone has priority it is behind us.
+		return true
+	var dfn := state.get_card(state.combat_defender) if state.combat_defender != "" else null
+	if dfn and dfn.controller == player:
+		# 602.3: the defender's point sits after the protect point, so it is
+		# still ahead while the attack window or the protect point is open.
+		return not (state.combat_attack_window or state.in_protect_point)
+	return false   # not a combatant — nothing to miss
+
+
+# "" = no warning. `source_id` is the card whose power is about to be used.
+func timing_warning_for(source_id: String) -> String:
+	if not state or not db:
+		return ""
+	var card := state.get_card(source_id)
+	if not card or card.controller != local_player:
+		return ""
+	var def := state.effective_def(source_id, db) as CardDef
+	if not def:
+		return ""
+	# Gorebelly — "melee strike costs N less this turn" buys nothing in a combat
+	# whose strike point has gone by.
+	if "melee_strike_discount" in def.effects and _strike_point_passed_for(local_player):
+		return "Strike point for this combat has passed. Use the hero power anyway?"
+	return ""
+
+
+# Answers to timing_warning_requested. Confirm submits the held action; cancel
+# drops it, and since nothing was ever sent to the engine that costs nothing.
+func confirm_timing_warning() -> void:
+	var act := _pending_timing_action
+	_pending_timing_action = null
+	if act == null or state.priority_player != local_player:
+		return
+	var events := StackResolver.submit_action(state, act, db)
+	if events.is_empty():
+		return
+	EventBus.emit_events(events)
+	_pass_own_proposal(act)
+	refresh_highlights()
+
+
+func cancel_timing_warning() -> void:
+	_pending_timing_action = null

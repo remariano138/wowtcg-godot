@@ -19,6 +19,14 @@ func _ready() -> void:
 	_test_authorize_rejects_illegal_decks()
 	_test_runtime_deck_expansion()
 	_test_roundtrip_serialization()
+	_test_side_deck()
+	_test_side_deck_swap()
+	_test_side_deck_swapper_screen()
+	_test_deck_variations()
+	_test_editor_roundtrip_shipped_decks()
+	_test_editor_save_rename_delete()
+	_test_pet_class_icon()
+	_test_sort_entries()
 	_test_ai_profiles()
 	_test_make_ai_for_deck()
 	_test_tokens_csv_loads()
@@ -68,6 +76,7 @@ func _ready() -> void:
 	_test_wing_clip_recipe()
 	_test_erytheis_recipe()
 	_test_relics_of_wakening_recipe()
+	_test_standards_and_practices_recipe()
 	_test_ghost_wolf_recipe()
 	_test_rockbiter_weapon_recipe()
 	_test_totemic_call_recipe()
@@ -85,6 +94,7 @@ func _ready() -> void:
 	_test_seva_and_heal_source_recipes()
 	_test_nature_of_the_beast_recipe()
 	_test_barman_shanker_recipe()
+	_test_heartseeker_recipe()
 	_test_forbidden_knowledge_recipe()
 	_test_kayleitha_recipe()
 	_test_curse_of_agony_recipe()
@@ -485,6 +495,23 @@ func _test_barman_shanker_recipe() -> void:
 	_check("strike_cost:2" in segs, "...strike cost 2")
 	_check("weapon_atk_vs_exhausted_defender:2" in segs,
 		"...carries weapon_atk_vs_exhausted_defender:2 (the whole card)")
+
+# Heartseeker (azeroth_326) — the whole card is one effects key; a typo leaves a
+# vanilla 1-ATK dagger with nothing to fail on.
+func _test_heartseeker_recipe() -> void:
+	var db := _make_db()
+	var hs := db.get_def("azeroth_326") as CardDef
+	_check(hs != null, "azeroth_326 (Heartseeker) resolves in the database")
+	if hs == null:
+		return
+	_check(hs.card_type == "Equipment", "Heartseeker is Equipment")
+	_check(hs.cost == 2 and hs.printed_atk == 1, "...costs 2, 1 printed ATK")
+	_check(hs.dmg_type == "Melee" and hs.card_subtype == "Dagger", "...a Melee Dagger")
+	var segs := hs.effects.split("|")
+	_check("equipment:melee_weapon:0" in segs, "...melee_weapon slot, DEF 0")
+	_check("strike_cost:1" in segs, "...strike cost 1")
+	_check("weapon_atk_vs_dmg_dealt_defender:2" in segs,
+		"...carries weapon_atk_vs_dmg_dealt_defender:2 (the whole card)")
 
 func _test_healing_wave_recipe() -> void:
 	var db := _make_db()
@@ -1047,9 +1074,11 @@ func _test_mute_when_column() -> void:
 		"azeroth_353":     "opponent_turn_pre_end_unless_discard", # Into the Maw of Madness
 		"azeroth_354":     "opponent_turn_pre_end_unless_discard", # It's a Secret to Everybody
 		"azeroth_352":     "opponent_turn_pre_end_unless_discard", # In Dreams
+		"outland_235":     "opponent_turn_pre_end_unless_discard", # Gahz'ridian
 		"azeroth_351":     "opponent_turn_pre_end_unless_discard", # A Donation of Wool
 		"azeroth_347":     "opponent_turn_pre_end_unless_discard", # Battle of Darrowshire
 		"azeroth_356":     "opponent_turn_pre_end_unless_discard", # The Love Potion
+		"outland_237":     "opponent_turn_pre_end_unless_discard", # Kodo Roundup
 		"dark_portal_303": "opponent_turn_pre_end_unless_discard", # Lazy Peons
 		"dark_portal_302": "opponent_turn_pre_end_unless_discard", # Hidden Enemies
 		"dark_portal_305": "opponent_turn_pre_end_unless_discard", # Poison Water
@@ -1209,6 +1238,21 @@ func _test_shaman_ally_recipes() -> void:
 			"Masten Everspirit is a 5-cost 4/2")
 		_check(Array(masten.effects.split("|")).has("on_destroyed:return_self_to_hand"),
 			"…returning himself from the graveyard to hand when destroyed")
+
+
+func _test_standards_and_practices_recipe() -> void:
+	var db := _make_db()
+	var sp := db.get_def("outland_229") as CardDef
+	_check(sp != null, "outland_229 (Standards and Practices) resolves in the database")
+	if sp == null:
+		return
+	_check(sp.cost == 2 and sp.card_type == "Quest",
+		"Standards and Practices is a 2-cost Quest")
+	var segs := Array(sp.effects.split("|"))
+	# Pinned: a mistyped gate or reward key is silently skipped.
+	_check("require_opponent_more_allies" in segs,
+		"Standards and Practices carries the bigger-opposing-party gate")
+	_check("draw:1" in segs, "Standards and Practices draws exactly one card")
 
 
 func _test_relics_of_wakening_recipe() -> void:
@@ -1582,6 +1626,360 @@ func _test_roundtrip_serialization() -> void:
 	var copy := DeckDefinition.from_dict(deck.to_dict())
 	_check(copy.to_dict() == deck.to_dict(), "to_dict/from_dict roundtrip stable")
 	_check(copy.total_cards() == 60, "roundtrip preserves card count")
+
+
+# The side deck: a second entry list on the same deck file, edited between
+# games. Three things are silent if they break — the JSON key is omitted when
+# the list is empty (so resaving a shipped deck must not gain one), rule 100.4
+# counts copies across BOTH lists, and an over-size side deck is the only size
+# error (a deck with no side deck is perfectly legal).
+func _test_side_deck() -> void:
+	var db := _make_db()
+	var deck := DeckManager.load_deck("horde_warlock_radak_doombringer")
+	if deck == null:
+		_check(false, "side deck: source deck loads")
+		return
+	_check(deck.side_entries.is_empty() and deck.side_total() == 0,
+		"a shipped deck has no side deck")
+	_check(not ("side_entries" in DeckManager.deck_to_json(deck, db)),
+		"…and its JSON gains no side_entries key when the list is empty")
+
+	# Round-trip through to_dict/from_dict (what Save As copies a deck with).
+	deck.side_entries.append(DeckCardEntry.make("azeroth_172", 4))   # Withdraw
+	_check(deck.side_total() == 4, "side_total counts the side deck only")
+	_check(deck.total_cards() == 60, "…and never the main deck's 60")
+	var copy := DeckDefinition.from_dict(deck.to_dict())
+	_check(copy.side_total() == 4 and copy.side_entries[0].card_def_id == "azeroth_172",
+		"side deck survives to_dict/from_dict")
+	var js := DeckManager.deck_to_json(deck, db)
+	_check("side_entries" in js, "…and is written to the JSON once non-empty")
+	var reparsed := DeckDefinition.from_dict(JSON.parse_string(js))
+	_check(reparsed.side_total() == 4, "…and reads back from that JSON")
+	# Key order: side_entries sits right after card_entries.
+	_check(js.find("\"side_entries\"") > js.find("\"card_entries\"")
+		and js.find("\"side_entries\"") < js.find("\"recommended_ai_id\""),
+		"…between card_entries and recommended_ai_id")
+
+	# Size: SIDE_SIZE cards is legal, one more is not. (Spread over entries, so
+	# rule 100.4's own four-copy cap doesn't answer the question instead.)
+	deck.side_entries[0].count = 4
+	deck.side_entries.append(DeckCardEntry.make("azeroth_159", 4))   # Exhaustion
+	deck.side_entries.append(DeckCardEntry.make("azeroth_168", 2))   # Shattering Blow
+	_check(_no_error_mentioning(DeckManager.authorize_deck_def(deck, db), "Side deck has"),
+		"a %d-card side deck is within the maximum" % DeckManager.SIDE_SIZE)
+	deck.side_entries[2].count = 3
+	_check(not _no_error_mentioning(DeckManager.authorize_deck_def(deck, db), "Side deck has"),
+		"…but one card over it is reported")
+	deck.side_entries.resize(1)
+
+	# 100.4 spans both lists: 4 in the main deck + 1 in the side deck is 5.
+	deck.side_entries[0].count = 1
+	var dup := deck.card_entries[0].card_def_id
+	deck.card_entries[0].count = 4
+	deck.side_entries[0] = DeckCardEntry.make(dup, 1)
+	var errs := DeckManager.authorize_deck_def(deck, db)
+	var saw_copies := false
+	for e in errs:
+		if "maximum is %d" % DeckManager.MAX_COPIES_PER_NAME in e:
+			saw_copies = true
+	_check(saw_copies, "rule 100.4 counts copies across the main AND side decks")
+
+	# A side card illegal for the hero is reported, prefixed as the side deck's.
+	deck.side_entries[0] = DeckCardEntry.make("azeroth_147", 1)   # Shield Bash, Warrior
+	var errs2 := DeckManager.authorize_deck_def(deck, db)
+	var saw_side := false
+	for e in errs2:
+		if e.begins_with("Side deck: "):
+			saw_side = true
+	_check(saw_side, "a side card illegal for the hero is reported as the side deck's")
+
+
+# The side-deck SWAP model (game_logic/side_deck_swap.gd) — the between-games
+# exchange. It is engine-independent: it owns a COPY of a DeckDefinition and
+# what it hands back is an ordinary definition, so the three things worth
+# pinning are the copy (the saved deck must be untouched), the OUT/IN diff the
+# screen is built around, and the fact that no 1-for-1 rule is needed — the
+# main deck's 60 minimum and the side deck's ceiling already force it.
+func _test_side_deck_swap() -> void:
+	var db := _make_db()
+	var saved := DeckManager.load_deck("horde_warlock_radak_doombringer")
+	if saved == null:
+		_check(false, "swap: source deck loads")
+		return
+	# Spread over three cards: four copies of one would be the whole side deck
+	# and rule 100.4's own cap would answer the size question instead.
+	saved.side_entries.append(DeckCardEntry.make("azeroth_172", 4))    # Withdraw
+	saved.side_entries.append(DeckCardEntry.make("azeroth_159", 4))    # Exhaustion
+	saved.side_entries.append(DeckCardEntry.make("azeroth_168", 2))    # Shattering Blow
+	var out_id: String = saved.card_entries[0].card_def_id
+	var out_was: int = saved.card_entries[0].count
+
+	var swap := SideDeckSwap.from_deck(saved)
+	_check(swap.has_side_deck(), "a deck with a side deck opens the swapper")
+	_check(swap.main_total() == 60 and swap.side_total() == 10,
+		"the swap starts from the saved 60 + 10")
+	_check(not swap.has_changes() and swap.errors(db).is_empty(),
+		"…with no changes and a legal deck")
+
+	# One out, one in — the only shape the size rules permit from 60 + 10.
+	_check(swap.take_out(out_id), "take_out moves a copy to the side deck")
+	_check(swap.main_total() == 59 and swap.side_total() == 11,
+		"…leaving 59 + 11")
+	_check(not swap.errors(db).is_empty(),
+		"…which is ILLEGAL — so a swap is 1-for-1 with no rule saying so")
+	_check(swap.bring_in("azeroth_172"), "bring_in moves a copy back to the main deck")
+	_check(swap.main_total() == 60 and swap.side_total() == 10, "…back to 60 + 10")
+	_check(swap.errors(db).is_empty(), "…and legal again")
+
+	# The diff the swapper screen displays.
+	var went_out := swap.swaps_out()
+	var came_in := swap.swaps_in()
+	_check(went_out.size() == 1 and went_out[0]["card_def_id"] == out_id and went_out[0]["count"] == 1,
+		"swaps_out reports exactly what left the main deck")
+	_check(came_in.size() == 1 and came_in[0]["card_def_id"] == "azeroth_172" and came_in[0]["count"] == 1,
+		"swaps_in reports exactly what entered it")
+	_check(swap.has_changes(), "…and the deck counts as changed")
+
+	# The saved definition is untouched: a cancelled swap, or a rematch, starts
+	# from the deck as it is on disk.
+	_check(saved.card_entries[0].card_def_id == out_id and saved.card_entries[0].count == out_was,
+		"the saved deck is never modified by a swap")
+
+	swap.reset()
+	_check(not swap.has_changes() and swap.main_total() == 60 and swap.side_total() == 10,
+		"reset restores the saved main deck exactly")
+
+	# A side card illegal for this hero can be brought in, and the legality
+	# panel is what stops it being locked in (the launcher re-runs that check).
+	swap.deck.side_entries.append(DeckCardEntry.make("azeroth_147", 1))   # Shield Bash, Warrior
+	swap.take_out(out_id)
+	swap.bring_in("azeroth_147")
+	_check(swap.main_total() == 60, "an illegal-for-the-hero swap still counts 60")
+	_check(not swap.errors(db).is_empty(), "…but is reported as illegal, so it can't be locked in")
+
+	# What the engine receives: the main deck only, never a side card.
+	swap.reset()
+	var runtime := DeckManager.get_runtime_deck_from_def(swap.deck)
+	_check(runtime != null and runtime.card_def_ids.size() == 60,
+		"the runtime deck is the 60-card main deck")
+	var leaked := false
+	for id in runtime.card_def_ids:
+		if id == "azeroth_172" or id == "azeroth_159":
+			leaked = true
+	_check(not leaked, "…and no side-deck card is ever shuffled into it")
+
+
+# A smoke test of the swapper SCREEN itself (renderer/side_deck_swapper.gd):
+# it is built entirely in code and is the only place the player sees what they
+# swapped, so the two things that must hold are that Lock In is disabled while
+# the deck is illegal — the launcher re-runs that same check — and that the
+# swaps panel actually names the cards that moved.
+func _test_side_deck_swapper_screen() -> void:
+	var db := _make_db()
+	var saved := DeckManager.load_deck("horde_warlock_radak_doombringer")
+	if saved == null:
+		_check(false, "swapper screen: source deck loads")
+		return
+	saved.side_entries.append(DeckCardEntry.make("azeroth_172", 4))    # Withdraw
+	var screen := SideDeckSwapper.new()
+	add_child(screen)
+	screen.setup(saved, db, "Player 1")
+	var lock: Button = _find_button(screen, "Lock in deck")
+	_check(lock != null and not lock.disabled, "the saved deck can be locked in straight away")
+
+	var out_id: String = saved.card_entries[0].card_def_id
+	_check(screen._swap.take_out(out_id), "take_out moves a copy")
+	screen._refresh()
+	_check(lock != null and lock.disabled, "…and Lock In is disabled while 59 + 5 is illegal")
+	screen._swap.bring_in("azeroth_172")
+	screen._refresh()
+	_check(lock != null and not lock.disabled, "…and enabled again once the swap is 1-for-1")
+
+	var panel: String = screen._swaps_bbcode()
+	var out_def: CardDef = db.get_def(out_id)
+	var in_def: CardDef = db.get_def("azeroth_172")
+	_check(out_def != null and out_def.card_name in panel,
+		"the swaps panel names the card taken OUT")
+	_check(in_def != null and in_def.card_name in panel,
+		"…and the card brought IN")
+	screen.queue_free()
+
+	# The preset dropdown: Original plus every VALID variation, selecting one
+	# applies its swaps, and editor mode can delete it.
+	var with_vars := DeckManager.load_deck("horde_warlock_radak_doombringer")
+	with_vars.side_entries.append(DeckCardEntry.make("azeroth_172", 4))
+	var pre_out: String = with_vars.card_entries[0].card_def_id
+	with_vars.variations.append(DeckVariation.make("anti weapons",
+		[{"card_def_id": pre_out, "count": 1}], [{"card_def_id": "azeroth_172", "count": 1}]))
+	with_vars.variations.append(DeckVariation.make("broken",
+		[{"card_def_id": "azeroth_999", "count": 1}], []))
+	var ed := SideDeckSwapper.new()
+	add_child(ed)
+	ed.setup(with_vars, db, "Deck editor", true)
+	_check(ed._preset_opt.item_count == 2 and ed._preset_opt.get_item_text(0).begins_with("Original")
+		and ed._preset_opt.get_item_text(1) == "anti weapons",
+		"the Reset-to dropdown offers Original plus the valid variations only")
+	ed._on_preset_selected(1)
+	var applied := ed._swap.swaps_out()
+	_check(applied.size() == 1 and applied[0]["card_def_id"] == pre_out,
+		"…and selecting one applies its swaps into the OUT/IN panel")
+	var reported: Array = []
+	# GDScript lambdas capture locals BY VALUE, so the signal has to mutate the
+	# array rather than rebind it.
+	ed.variations_changed.connect(func(vars: Array): reported.append_array(vars))
+	ed._on_delete_variation()
+	_check(reported.size() == 1 and reported[0].name == "broken",
+		"deleting a variation reports the new list for the editor to save")
+	_check(not ed._swap.has_changes(), "…and resets the deck")
+	ed.queue_free()
+
+	# REGRESSION: validity is judged against the SAVED deck, not the working
+	# copy. Against the working copy a preset looks obsolete the moment its own
+	# swaps are in place — it vanished from the dropdown, which then held one
+	# item, so picking "Original" changed nothing and never fired.
+	var live := SideDeckSwapper.new()
+	add_child(live)
+	var live_deck := DeckManager.load_deck("horde_warlock_radak_doombringer")
+	live_deck.side_entries.append(DeckCardEntry.make("azeroth_172", 4))
+	var swap_out: String = live_deck.card_entries[0].card_def_id
+	live_deck.variations.append(DeckVariation.make("anti weapons",
+		[{"card_def_id": swap_out, "count": 1}], [{"card_def_id": "azeroth_172", "count": 1}]))
+	live.setup(live_deck, db, "Player 1")
+	live._on_preset_selected(1)
+	_check(live._swap.has_changes(), "a preset applies")
+	_check(live._preset_opt.item_count == 2 and live._preset_ids.has("anti weapons"),
+		"…and is STILL offered while its own swaps are applied")
+	live._on_preset_selected(0)
+	_check(not live._swap.has_changes() and live._swap.main_total() == 60
+		and live._swap.side_total() == 4,
+		"…so Original can always be selected to reset")
+	# Saving a preset also leaves it listed, with the swaps still in place.
+	live._swap.take_out(swap_out)
+	live._swap.bring_in("azeroth_172")
+	live._swap.set_variations([live._swap.as_variation("second")])
+	live._refresh()
+	_check(live._preset_ids.has("second") and live._swap.has_changes(),
+		"a freshly saved preset appears in the dropdown immediately")
+	live.queue_free()
+
+
+# Named side-deck presets (DeckVariation). They store the SWAPS, not a finished
+# deck, which is what makes both halves of the feature work: the in-game screen
+# can display a preset exactly as it displays a manual swap, and validity after
+# a deck edit is a local per-swap question — so an edit invalidates the one
+# variation it actually broke and leaves the others alone.
+func _test_deck_variations() -> void:
+	var db := _make_db()
+	var deck := DeckManager.load_deck("horde_warlock_radak_doombringer")
+	if deck == null:
+		_check(false, "variations: source deck loads")
+		return
+	deck.side_entries.append(DeckCardEntry.make("azeroth_172", 4))    # Withdraw
+	deck.side_entries.append(DeckCardEntry.make("azeroth_159", 4))    # Exhaustion
+	deck.side_entries.append(DeckCardEntry.make("azeroth_168", 2))    # Shattering Blow
+	var out_id: String = deck.card_entries[0].card_def_id
+	var other_out: String = deck.card_entries[1].card_def_id
+
+	# Captured from a swap, exactly as the screen's "Save swaps as variation".
+	var swap := SideDeckSwap.from_deck(deck)
+	swap.take_out(out_id)
+	swap.take_out(out_id)
+	swap.bring_in("azeroth_172")
+	swap.bring_in("azeroth_172")
+	var v := swap.as_variation("anti weapons", "faster disarm with Moira")
+	_check(v.to_dict().get("description", "") == "faster disarm with Moira"
+		and DeckVariation.from_dict(v.to_dict()).description == "faster disarm with Moira",
+		"a variation's description round-trips through its dict")
+	_check(not DeckVariation.make("x", [], []).to_dict().has("description"),
+		"an empty description is omitted from the file")
+	_check(v.out_entries.size() == 1 and v.out_entries[0].count == 2
+		and v.in_entries.size() == 1 and v.in_entries[0].count == 2,
+		"a variation captures the swaps as OUT/IN rows, not as a 60-card list")
+	deck.variations.append(v)
+	deck.variations.append(DeckVariation.make("disarm",
+		[{"card_def_id": other_out, "count": 1}], [{"card_def_id": "azeroth_168", "count": 1}]))
+
+	# Round-trip through the deck file.
+	var js := DeckManager.deck_to_json(deck, db)
+	_check("\"variations\"" in js and "anti weapons" in js, "variations are written to the deck JSON")
+	var reread := DeckDefinition.from_dict(JSON.parse_string(js))
+	_check(reread.variations.size() == 2 and reread.variations[0].name == "anti weapons"
+		and reread.variations[0].out_entries[0].count == 2,
+		"…and read back whole")
+	var bare := DeckManager.load_deck("horde_warlock_radak_doombringer")
+	_check(not ("variations" in DeckManager.deck_to_json(bare, db)),
+		"a deck with no variations gains no key")
+
+	# Applying one is replaying its swaps on a reset deck, so it reports the
+	# same OUT/IN diff a manual swap would and stays 1-for-1 legal.
+	var play := SideDeckSwap.from_deck(deck)
+	play.take_out(other_out)   # a manual swap first — applying must reset it
+	_check(play.apply_variation(deck.variations[0]) == "", "a variation applies cleanly")
+	_check(play.main_total() == 60 and play.side_total() == 10, "…leaving a legal 60 + 10")
+	_check(play.errors(db).is_empty(), "…that can be locked in")
+	var outs := play.swaps_out()
+	_check(outs.size() == 1 and outs[0]["card_def_id"] == out_id and outs[0]["count"] == 2,
+		"…and displays as the same OUT/IN diff as a manual swap")
+
+	# Validity after an edit: breaking ONE variation leaves the other alone.
+	_check(DeckManager.invalid_variations(deck, db).is_empty(), "both variations fit the saved deck")
+	for e in deck.side_entries:
+		if e.card_def_id == "azeroth_172":
+			e.count = 1          # the editor pulls three copies of Withdraw
+	var bad := DeckManager.invalid_variations(deck, db)
+	_check(bad.size() == 1 and bad[0].begins_with("anti weapons"),
+		"editing the side deck invalidates only the variation that used those cards")
+	# (`play` holds its own copy from before the edit, so it is the swapper
+	# opened on the EDITED deck that must refuse it.)
+	var after := SideDeckSwap.from_deck(deck)
+	_check(after.apply_variation(deck.variations[0]) != "",
+		"…and an obsolete variation refuses to apply")
+	_check(after.main_total() == 60 and not after.has_changes(),
+		"…leaving the deck untouched when it refuses")
+	var dropped := DeckManager.prune_invalid_variations(deck)
+	_check(dropped == ["anti weapons"] and deck.variations.size() == 1
+		and deck.variations[0].name == "disarm",
+		"pruning removes exactly the obsolete one")
+	_check(DeckManager.valid_variations(deck).size() == 1,
+		"…and only valid variations are offered")
+
+	# Persistence: both hosts of the swapper (the deck editor and the playtest
+	# scene) write variations onto the deck AS SAVED — never onto the swapped
+	# working copy, which would bake one game's swaps into the deck file.
+	var tmp_id := "zz_test_variations"
+	var tmp := DeckManager.load_deck_for_edit("horde_warlock_radak_doombringer")
+	tmp.deck_id = tmp_id
+	tmp.display_name = "ZZ Test Variations"
+	tmp.side_entries.append(DeckCardEntry.make("azeroth_172", 4))
+	tmp.variations.append(DeckVariation.make("anti weapons",
+		[{"card_def_id": tmp.card_entries[0].card_def_id, "count": 1}],
+		[{"card_def_id": "azeroth_172", "count": 1}]))
+	var main_before := tmp.total_cards()
+	_check(DeckManager.save_deck(tmp, "ideas", db) == "", "a deck with variations saves")
+	var back := DeckManager.load_deck_for_edit(tmp_id)
+	_check(back != null and back.variations.size() == 1 and back.variations[0].name == "anti weapons",
+		"…and the variation comes back from disk")
+	_check(back != null and back.total_cards() == main_before
+		and back.card_entries[0].count == tmp.card_entries[0].count,
+		"…with the saved main deck untouched by the preset")
+	_check(DeckManager.delete_deck(tmp_id) == "", "test deck cleaned up")
+
+
+func _find_button(node: Node, text: String) -> Button:
+	if node is Button and (node as Button).text == text:
+		return node
+	for child in node.get_children():
+		var found := _find_button(child, text)
+		if found:
+			return found
+	return null
+
+
+func _no_error_mentioning(errors: Array[String], needle: String) -> bool:
+	for e in errors:
+		if needle in e:
+			return false
+	return true
 
 
 func _test_ai_profiles() -> void:
@@ -2119,9 +2517,9 @@ func _test_herods_shoulder_recipe() -> void:
 		"…on_enter search targets Weapon cards — the argument a typo would silently blank")
 	_check(hs.card_subtype == "Mail", "…printed Armor - Mail")
 	_check(hs.rarity == "Rare", "…Rare")
-	for cls in ["Paladin", "Rogue", "Shaman", "Warrior"]:
+	for cls in ["Hunter", "Paladin", "Shaman", "Warrior"]:
 		_check(hs.has_class(cls), "…legal for %s" % cls)
-	for cls in ["Druid", "Hunter", "Mage", "Priest", "Warlock"]:
+	for cls in ["Druid", "Mage", "Priest", "Rogue", "Warlock"]:
 		_check(not hs.has_class(cls), "…NOT legal for %s" % cls)
 
 
@@ -2580,3 +2978,102 @@ func _test_emerald_scale_greaves_recipe() -> void:
 		_check(g.has_class(cls), "…legal for %s" % cls)
 	for cls in ["Druid", "Mage", "Paladin", "Priest", "Rogue", "Warlock", "Warrior"]:
 		_check(not g.has_class(cls), "…NOT legal for %s" % cls)
+
+
+# Deck editor: re-serializing every shipped deck through deck_to_json must
+# preserve everything the loader reads (hero, entries in order, AI, strategy,
+# metadata). Not byte-identical: hand-edited files carry stale `_card_name`
+# comments, stray whitespace and compact layouts, which a save normalizes.
+# Our own output must be a fixed point, so a second save is a no-op diff.
+func _test_editor_roundtrip_shipped_decks() -> void:
+	print("-- editor round-trip of shipped decks --")
+	var db := CardDatabase.new()
+	db.load_all()
+	for id in DeckManager.get_available_decks(true).all():
+		var deck := DeckManager.load_deck_for_edit(id)
+		_check(deck != null, "%s loads for edit" % id)
+		if deck == null:
+			continue
+		var path := DeckLibrary.path_for(id, deck.source)
+		var orig: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
+		var out := DeckManager.deck_to_json(deck, db)
+		var again := DeckDefinition.from_dict(JSON.parse_string(out))
+		var o := DeckDefinition.from_dict(orig)
+		var same := o.hero_card_def_id == again.hero_card_def_id 			and o.display_name == again.display_name 			and o.recommended_ai_id == again.recommended_ai_id 			and o.strategy == again.strategy 			and JSON.stringify(o.metadata) == JSON.stringify(again.metadata) 			and o.card_entries.size() == again.card_entries.size()
+		if same:
+			for i in o.card_entries.size():
+				same = same and o.card_entries[i].card_def_id == again.card_entries[i].card_def_id 					and o.card_entries[i].count == again.card_entries[i].count
+		_check(same, "%s round-trips its content" % id)
+		again.deck_id = id
+		again.source = deck.source
+		_check(DeckManager.deck_to_json(again, db) == out, "%s serialization is a fixed point" % id)
+
+
+func _test_editor_save_rename_delete() -> void:
+	print("-- editor save / save-as category / rename / delete --")
+	var db := CardDatabase.new()
+	db.load_all()
+	var deck := DeckManager.new_deck("azeroth_8", "Zz Editor Test")
+	deck.deck_id = DeckManager.slugify(deck.display_name)
+	_check(deck.deck_id == "zz_editor_test", "slugify")
+	deck.card_entries.append(DeckCardEntry.make("azeroth_351", 2))
+	deck.card_entries.append(DeckCardEntry.make("not_a_real_card", 1))
+	deck.file_has_bom = true
+	_check(DeckManager.save_deck(deck, "ideas", db) == "", "save to ideas")
+	_check(DeckManager.category_of("zz_editor_test") == "ideas", "listed in ideas")
+	var back := DeckManager.load_deck_for_edit("zz_editor_test")
+	_check(back.file_has_bom and back.card_entries.size() == 2, "BOM + entries survive")
+	_check(back.card_entries[1].card_def_id == "not_a_real_card", "unknown card id kept")
+	_check(DeckManager.save_deck(back, "battle_ready", db) == "", "save to battle_ready")
+	_check(DeckManager.category_of("zz_editor_test") == "battle_ready"
+		and not FileAccess.file_exists(DeckLibrary.path_for("zz_editor_test", "ideas")), "save to other category moves the file")
+	_check(DeckManager.rename_deck("zz_editor_test", "Zz Editor Renamed", db) == "", "rename")
+	_check(not DeckManager.deck_exists("zz_editor_test") and DeckManager.deck_exists("zz_editor_renamed"), "renamed file replaces old")
+	_check(DeckManager.load_deck_for_edit("zz_editor_renamed").display_name == "Zz Editor Renamed", "rename updates display name")
+	_check(DeckManager.delete_deck("zz_editor_renamed") == "", "delete")
+	_check(not DeckManager.deck_exists("zz_editor_renamed"), "deleted deck gone")
+
+
+# 100.2a: a neutral ally's class is a class ICON (every Pet), while a faction
+# ally's class is flavor. Hootie (Hunter Pet) is illegal for Kayleitha (Rogue)
+# and legal for Elendril (Hunter); Brigg (Horde "Orc Warrior") stays legal for
+# a Rogue.
+func _test_pet_class_icon() -> void:
+	print("-- pet class icon (100.2a) --")
+	var db := CardDatabase.new()
+	db.load_all()
+	var rogue := db.get_def("azeroth_11")
+	var hunter: CardDef = null
+	for d in db.get_all_defs():
+		if d.card_type == "Hero" and d.card_class == "Hunter" and d.alignment != "Horde":
+			hunter = d
+			break
+	var hootie := db.get_def("dark_portal_34")
+	var brigg := db.get_def("azeroth_231")
+	_check(not DeckManager.hero_legality_errors(hootie, rogue).is_empty(), "Hunter pet illegal for a Rogue hero")
+	_check(hunter != null and DeckManager.hero_legality_errors(hootie, hunter).is_empty(), "Hunter pet legal for a Hunter hero")
+	_check(DeckManager.hero_legality_errors(brigg, rogue).is_empty(), "faction ally's class column is flavor, not a restriction")
+
+
+func _test_sort_entries() -> void:
+	print("-- sort_entries ordering convention --")
+	var db := CardDatabase.new()
+	db.load_all()
+	var deck := DeckManager.new_deck("azeroth_8")
+	# Ally (Common 1), unknown id, Equipment, Ally (Rare 9), Quest, X-cost ability.
+	for id in ["azeroth_231", "zz_unknown", "azeroth_331", "azeroth_267", "azeroth_351", "azeroth_32"]:
+		deck.card_entries.append(DeckCardEntry.make(id, 1))
+	DeckManager.sort_entries(deck, db)
+	var ids: Array[String] = []
+	for e in deck.card_entries:
+		ids.append(e.card_def_id)
+	_check(ids[0] == "azeroth_351" and ids[1] == "azeroth_331", "quest first, then equipment (got %s)" % [ids])
+	_check(ids.find("azeroth_267") < ids.find("azeroth_231"), "Epic before Common in the last block")
+	_check(ids[ids.size() - 1] == "zz_unknown", "unknown id sorts last")
+	# Stability: sorting a sorted list changes nothing.
+	var again := ids.duplicate()
+	DeckManager.sort_entries(deck, db)
+	var ids2: Array[String] = []
+	for e in deck.card_entries:
+		ids2.append(e.card_def_id)
+	_check(ids2 == again, "sort is idempotent")

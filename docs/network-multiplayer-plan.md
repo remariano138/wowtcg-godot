@@ -1,0 +1,307 @@
+# Plan — jeu en réseau (hôte autoritaire, Steam)
+
+Proposition d'évolution du code pour permettre le jeu en réseau à deux joueurs.
+Décisions retenues : **hôte autoritaire avec vues masquées**, transport
+**Steamworks** (lobby Steam + P2P), périmètre de livraison **en ligne complet**
+(lobby, sideboard, revanche, reconnexion, spectateurs, contrôle d'empreinte du
+contenu).
+
+## 1. Décisions retenues
+
+- **Autorité hôte** : seul l'hôte exécute les règles ; les clients envoient
+  leurs commandes et reçoivent une vue filtrée de l'état + les indices de
+  légalité nécessaires à l'interface.
+- **Transport Steam** : lobbies Steamworks (`GodotSteam`) + connexion P2P via
+  l'addon **`SteamMultiplayerPeer`** (GDExtension **distincte** de GodotSteam —
+  ce type n'est pas fourni par GodotSteam). Utilisation type ENet :
+  `SteamMultiplayerPeer.new()` puis `create_host()` /
+  `create_client(steam_id)`, affecté à `multiplayer.multiplayer_peer`, derrière
+  une interface de transport pour garder un transport de test sans Steam
+  (fallback ENet possible).
+- **Périmètre** : deux joueurs humains, sideboard, revanche, reconnexion,
+  spectateurs, contrôle d'empreinte des données.
+- **Hors périmètre explicite** : parties à plus de 2 joueurs (le moteur code
+  `p1`/`p2` en dur dans `Zone.create_standard_zones()` et les variantes
+  multijoueurs de `data/rules_deviations.md` ne sont pas modélisées), migration
+  d'hôte (une perte de l'hôte met fin au match), anti-triche au-delà de
+  l'autorité hôte, matchmaking classé.
+
+## 2. État des lieux du code
+
+### 2.1 Atouts
+
+- **Règles pures** : les fonctions de règles ne touchent ni au bus ni aux
+  nœuds ; elles retournent `Array[GameEvent]` (`CLAUDE.md`, section
+  « Core invariants » ; `game_logic/events/game_event.gd`).
+- **`GameState` est une `Resource` de données** sans référence de scène
+  (`game_logic/state/game_state.gd`).
+- **Canal d'entrée commun** : humain et IA produisent la même `PendingAction`
+  (`game_logic/pending_action.gd`, déjà pourvue de `to_dict` / `from_dict`).
+- **Point d'entrée humain unique** : `input/input_router.gd` se présente comme
+  le seul endroit qui appelle `submit_action` / `pass_priority` pour un humain.
+- **Masquage visuel existant** : `BoardRenderer.set_perspective(pid)` et
+  `refresh_hand_visibility()` cachent la main adverse
+  (`renderer/board_renderer.gd:524-557`).
+- **Validation des decks** : `DeckManager.authorize_deck()` est déjà la porte
+  d'entrée de légalité dans `_launch_game` (`testing/playtest/playtest.gd`).
+
+### 2.2 Blocages constatés
+
+| Blocage | Constat factuel |
+|---|---|
+| **Sérialisation incomplète** | `GameState.to_dict()` ne couvre que 17 champs sur 159 variables ; il manque notamment `first_player`, `mulligan_*`, `decked_players` et tous les `pending_*` (plus de 120 champs de décisions en cours). `PlayerState.to_dict()` couvre 6 champs sur 16 (manquent `damage_prevention`, `melee_strike_discount`, `rapid_fire_ready_cost`, `next_card_cost_mod`, `next_card_cost_mod_type`, `cold_blood_from_index`, `recomb_from_index`, `ranged_weapon_atk_bonus`, `weapon_atk_bonus_this_turn`, `party_atk_buffs_this_turn`). `GameEvent` n'a pas de `to_dict` / `from_dict`. Le seul test de round-trip (`testing/headless/test_primitives.gd:553`) ne vérifie qu'une poignée de champs. |
+| **Aléatoire global non maîtrisé** | Mélanges et IA utilisent le RNG global : `Array.shuffle()` (API de tableau globale, sans graine) dans `game_logic/game_manager.gd:47`, `game_logic/turn_manager.gd:49`, `game_logic/actions/primitives.gd:1342/1363/1384`, `game_logic/stack_resolver.gd:12160/12246/13485` ; `randi()`/`randf()` dans `game_logic/ai/base_ai.gd` (2719, 3406, 3550, 4643, 5318, 6609) et `game_logic/ai/full_random_ai.gd` (20, 177, 188). Aucune graine n'est stockée dans l'état ; les mélanges ne sont pas rejouables. |
+| **Orchestration dans la vue** | `testing/playtest/playtest.gd` (10 589 lignes) porte la boucle de jeu : `_do_ai_turn`, `_drain_passes` (limite 30 itérations), `_maybe_turbo_pass`, `_route_choice` (visibilité privée/publique, peek hotseat), timers `_ai_timer` / `_reconcile_timer`, mulligan, choix du premier joueur, sideboard. Il n'existe pas de contrôleur de match headless. |
+| **Décisions hors `PendingAction`** | 46 fonctions `choose_*` / `decline_*` statiques dans `game_logic/stack_resolver.gd` (hors `submit_action` et `pass_priority`), plus `TurnManager.commit_mulligan` / `advance_phase`, appelées directement par `input/input_router.gd` (5 236 lignes) et `playtest.gd`. La liste des `pending_*` bloquants est recopiée à plusieurs endroits (`_drain_passes`, `_maybe_turbo_pass`, `_mandatory_choice_open` ; 148 références aux modes `_in_*_mode` dans `playtest.gd`). |
+| **Pacing couplé au bus** | `game_logic/events/event_bus.gd` contient `await get_tree().create_timer(pause).timeout` dans `emit_events` : un hôte headless serait ralenti par les animations ; le rythme doit passer côté vue. |
+| **Information cachée purement visuelle** | L'état unique contient les deux mains et les pioches ; `BaseAI` lit tout l'état. La confidentialité est gérée au cas par cas dans `playtest.gd` (log, peek hotseat) et par le rendu. Les événements privés portent parfois des ids de cartes (`reveal_pick_opened`, `circle_choice_opened`, `deck_search_opened`) sans champ d'audience structuré. |
+| **Dépendances de contenu** | Les deux pairs doivent disposer des mêmes `data/cards.csv`, `data/tokens.csv` et des mêmes assets (`assets/cards/`, > 3,5 Go, absents du dépôt). |
+| **Deux joueurs en dur** | `Zone.create_standard_zones()` code `["p1", "p2"]` ; les conventions `player_id + "_hand"` et les conditions de victoire supposent deux joueurs. |
+
+La spécification d'architecture anticipait déjà une exportation de l'état
+(`References/Spec/wowtcg_architecture_spec_1.md:44,62` : « exportable to a plain
+Dictionary/JSON … for save files, debugging, or future networking »).
+
+## 3. Architecture cible
+
+Trois couches, avec deux règles : aucune logique de jeu dans la scène, aucune
+dépendance à `get_tree()` dans le cœur de session.
+
+```text
+Vue (Godot)              Transport                    Cœur autoritaire
+lobby / plateau     <-->  MatchTransport         <-->  MatchSession (headless)
+  rendu, log, animations    (Steam / loopback)          GameState + CardDatabase
+  InputRouter (indices)     NetworkMatch (RPC)           RandomNumberGenerator
+                            protocole/version            apply(cmd) -> événements
+                                                         get_view_for(joueur)
+```
+
+### 3.1 `MatchSession`
+
+Nouveau module `game_logic/session/` (aucun `Node`, aucun timer) qui possède :
+
+- `GameState`, `CardDatabase`, les définitions de decks, les sièges
+  (`humain_local`, `humain_distant`, `ia`, `spectateur`) et le
+  `RandomNumberGenerator` de la partie ;
+- une API unique `apply(command) -> Array[MatchEvent]` et `advance()` qui
+  absorbe la boucle aujourd'hui répartie dans `_drain_passes`,
+  `_maybe_turbo_pass` et `_do_ai_turn`, et s'arrête à la prochaine décision
+  humaine, à une fin de partie ou à un état bloquant ;
+- `get_pending_decision(state) -> {player, kind, payload}` : source unique de
+  vérité pour savoir qui doit décider et quoi (remplace les listes de `pending_*`
+  dupliquées dans `playtest.gd`) ;
+- la validation de chaque commande : siège émetteur = décideur attendu,
+  légalité (`can_submit`), numéro de séquence, type de commande ;
+- `get_view_for(player_id)` et la liste d'événements filtrée par audience ;
+- les phases du match : `lobby → sideboard → mulligan → playing → game_over →
+  rematch`.
+
+### 3.2 Commandes unifiées
+
+`MatchCommand` = `{player_id, seq, kind, args}`. Types couverts :
+
+- `submit_action` (`PendingAction`), `pass_priority`, `retract` ;
+- les 45 réponses `choose_*` / `decline_*` de `StackResolver` (strike,
+  protection, prévention, ciblage de trigger, défausse, sacrifice, reveal pick,
+  ordre de triggers, upkeep, etc.) ;
+- `mulligan`, `first_player_choice`, `sideboard`, `advance_phase` (si une
+  transition n'est pas automatique dans `MatchSession.advance()`), `rematch`.
+
+Les commandes provenant de l'IA sont produites côté hôte (politique IA dans un
+siège) ; leur RNG reste local à l'hôte pour ne pas perturber le flux de la
+partie.
+
+### 3.3 Événements, audiences et vues masquées
+
+- **Audience par événement** : chaque `GameEvent` porte une audience (`public`,
+  `player:<id>`). Les événements privés existants (looks, picks privés,
+  recherches de pioche, `card_revealed_from_deck`, etc.) sont classés dans une
+  table centralisée, avec un test/lint qui refuse un événement portant un id de
+  carte cachée sans classification.
+- **`MatchView` par siège** : plateau public, graveyards face visible,
+  compteurs (main, pioche, RFG), zones face cachée remplacées par des cartes
+  anonymes ; pour le joueur lui-même : sa main, ses looks privés en cours, son
+  éventuel pick ; pour les spectateurs : uniquement le public.
+- **Sérialisation** : `GameState`, `PlayerState`, `CardInstance`, `Zone`,
+  `Buff`, `PendingAction`, `GameEvent` exhaustifs, avec `schema_version` et un
+  test de round-trip champ par champ (échec si une variable n'est pas couverte).
+  `first_player` est restauré par `from_dict`.
+- **RNG** : `RandomNumberGenerator` dans `GameState` (graine + état sérialisés) ;
+  tous les mélanges de règles passent par lui — remplacer chaque
+  `Array.shuffle()` par un tirage via ce RNG (aucun appel au RNG global ne doit
+  subsister dans `game_manager`, `turn_manager`, `primitives`, `stack_resolver`
+  ni dans les IA) ; il sert aux tests de parité, au
+  rejeu et à la reprise sur snapshot.
+- **Découplage du pacing** : `EventBus.emit_events` ne fait plus d'`await` dans
+  le chemin moteur ; la vue rejoue les lots d'événements à son rythme
+  (animations de mort, chaîne, soins, etc.).
+
+### 3.4 Indices de légalité et `InputRouter`
+
+`input/input_router.gd` interroge aujourd'hui `StackResolver` (légalité,
+cibles, surlignages) sur l'état complet. Avec un client en vue masquée, il ne
+peut plus faire ces calculs localement pour tout ce qui dépend de zones cachées.
+
+Solution retenue : l'hôte calcule, avec l'état complet, un
+`DecisionRequest` / `LegalHints` envoyé au siège actif (cartes jouables, cibles
+légales, options de choix, mode courant) ; `InputRouter` devient un
+consommateur d'indices qui transforme les clics en `MatchCommand`, la
+validation finale restant côté hôte. Le rendu et le log ne lisent que
+`MatchView` et les événements filtrés.
+
+### 3.5 Transport et protocole
+
+- **Interface `MatchTransport`** : `host()`, `join(...)`,
+  `send(peer, message)`, signaux `peer_joined` / `peer_left` /
+  `message_received`. Implémentations : `SteamTransport` (lobby Steamworks via
+  GodotSteam + `SteamMultiplayerPeer`, deux addons distincts) et
+  `LoopbackTransport` (tests sans Steam).
+- **`NetworkMatch`** : nœud de scène portant les `@rpc("any_peer",
+  "call_remote", "reliable")`, avec contrôle de l'expéditeur via
+  `multiplayer.get_remote_sender_id()` ; côté Steam, correspondance SteamID ↔
+  siège.
+- **Rythme des envois** : pas d'appel RPC par frame pour les événements —
+  rassembler les événements produits par `apply()` en un lot par tick
+  (ex. 10–20/s), envoyer `state_hash` périodiquement (ex. 1/s), et privilégier
+  des snapshots/deltas courts plutôt que l'état complet ; `MatchView` et les
+  `events` ne sont envoyés qu'aux joueurs concernés, `view` en réponse à une
+  `decision` ou sur changement, jamais à chaque image.
+- **Messages** :
+  - `hello` / `welcome` : version du protocole, empreinte de contenu
+    (`data/cards.csv`, `data/tokens.csv`, version du moteur) et sièges ;
+  - lobby : choix de siège, envoi du deck (définition complète ou identifiant),
+    validation par `DeckManager.authorize_deck` côté hôte, prêt ;
+  - lobby : `sideboard` (réutilise `renderer/side_deck_swapper.gd`), choix du
+    premier joueur ;
+  - en jeu : `command` (client → hôte), `events` / `view` / `decision` (hôte →
+    client, filtrés par destinataire), `state_hash` périodique ;
+  - `rematch` et fermeture propre.
+- **Validation hôte** : rejet des commandes d'un autre siège, hors séquence,
+  en double, malformées, ou hors décision attendue ; aucune donnée d'état
+  fournie par un client n'est acceptée comme autorité.
+- **Reconnexion** : l'hôte conserve le siège et la partie en attente de la
+  décision du joueur absent ; à la reconnexion (même identité Steam), il envoie
+  le `MatchView` courant, la `DecisionRequest` en cours et rejoue le dernier lot
+  d'événements si nécessaire.
+- **Spectateurs** : connexion en mode spectateur, réception du public uniquement,
+  aucune commande acceptée.
+- **Contrôle de contenu** : l'empreinte divergente est refusée avec un message
+  explicite avant l'entrée en partie.
+
+### 3.6 Refonte de la vue
+
+- `playtest.gd` est scindé : ce qui reste dans `playtest.gd` devient une vue de
+  plateau réutilisable (locale et en ligne), alimentée par `MatchSession` en
+  local ou par `NetworkMatch` en ligne ; le hotseat devient un cas particulier
+  (deux sièges locaux dans la même session).
+- Nouvelle scène `scenes/lobby.tscn` + script : héberger / rejoindre via Steam,
+  choix de siège, sélection des decks, sideboard, prêt, attente, reconnexion,
+  spectateur.
+- Les écrans de décision privés (browser de cimetière, picks, etc.) ne s'ouvrent
+  que sur le client décideur, à partir des événements/indices privés.
+
+## 4. Jalonnement
+
+Le périmètre livré est « en ligne complet » ; les jalons ci-dessous sont les
+étapes de travail internes jusqu'à la recette M5.
+
+| Jalon | Contenu | Critère de sortie |
+|---|---|---|
+| **M0 — Remise en état** | ✅ **Dépassé** : Godot **4.7.2 stable** installé (flatpak) et `project.godot` en `features 4.7` committé ; runner `testing/run_tests.sh` opérationnel (4 suites revalidées le 2026-12-20) ; scène principale `playtest.tscn` fonctionnelle. Reste : **accords** sur l'installation de GodotSteam + SteamMultiplayerPeer puis CI (**R1/R2**) | Une suite headless tourne en CI et échoue sur régression |
+| **M1 — État sérialisable** | Sérialisation exhaustive de l'état et des événements + `schema_version` ; RNG dans l'état ; tests de round-trip | Round-trip champ par champ, échec si un champ n'est pas couvert |
+| **M2 — `MatchSession` headless** | `MatchSession`, `MatchCommand`, `MatchEvent` (audience), `DecisionRequest`, `MatchView` + redactor, `get_pending_decision`, extraction de la boucle de `playtest.gd`, IA côté hôte, `EventBus` sans pacing, `playtest.gd` branché sur la session en local | Parité locale hotseat/IA ; tests de redaction ; rejeu IA-vs-IA à graine fixe identique |
+| **M3 — Transport et protocole** | `MatchTransport`, `LoopbackTransport`, `SteamTransport`, `NetworkMatch`, messages et validation hôte, empreinte de contenu, hash d'état | Tests loopback : siège erroné, doublon, hors séquence et empreinte divergente refusés |
+| **M4 — Vue client mince et lobby** | `InputRouter` piloté par les indices de l'hôte ; vue plateau réutilisable ; lobby Steam, sideboard réseau, revanche, attente, déconnexion/reconnexion, badge spectateur | Parcours complet 2 humains sur loopback, puis sur Steam |
+| **M5 — Recette en ligne complète** | Sideboard, revanche, reconnexion par snapshot + décision en cours, spectateurs, contrôle de contenu, fin de partie si l'hôte se déconnecte | Partie Steam réelle : 2 joueurs + 1 spectateur + coupure/reprise + sideboard + revanche + refus d'empreinte divergente |
+
+## 5. Fichiers concernés
+
+**À créer** :
+
+- `game_logic/session/match_session.gd`, `match_command.gd`, `match_event.gd`,
+  `decision_request.gd`, `match_view.gd`, `view_redactor.gd` ;
+- `network/match_transport.gd`, `loopback_transport.gd`, `steam_transport.gd`,
+  `network_match.gd`, `protocol.gd`, `content_hash.gd` ;
+- `scenes/lobby.tscn` + script (convention `scenes/`, cf. ROADMAP R5) ;
+- `addons/godotsteam/` (plugin, non installé aujourd'hui) et
+  `addons/steam_multiplayer_peer/` (**deux GDExtensions distinctes** —
+  `SteamMultiplayerPeer` n'est pas fourni par GodotSteam), via AssetLib/GitHub.
+
+**À modifier** :
+
+- `game_logic/state/game_state.gd`, `player_state.gd` (sérialisation, RNG) ;
+- `game_logic/events/game_event.gd` (sérialisation, audience),
+  `event_bus.gd` (retrait du pacing) ;
+- `game_logic/game_manager.gd`, `turn_manager.gd`, `actions/primitives.gd`,
+  `stack_resolver.gd` (RNG dans l'état, puis appels via la session) ;
+- `input/input_router.gd` (mode indices) ;
+- `testing/playtest/playtest.gd` (scission vue / session) ;
+- `project.godot` (scène principale, autoload éventuel).
+
+## 6. Vérification et recette
+
+- **Sérialisation** : round-trip exhaustif de `GameState`, `PlayerState`,
+  `CardInstance`, `Zone`, `Buff`, `PendingAction`, `GameEvent`.
+- **Parité session** : même suite de commandes rejouée sur deux sessions à
+  graine identique → même hash d'état final ; parité locale avec le
+  comportement hotseat/IA actuel.
+- **Redaction** : pour chaque spectateur/siège, aucun `card_def_id` ni
+  `instance_id` de main adverse, de pioche ou de RFG face cachée ne figure dans
+  `MatchView` ni dans les événements reçus ; les looks privés ne sortent que
+  vers le joueur concerné.
+- **Protocole (loopback)** : commandes hors siège, dupliquées, hors séquence ou
+  malformées rejetées ; snapshot de reconnexion équivalent à la session
+  poursuivie ; spectateur sans commande acceptée ; empreinte divergente
+  refusée.
+- **Recette Steam** : partie réelle à deux joueurs avec spectateur,
+  déconnexion/reconnexion d'un joueur, sideboard, revanche.
+- **CI** : tests de session, sérialisation, redaction et protocole exécutés
+  headless en CI (une fois R1/R2 en place).
+
+## 7. Prérequis et dépendances externes
+
+- **Godot installé** ✅ (modifié depuis la rédaction initiale) : **4.7.2 stable**
+  via flatpak `org.godotengine.Godot`, `project.godot` committé en `features
+  4.7`, runner headless `testing/run_tests.sh` opérationnel. Plus rien à
+  trancher côté moteur.
+- **GodotSteam et SteamMultiplayerPeer non installés** : l'installation de ces
+  **deux** extensions (distinctes — `SteamMultiplayerPeer` est un addon tiers,
+  pas une classe de GodotSteam) demande un accord préalable ; il faut aussi un
+  App ID Steamworks et un environnement Steam pour tester lobbies et P2P.
+  Jusqu'à l'installation, tout le développement se fait via `LoopbackTransport`
+  sans Steam.
+- **Distribution Steam** : pas de `export_presets.cfg` (**R17**) ni de
+  `LICENSE` à la racine (**R18**), et `assets/cards/` (> 3,5 Go) n'est pas dans
+  le dépôt : à traiter avant toute build livrable.
+
+## 8. Risques et points d'attention
+
+- **Taille de la refonte** : `stack_resolver.gd` (18 801 lignes),
+  `playtest.gd` (10 589 lignes) et `input_router.gd` (5 236 lignes) sont de gros
+  fichiers ; le découpage M1/M2 doit être couvert par les tests headless avant
+  toute touche au réseau.
+- **Parité de comportement** : la boucle extraite de `playtest.gd`
+  (`_drain_passes`, `_maybe_turbo_pass`, auto-pass hotseat) porte de nombreux
+  cas particuliers ; toute divergence change le déroulé d'une partie.
+- **Confidentialité des événements** : ajouter une audience a posteriori peut
+  laisser passer un événement privé non classé ; le test de redaction et le
+  contrôle des événements porteurs d'ids sont la garde-fou.
+- **Dépendance Steam** : le mode en ligne complet dépend de deux extensions
+  tierces distinctes (GodotSteam + `SteamMultiplayerPeer`) et d'un compte/App
+  ID Steamworks ; le transport loopback permet de développer et tester tout le
+  reste sans Steam.
+- **RNG résiduel / parité** : remplacer tous les `Array.shuffle()` et
+  `randi()`/`randf()` des IA par le RNG de session est invasif (7 mélanges de
+  règles + 9 tirages IA) ; une fuite vers le RNG global casse silencieusement
+  la rejouabilité. Le critère M2 (IA-vs-IA à graine fixe) en est la garde —
+  mais `sim_ai_vs_ai` souffre de **deadlocks connus** (`docs/tests-code-review.md`
+  §5.2) : à régler avant qu'il serve de critère de sortie.
+- **Deadlocks `sim_ai_vs_ai`** : harnais instable (stalls), à fiabiliser au
+  cours de M1/M2 pour ne pas bloquer les tests de parité.
+- **Steam sur Linux** : poste sous Linux (flatpak) ; la bibliothèque Steam P2P
+  et `SteamMultiplayerPeer` doivent être validés sur cette plateforme avant la
+  recette M5 (pas seulement sous Windows).
+- **Rythme RPC** : le cœur de session produit des lots d'événements très
+  bavards (cf. `sim_ai_vs_ai`, chaînes de stack) ; sans batching ni limitation
+  de cadence (voir §3.5), le trafic P2P Steam sature et réintroduit du pacing
+  côté réseau.

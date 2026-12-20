@@ -154,8 +154,7 @@
 **103.4** If a modifier says that [something] “can’t” happen or is otherwise stopping [something] from happening, and that modifier ends at the same time another modifier or rule tries to make [something] happen, then [something] doesn’t happen.
 
 > Example: You control Valthak Spiritdrinker and a hero with fatal damage. An opponent attacks  
-> Valthak with his hero, and both deal fatal combat damage to each other. The first wave of pre-  
-> priority checks (410.6) destroys Valthak and the opposing hero, but doesn’t destroy your hero  
+> Valthak with his hero, and both deal fatal combat damage to each other. The first wave of pre-priority checks (410.6) destroys Valthak and the opposing hero, but doesn’t destroy your hero  
 > because Valthak’s modifier says that can’t happen. As a result, that opponent loses the game before  
 > you. If there are any other players remaining in the game, your hero is destroyed in the next wave of  
 > checks.  
@@ -174,7 +173,7 @@
 
 **200.1** A card’s name is printed above its art. If a card refers to its own name (or any part of that name), or a link or modifier refers to the name of its source (or any part of that name), it’s referring only to that card and not to any other card with that name. Such references are called “self-references,” as are references to “this ability,” “this ally,” and so on.
 
-- **200.1a** If a power using a named self-reference is copied or added to another card, that self- reference refers to the new card’s name and not the name originally referenced.
+- **200.1a** If a power using a named self-reference is copied or added to another card, that self-reference refers to the new card’s name and not the name originally referenced.
 
 > Example: Your opponent has High Prophet Barim in his graveyard. You play Skullchewer, removing  
 > Barim from the game. Your allies will have +5 ATK and +6 Health since the self-reference now refers  
@@ -894,7 +893,7 @@ The controller of a hero with:                 Can have any of the following com
 
 - **412.1a** A player can place a resource only during his non-combat action phase while he has priority and the chain is empty, but see 412.1c below. Placing a resource follows the applicable rules for adding links (707) and puts a resource on the chain. Resources on the chain can’t be targeted for interruption (711.3). As a resource resolves, it enters play in its controller’s resource row.
 
-- **412.1b** Quests and locations can be placed face up or face down. Other card types can only be placed face down. A face-down resource is blank while it’s on the chain, in play, and as it leaves play. A blank card has no name, powers, text, types, tags, or traits. As a non- resource in play becomes a face-down resource, it loses all of these things and becomes a different card (415.9a). However, modifiers can add any of these things to a face-down resource.
+- **412.1b** Quests and locations can be placed face up or face down. Other card types can only be placed face down. A face-down resource is blank while it’s on the chain, in play, and as it leaves play. A blank card has no name, powers, text, types, tags, or traits. As a non-resource in play becomes a face-down resource, it loses all of these things and becomes a different card (415.9a). However, modifiers can add any of these things to a face-down resource.
 
 > Example: You play Readiness, then pay Nalonae’s alternate cost, destroying a face-down ability  
 > card. That card enters your graveyard because it’s blank as it leaves play.  
@@ -1016,7 +1015,7 @@ The controller of a hero with:                 Can have any of the following com
 
 - **415.7a** To remove a card from the game, put it into its owner’s RFG zone, then reveal it unless it’s being removed face down (either by a modifier that specifies “face down,” or while it’s a face-down starting hero or resource). Putting a card into an RFG zone is also called “removing [it] from the game.”
 
-- **415.7b** A card in an RFG zone is face up and public, unless it was removed face down. A face- down card that’s not a starting hero is blank—it has no name, powers, text, types, tags, or traits—while in an RFG zone, and only its owner may look at it. If a face-down card that’s not a starting hero enters play from an RFG zone, it enters play as a face-down resource.
+- **415.7b** A card in an RFG zone is face up and public, unless it was removed face down. A face-down card that’s not a starting hero is blank—it has no name, powers, text, types, tags, or traits—while in an RFG zone, and only its owner may look at it. If a face-down card that’s not a starting hero enters play from an RFG zone, it enters play as a face-down resource.
 
 **415.8** Play zone
 
@@ -1394,7 +1393,7 @@ The controller of a hero with:                 Can have any of the following com
 
 - **704.1a** Each of a card’s indefinite powers generates a continuous modifier that doesn’t have a specified duration and lasts as long as that card is in the appropriate zone and has that power. Additional costs or restrictions on a card or power are indefinite powers that function in all zones from which that card can be played or that power can be used.
 
-- **704.1b** A definite power generates a modifier “as” an event happens. Such modifiers can be one- shot or continuous. For modifiers generated as a turn starts, see 501.1a. For modifiers generated as a card enters play, see 710.1.
+- **704.1b** A definite power generates a modifier “as” an event happens. Such modifiers can be one-shot or continuous. For modifiers generated as a turn starts, see 501.1a. For modifiers generated as a card enters play, see 710.1.
 
 ### 705. Links
 
@@ -1816,7 +1815,7 @@ The controller of a hero with:                 Can have any of the following com
 > Fire Blast, 1, Mage, Instant Ability—Fire  
 > Your hero deals 2 fire damage to target hero or ally.  
 
-- **716.1f** Some modifiers perform an action on, or reference information from, a set of cards. If a replacement modifier changes the set of card(s) involved, the first modifier looks at the cards in the altered set to determine what to affect or reference, not the original un- altered set.
+- **716.1f** Some modifiers perform an action on, or reference information from, a set of cards. If a replacement modifier changes the set of card(s) involved, the first modifier looks at the cards in the altered set to determine what to affect or reference, not the original unaltered set.
 
 ### 717. Replacing and preventing damage
 
@@ -2117,7 +2116,7 @@ As a combat concludes between an attacker and a defender, each deals combat dama
 
 **AWESOME:** A keyword power that cards can have. It means “At the start of your turn, each player may compliment this card. If he does, he draws a card.”
 
-**Basic:** A tag that some cards have on their type line, and a restriction that some payment and reward powers can have. A player can play a basic card or use a basic power only during his non- combat action phase while the chain is empty and he has priority. Bear Form: A keyword power that heroes can have. Each instance of the “Bear Form” power means your hero has both Protector and “When you play a non-Feral ability or strike with a weapon, destroy each ability that’s the source of a modifier granting your hero bear or cat form.” See Protector.
+**Basic:** A tag that some cards have on their type line, and a restriction that some payment and reward powers can have. A player can play a basic card or use a basic power only during his non-combat action phase while the chain is empty and he has priority. Bear Form: A keyword power that heroes can have. Each instance of the “Bear Form” power means your hero has both Protector and “When you play a non-Feral ability or strike with a weapon, destroy each ability that’s the source of a modifier granting your hero bear or cat form.” See Protector.
 
    Bear Form is also a tag on some abilities. This tag has no special rules, but can be referenced by other cards.
 
@@ -2139,13 +2138,13 @@ As a combat concludes between an attacker and a defender, each deals combat dama
 
 **Class (206.1a):** There are ten standard classes: Death Knight, Druid, Hunter, Mage, Paladin, Priest, Rogue, Shaman, Warlock, and Warrior. No other tag is a class, and so not all characters have a class. A card is a [class] card only if it has that tag on its type line. A card is a [class icon] card only if that icon appears on that card outside of its text box. A card shares a class with another card only if each has that tag on its type line.
 
-**Collection (800.2):** In a tournament, your collection is your side deck. In casual play, your collection includes all cards in your possession, but excludes the cards with which you started the current game. Any time you're told to choose a card from your collection and put it into a game zone, you must choose a legal card. Combat Damage (603.1): Combat damage is dealt during combat conclusion or by modifiers that specify that the damage they deal “counts as combat damage.” Any other damage is not combat damage, even if it’s dealt during a combat step. If both an attacker and defender remain as a non- sabotage combat concludes, the attacker deals a packet of combat damage equal to its ATK to the defender, and the defender simultaneously deals a packet of combat damage equal to its ATK to the attacker.
+**Collection (800.2):** In a tournament, your collection is your side deck. In casual play, your collection includes all cards in your possession, but excludes the cards with which you started the current game. Any time you're told to choose a card from your collection and put it into a game zone, you must choose a legal card. Combat Damage (603.1): Combat damage is dealt during combat conclusion or by modifiers that specify that the damage they deal “counts as combat damage.” Any other damage is not combat damage, even if it’s dealt during a combat step. If both an attacker and defender remain as a non-sabotage combat concludes, the attacker deals a packet of combat damage equal to its ATK to the defender, and the defender simultaneously deals a packet of combat damage equal to its ATK to the attacker.
 
 **Complete (702):** To complete a quest is to add one of its reward effects to the chain.
 
 **Conspicuous:** A keyword power that characters and weapons can have. Conspicuous on a character means “Opposing heroes and allies can protect against this character.” To protect with a character, exhaust it at the protect point of a combat step. A character has Conspicuous while associated with a weapon that has Conspicuous. Conspicuous has no other impact on that weapon.
 
-**Conditional Replacement Modifier (717.2d):** Some modifiers tell a player to perform one or more actions “if [something] would happen”, followed by a sentence starting with "If you do, prevent that [something]." This is a type of replacement modifier (even though it doesn't use the word 'instead') called a conditional prevention modifier, and follows the rules for applying non- prevention replacement modifiers. Such a modifier only creates a prevention modifier if those actions were actually performed. If such a modifier is applied to a packet of damage that cannot be prevented, it does as much as possible.
+**Conditional Replacement Modifier (717.2d):** Some modifiers tell a player to perform one or more actions “if [something] would happen”, followed by a sentence starting with "If you do, prevent that [something]." This is a type of replacement modifier (even though it doesn't use the word 'instead') called a conditional prevention modifier, and follows the rules for applying non-prevention replacement modifiers. Such a modifier only creates a prevention modifier if those actions were actually performed. If such a modifier is applied to a packet of damage that cannot be prevented, it does as much as possible.
 
 **Continuous Modifier (714):** Continuous modifiers modify the game over a period of time, and are either definite or indefinite. An indefinite modifier is generated by a card’s indefinite power. It has no specified duration and lasts until the game ends, or until that card is no longer in the appropriate zone with the appropriate power. A definite modifier is created by a definite power or a resolving link. It usually has a specified duration. If no duration is specified, such a modifier lasts until the game ends.
 
@@ -2425,7 +2424,7 @@ PPP, Pre-Priority Processing (410.5): Any time a player would get priority, pre-
 
 **Rift:** A keyword power that cards can have. It means “As you play this card, choose a [Horde] or [Alliance] race. This card costs (1) less to play for each ally you control of the chosen race.” The choice is made during the steps of adding a link to the chain (707.1e).
 
-**Sabotage:** A keyword power that characters can have, followed by a [thing]. Such a character can propose either a sabotage combat against a non-friendly [thing] or a normal combat against a non- friendly character. As a sabotage combat concludes, no combat damage is dealt, and powers that trigger “when [the attacker] sabotages” do so, even if it has 0 ATK. If a character protects during a sabotage combat, it stops being a sabotage.
+**Sabotage:** A keyword power that characters can have, followed by a [thing]. Such a character can propose either a sabotage combat against a non-friendly [thing] or a normal combat against a non-friendly character. As a sabotage combat concludes, no combat damage is dealt, and powers that trigger “when [the attacker] sabotages” do so, even if it has 0 ATK. If a character protects during a sabotage combat, it stops being a sabotage.
 
 **Search (413):** To search a zone is to look through all of the cards in that zone. If a modifier tells a player to search a deck, the owner of that deck shuffles it after that player has finished searching.
 
@@ -2503,4 +2502,4 @@ If a card with Warp is revealed while a link is resolving, before processing the
 
 If multiple cards with Warp are revealed simultaneously, they can be played in any order. The last one played will resolve first.
 
-**Wielder (303.2):** You may strike with a weapon you control only as a “wielder” you control becomes an attacker or defender. Unless otherwise specified, all heroes (and only heroes) are wielders. Will of the Forsaken: A keyword power that cards can have. It means “This card can't leave play unless it has fatal damage or 0 health.” Window: See Attack Window; Defend Window; Priority Window. Wrap-up Step (503.2): The final step of each turn. There are no priority windows during a wrap- up step, so nothing can be added to the chain. Any effects that trigger during a wrap-up step are added to the chain at the start of the next turn’s ready step. During a wrap-up step, if the turn player has more cards in hand than his maximum hand size, that player must discard down to that maximum hand size. The default maximum hand size is seven cards. X (707.1b): The cost of some links includes a variable amount represented by X. The value of X is chosen as part of a player adding such a link to the chain. That player can choose 0 or any positive integer. If a card’s cost or text contains an X, that X is treated as 0 unless that card is on the chain or resolving. While that card is on the chain or resolving, X is equal to the value chosen for it. If X appears in the text of a link but not in a cost, if the value of X isn’t defined, the controller of that link chooses the value of X at the appropriate time (either as it’s added to the chain or as it resolves.) You: If a link or modifier refers to “you,” it’s referring to the controller of that link or modifier. Zone (415): Cards can be in any one of six game zones: chain, deck, graveyard, hand, play, and removed from game (RFG). All players share two zones: chain and play. Each player has his own deck, graveyard, hand, and RFG zone. If a card is put into a deck, graveyard, hand, or RFG zone, it’s put into its owner’s instance of that zone. If a card changes zones, it becomes a different card.
+**Wielder (303.2):** You may strike with a weapon you control only as a “wielder” you control becomes an attacker or defender. Unless otherwise specified, all heroes (and only heroes) are wielders. Will of the Forsaken: A keyword power that cards can have. It means “This card can't leave play unless it has fatal damage or 0 health.” Window: See Attack Window; Defend Window; Priority Window. Wrap-up Step (503.2): The final step of each turn. There are no priority windows during a wrap-up step, so nothing can be added to the chain. Any effects that trigger during a wrap-up step are added to the chain at the start of the next turn’s ready step. During a wrap-up step, if the turn player has more cards in hand than his maximum hand size, that player must discard down to that maximum hand size. The default maximum hand size is seven cards. X (707.1b): The cost of some links includes a variable amount represented by X. The value of X is chosen as part of a player adding such a link to the chain. That player can choose 0 or any positive integer. If a card’s cost or text contains an X, that X is treated as 0 unless that card is on the chain or resolving. While that card is on the chain or resolving, X is equal to the value chosen for it. If X appears in the text of a link but not in a cost, if the value of X isn’t defined, the controller of that link chooses the value of X at the appropriate time (either as it’s added to the chain or as it resolves.) You: If a link or modifier refers to “you,” it’s referring to the controller of that link or modifier. Zone (415): Cards can be in any one of six game zones: chain, deck, graveyard, hand, play, and removed from game (RFG). All players share two zones: chain and play. Each player has his own deck, graveyard, hand, and RFG zone. If a card is put into a deck, graveyard, hand, or RFG zone, it’s put into its owner’s instance of that zone. If a card changes zones, it becomes a different card.

@@ -32,9 +32,6 @@
 4. **R8 — Sortir les données de référence du dépôt.** `Tools/PNJfromTTSmod/2236124562.json`
    (12 Mo) et `References/pdf/*.pdf` (7,2 Mo) alourdissent chaque clone ; un
    stockage externe ou Git LFS suffirait.
-5. **R9 — Un seul format de saisie des cartes.** `data/cards.ods` (binaire) et
-   `data/cards.csv` sont tous deux versionnés sans outil de synchronisation :
-   choisir le CSV comme source de vérité et documenter la conversion.
 
 ## 3. Consolider la documentation
 

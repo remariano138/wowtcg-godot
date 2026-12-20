@@ -23,7 +23,7 @@ Implémentation numérique du *World of Warcraft Trading Card Game* (set
 | `game_logic/tests/` | Scénarios headless (`test_scenarios.gd`), primitives, chaîne, gestionnaire de decks, simulation IA vs IA |
 | `renderer/` | `board_renderer.gd`, `card_node.gd`, `card_art.gd`, `deck_editor/`, `side_deck_swapper.gd`, scènes de test/playtest |
 | `input/` | `input_router.gd` : clics → actions proposées, surlignage de légalité |
-| `data/` | `cards.csv` (926 cartes, 20 colonnes), `tokens.csv`, `cards.ods` (source de saisie), `rules_deviations.md` (écarts assumés), `ui_timing_warnings.md` |
+| `data/` | `cards.csv` (926 cartes, 20 colonnes), `tokens.csv`, `rules_deviations.md` (écarts assumés), `ui_timing_warnings.md` |
 | `decks/` | 21 decks JSON (`battle_ready/`, `ideas/`, `templates/`) |
 | `Tools/` | Scripts Python d'import et de découpe d'images (`slice_cards.py`, `import_cards.py`, `implemented_synthesis.py`) |
 | `References/` | Règles officielles (`wow_rules.txt`, PDF), spec d'architecture (`Spec/`), notes de test |

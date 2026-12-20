@@ -109,11 +109,6 @@
       "_card_name": "Warden Tonarin"
     },
     {
-      "card_def_id": "outland_133",
-      "count": 2,
-      "_card_name": "Neeka"
-    },
-    {
       "card_def_id": "dark_portal_19",
       "count": 4,
       "_card_name": "Cat Form"
@@ -129,14 +124,14 @@
       "_card_name": "Galahandra Keeper of the Silent Grove"
     },
     {
+      "card_def_id": "dark_portal_170",
+      "count": 4,
+      "_card_name": "Jeleane Nightbreeze"
+    },
+    {
       "card_def_id": "dark_portal_196",
       "count": 4,
       "_card_name": "Warden Ravella"
-    },
-    {
-      "card_def_id": "dark_portal_194",
-      "count": 2,
-      "_card_name": "Vestia Abiectus"
     },
     {
       "card_def_id": "azeroth_209",
@@ -180,8 +175,6 @@
   ],
   "recommended_ai_id": "ai_generic",
   "source": "ideas",
-  "metadata": {
-
-  },
+  "metadata": {},
   "_hero_name": "Telrander"
 }

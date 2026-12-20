@@ -134,6 +134,11 @@
       "card_def_id": "azeroth_33",
       "count": 2,
       "_card_name": "Arcane Shot"
+    },
+    {
+      "card_def_id": "azeroth_156",
+      "count": 2,
+      "_card_name": "Burn Away"
     }
   ],
   "recommended_ai_id": "ai_generic",

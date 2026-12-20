@@ -95,6 +95,20 @@ static func authorize_deck(deck_id: String, db) -> Array[String]:
 	return authorize_deck_def(deck, db)
 
 
+# Rule 100.4 counts copies by NAME across the whole deck file — main AND side
+# deck, since any side card may be swapped into the main one. card_name -> total.
+# The deck editor reads this to cap its Add / +1 buttons and to label the pool;
+# authorize_deck_def below does the same sum inside its validation loop.
+static func copies_by_name(deck: DeckDefinition, db) -> Dictionary:
+	var counts: Dictionary = {}
+	for entries in [deck.card_entries, deck.side_entries]:
+		for entry in entries:
+			var def: CardDef = db.get_def(entry.card_def_id)
+			if def:
+				counts[def.card_name] = int(counts.get(def.card_name, 0)) + entry.count
+	return counts
+
+
 static func authorize_deck_def(deck: DeckDefinition, db) -> Array[String]:
 	var errors: Array[String] = validate_deck(deck)
 	if not db:

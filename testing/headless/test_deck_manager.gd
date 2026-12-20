@@ -1683,6 +1683,10 @@ func _test_side_deck() -> void:
 		if "maximum is %d" % DeckManager.MAX_COPIES_PER_NAME in e:
 			saw_copies = true
 	_check(saw_copies, "rule 100.4 counts copies across the main AND side decks")
+	# copies_by_name (what the deck editor caps Add / +1 with) agrees.
+	var dup_name: String = db.get_def(dup).card_name
+	_check(int(DeckManager.copies_by_name(deck, db).get(dup_name, 0)) == 5,
+		"copies_by_name sums one name over the main and side decks")
 
 	# A side card illegal for the hero is reported, prefixed as the side deck's.
 	deck.side_entries[0] = DeckCardEntry.make("azeroth_147", 1)   # Shield Bash, Warrior

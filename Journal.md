@@ -4,6 +4,83 @@
 
 <!-- NOUVELLE ENTRÉE ICI — au-dessus des précédentes -->
 
+## 2026-12-20 (soir) — Réduction du contexte permanent
+
+### Synthèse
+`CLAUDE.md` est chargé dans **chaque requête de chaque session** : à 843 Ko
+(≈ 210k tokens) il dominait le budget de contexte. Découpé en deux temps
+(référence par carte, puis détail par sous-système) : **843 Ko → 13 Ko**, soit
+un facteur ≈ 64. Contenu déplacé **verbatim**, couverture vérifiée ligne à
+ligne. Aucune logique de jeu modifiée — seuls des commentaires changent dans
+les fichiers `.gd`. Solde l'item **R10** du `ROADMAP.md`, en suivant le
+`PLAN.md` validé le 2026-12-18 (supprimé depuis, voir point d'attention 2).
+
+### Détail
+
+| Hash | Contenu |
+|---|---|
+| `5449a74` | **Extraction de la référence par carte.** 87 % de `CLAUDE.md` était de la donnée de consultation, utile seulement quand on touche une carte précise : la table des 272 recettes `effects` → `docs/reference/effects.md` (468 Ko), les 279 entrées de cartes implémentées → `docs/reference/implemented-cards.md` (263 Ko). Les deux sont indexés par clé en début de ligne (clé de recette, nom ou id de carte) et se lisent **par recherche, jamais en entier** — contrat écrit dans `CLAUDE.md` § « Card data format » et rappelé aux étapes 1, 3 et 5 du workflow carte. `CLAUDE.md` : 843 → 117 Ko |
+| `3abe570` | **Découpage par sous-système.** 11 fichiers créés : `docs/architecture/` (`priority.md`, `triggers.md`), `docs/rules/` (`combat.md`, `card-data.md`, `card-uniqueness.md`, `equipment.md`, `win-conditions.md`), `docs/ui/` (`input-and-layout.md`, `hotseat.md`), `docs/workflow/` (`decks.md`, `backlog.md`), plus `docs/INDEX.md` comme point d'entrée. `CLAUDE.md` : 117 → **13 Ko** |
+| `19dc7e1` | Correction d'un lien mort introduit dans `3abe570` : `docs/INDEX.md` pointait vers `testing/TEST_PLAN.md`, supprimé dans `e463658` |
+
+### Ce qui reste dans `CLAUDE.md` (13 Ko) et pourquoi
+Contexte projet, index des références à la demande, workflow carte en 6 étapes,
+invariants du moteur, carte des modules, colonnes CSV + contrat de consultation,
+conventions IA.
+
+**Déviation assumée du `PLAN.md`**, qui visait « `CLAUDE.md` < 3 Ko », donc un
+pur fichier-pointeur : les invariants et la carte des modules sont restés. Ce
+sont les règles qu'un agent doit connaître *sans qu'on lui dise d'aller les
+chercher* (« les fonctions de règles ne touchent jamais le bus », « les stats
+dérivées ne sont jamais mises en cache ») ; dans un fichier-pointeur elles se
+font violer parce que personne ne les a lues. Ce qui est parti, c'est ce qu'on
+consulte une fois qu'on sait en avoir besoin.
+
+### Renvois mis à jour
+- **Commentaires `.gd` : 12 repointés** sur les 17 recensés (5 dans `5449a74`,
+  8 dans `3abe570` — un fichier compte deux fois). Les 4 restants
+  (`primitives.gd:11`, `base_ai.gd:6957`, `base_ai.gd:7202`, `event_bus.gd:5`)
+  visent des sections restées dans `CLAUDE.md`.
+- Les 13 renvois « see the *X* section » enfermés dans le contenu déplacé sont
+  résolus par une table **section → fichier** dans `docs/INDEX.md`, plutôt
+  qu'en réécrivant du texte sous contrat verbatim. Chaque fichier de `docs/`
+  porte en en-tête la ligne qui y renvoie.
+- Également à jour : `data/rules_deviations.md`, `data/ui_timing_warnings.md`,
+  `README.md` (ligne `CLAUDE.md` + nouvelle ligne `docs/`), `ROADMAP.md`
+  (R10 soldé, R13 repointé).
+
+### Vérifications
+- **Couverture** : chaque ligne non vide de l'ancien `CLAUDE.md` apparaît
+  exactement une fois dans le nouvel ensemble (comparaison automatisée des deux
+  côtés ; les seules « manquantes » sont des lignes d'un index intermédiaire
+  réécrit volontairement).
+- **Clés de recette** : aucune perdue (`comm` entre l'ancienne et la nouvelle
+  liste de clés → vide).
+- **Non vérifié** : les 4 suites `game_logic/tests/*.tscn` n'ont pas été
+  rejouées, aucun binaire Godot n'étant disponible dans l'environnement courant
+  (session Windows, `D:\wowtcg-godot`). Les 8 fichiers `.gd` touchés ne le sont
+  que dans des commentaires (2 à 9 lignes de diff chacun, aucune instruction).
+
+### État Git
+`main` en avance de 3 commits sur `origin/main` (`5449a74`, `3abe570`,
+`19dc7e1`), non poussés. Reste non commité : `project.godot` (voir le point
+d'attention 2 de l'entrée précédente).
+
+### Points d'attention
+1. Rejouer les 4 suites headless sur une machine disposant de Godot pour
+   confirmer que les modifications de commentaires n'ont rien cassé (avec le
+   reliquat de `e463658` : `test_deck_manager` sur les trois decks modifiés).
+2. **`e463658` (« decks: adjust … lists ») a supprimé au passage quatre
+   fichiers sans rapport** : `PLAN.md`, `testing/TEST_PLAN.md`,
+   `docs/opencode-dev-optimization.md` et `.opencode/skills/journal/SKILL.md`.
+   Vraisemblablement un `git add -A` emportant les suppressions que l'entrée
+   précédente signalait comme « non commitées ». À restaurer si voulu :
+   `git checkout 59f0a32 -- testing/TEST_PLAN.md` (la baseline de test y est
+   documentée et `docs/INDEX.md` la référençait).
+3. `TODO.md` : T10 et T12 visent encore `CLAUDE.md`. T12 (« documenter la
+   procédure de test ») serait à réorienter vers un `testing/TEST_PLAN.md`
+   restauré plutôt que vers le guide court.
+
 ## 2026-12-20 — Dimanche 20 décembre 2026
 
 ### Synthèse

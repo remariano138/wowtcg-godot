@@ -70,11 +70,18 @@ d'attention 2 de l'entrée précédente).
 1. Rejouer les 4 suites headless sur une machine disposant de Godot pour
    confirmer que les modifications de commentaires n'ont rien cassé (avec le
    reliquat de `e463658` : `test_deck_manager` sur les trois decks modifiés).
-2. **`e463658` (« decks: adjust … lists ») a supprimé au passage quatre
-   fichiers sans rapport** : `PLAN.md`, `testing/TEST_PLAN.md`,
+2. **`e463658` (« decks: adjust … lists ») a supprimé quatre fichiers sans
+   rapport avec son message** : `PLAN.md`, `testing/TEST_PLAN.md`,
    `docs/opencode-dev-optimization.md` et `.opencode/skills/journal/SKILL.md`.
-   Vraisemblablement un `git add -A` emportant les suppressions que l'entrée
-   précédente signalait comme « non commitées ». À restaurer si voulu :
+   Chronologie établie : `59f0a32` les ajoute à 16:57 (fin du rebase),
+   `e463658` les supprime à 17:08, et l'entrée de Journal `4e55bdf` (17:09) les
+   décrit une minute plus tard comme des « suppressions non commitées » — ce
+   qui était déjà faux. **Intention non établie** : git n'enregistre pas
+   l'opération qui a retiré ces fichiers de l'arbre de travail, et la
+   suppression a pu être délibérée (`docs/opencode-dev-optimization.md` se
+   présentait comme une proposition non implémentée, `PLAN.md` comme un plan
+   non appliqué). Ce qui est sûr, c'est qu'elle est **invisible dans
+   l'historique**, le message du commit n'en disant rien. À restaurer si voulu :
    `git checkout 59f0a32 -- testing/TEST_PLAN.md` (la baseline de test y est
    documentée et `docs/INDEX.md` la référençait).
 3. `TODO.md` : T10 et T12 visent encore `CLAUDE.md`. T12 (« documenter la

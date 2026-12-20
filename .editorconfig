@@ -23,6 +23,6 @@ trim_trailing_whitespace = true
 
 # PAS de trim_trailing_whitespace en Markdown : deux espaces en fin de ligne
 # sont un retour à la ligne significatif (utilisé dans CLAUDE.md et
-# References/wow_rules.md).
+# references/wow_rules.md).
 [*.md]
 trim_trailing_whitespace = false

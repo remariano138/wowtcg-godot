@@ -25,7 +25,7 @@ première vérification datée, sans trace de sa résolution ; T15-T19 n'ont jam
 
 ## P2 — Hygiène du dépôt
 
-1. **T9** — ⬜ Corriger `References/SandboxVsDuelTable.txt`, qui documente
+1. **T9** — ⬜ Corriger `references/SandboxVsDuelTable.txt`, qui documente
    `scenes/boards/SandboxTable.tscn` et `DuelTable.tscn`, deux fichiers
    inexistants : soit les scènes reviennent, soit la note est mise à jour.
    Recoupe T21. *(effort : 10 min)*
@@ -37,12 +37,12 @@ première vérification datée, sans trace de sa résolution ; T15-T19 n'ont jam
    *(Le TODO annonçait 13 entrées ; il y en a 11.)* *(effort : 5 min)*
 3. **T5** — ✅ **Fait** (2026-12-19) : fichier vestige à nom BOM supprimé.
 4. **T6** — ✅ **Fait** (2026-12-20) : `.gitignore` corrigé en
-   `Tools/atlas_cache/`, commentaire `Tools/slice_cards.py`.
+   `tools/atlas_cache/`, commentaire `tools/slice_cards.py`.
 5. **T7** — ✅ **Fait** : `scratch_tmp/` retiré du suivi (`59f0a32`) **et**
    ajouté à `.gitignore` (2026-12-20) — sans quoi il revenait au premier
    `git add -A`.
-6. **T8** — ✅ **Fait** (2026-12-20) : les 3 docstrings de `Tools/*.py` disent
-   `Tools/`.
+6. **T8** — ✅ **Fait** (2026-12-20) : les 3 docstrings de `tools/*.py` disent
+   `tools/`.
 7. **T10** — ✅ **Fait** (2026-12-20) : la puce `logic/BasicAI_behavior.txt`
    « legacy » est retirée de `docs/workflow/backlog.md` (elle avait quitté
    `CLAUDE.md` au découpage `3abe570`).
@@ -59,22 +59,22 @@ première vérification datée, sans trace de sa résolution ; T15-T19 n'ont jam
    (`create_token`, `prevent`, `put_damage`, `draw_one`, `mark_decked`,
    `shuffle_*`…). *(effort : 30 min)*
 2. **T21** — ⬜ Ajouter un avertissement en tête des documents archivés
-   (`References/Spec/wowtcg_architecture_spec_1.md`,
-   `References/SandboxVsDuelTable.txt`) renvoyant vers le document actif : ils
+   (`references/spec/wowtcg_architecture_spec_1.md`,
+   `references/SandboxVsDuelTable.txt`) renvoyant vers le document actif : ils
    sont marqués « archivé » dans `docs/INDEX.md`, mais rien ne le dit dans le
    fichier lui-même. Recoupe T9. *(effort : 10 min)*
 3. **T12** — 🟡 **Partiel** : la procédure de test est documentée par
    `testing/TEST_PLAN.md` (2026-12-19, restauré le 2026-12-20) — prérequis
    Godot/Flatpak, commandes headless, inventaire des 4 suites, baseline,
    procédure d'ajout de tests. **Reste** à y écrire que `assets/cards/` doit
-   être régénéré par `Tools/slice_cards.py` avant tout test visuel.
+   être régénéré par `tools/slice_cards.py` avant tout test visuel.
    *(effort : 5 min)*
 4. **T13** — ✅ **Fait** (2026-12-20) : `.editorconfig` porte `end_of_line`,
    `insert_final_newline`, et l'indentation par tabulation pour `*.gd` /
    `*.{json,tscn,tres,godot,cfg}`, espaces pour `*.py`.
    **`trim_trailing_whitespace` est délibérément faux en Markdown** : deux
    espaces en fin de ligne y sont un retour à la ligne significatif, utilisé
-   dans `CLAUDE.md` et `References/wow_rules.md`.
+   dans `CLAUDE.md` et `references/wow_rules.md`.
 5. **T14** — ✅ **Fait** (2026-12-20) : `.gitattributes` marque `binary` les
    `.png` / `.jpg` / `.wav` / `.ogg` / `.pdf` / `.ods` — 147 fichiers suivis,
    vérifié. **Les `.json` de `decks/` restent du TEXTE**, contrairement à ce que

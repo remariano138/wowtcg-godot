@@ -1,0 +1,19 @@
+[remap]
+
+importer="csv_translation"
+type="Translation"
+uid="uid://ckcd6r38hjpc0"
+
+[deps]
+
+files=["res://tools/raw_import.name.translation", "res://tools/raw_import.faction.translation", "res://tools/raw_import.type.translation", "res://tools/raw_import.subtype.translation", "res://tools/raw_import.cost.translation", "res://tools/raw_import.rarity.translation", "res://tools/raw_import.artist.translation", "res://tools/raw_import.edition.translation"]
+
+source_file="res://tools/raw_import.csv"
+dest_files=["res://tools/raw_import.name.translation", "res://tools/raw_import.faction.translation", "res://tools/raw_import.type.translation", "res://tools/raw_import.subtype.translation", "res://tools/raw_import.cost.translation", "res://tools/raw_import.rarity.translation", "res://tools/raw_import.artist.translation", "res://tools/raw_import.edition.translation"]
+
+[params]
+
+compress=1
+delimiter=0
+unescape_keys=false
+unescape_translations=true

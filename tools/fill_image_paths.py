@@ -1,6 +1,6 @@
 """
 For every row in data/cards.csv with an empty image_path, looks up a matching
-entry in Tools/cards_master.csv by sanitized name and fills it in.
+entry in tools/cards_master.csv by sanitized name and fills it in.
 Run this after adding new cards to the database.
 """
 

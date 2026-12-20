@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 
-JSON_PATH = Path(__file__).parent.parent / "Tools" / "PNJfromTTSmod" / "2236124562.json"
+JSON_PATH = Path(__file__).parent.parent / "tools" / "PNJfromTTSmod" / "2236124562.json"
 OUTPUT_PATH = Path(__file__).parent / "unique_face_urls.txt"
 
 

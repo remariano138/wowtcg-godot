@@ -6,10 +6,10 @@ uid="uid://b2gaohmg1p0ya"
 
 [deps]
 
-files=["res://Tools/cards_master.image.translation"]
+files=["res://tools/cards_master.image.translation"]
 
-source_file="res://Tools/cards_master.csv"
-dest_files=["res://Tools/cards_master.image.translation"]
+source_file="res://tools/cards_master.csv"
+dest_files=["res://tools/cards_master.image.translation"]
 
 [params]
 

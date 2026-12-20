@@ -2,7 +2,7 @@
 
 **Version 7.4 — Updated July 23, 2013**
 
-(Markdown conversion of `References/pdf/wow_rules.pdf`, 81 pages)
+(Markdown conversion of `references/pdf/wow_rules.pdf`, 81 pages)
 
 ## Contents
 

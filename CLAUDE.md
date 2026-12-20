@@ -1,7 +1,7 @@
 ﻿# Project context
 
 This is a digital implementation of a simplified WoW TCG ruleset.
-Always check the rules in `References/wow_rules.txt` before implementing any
+Always check the rules in `references/wow_rules.txt` before implementing any
 keyword or card effect — do not rely on general CCG knowledge (Magic,
 Hearthstone) since WoW TCG has its own specific rulings.
 
@@ -22,7 +22,7 @@ début de ligne et se lisent par **recherche**, jamais en entier :
 |---|---|---|
 | `docs/reference/effects.md` | les 272 recettes de la colonne `effects` | la clé de recette (`heal_source:self`) |
 | `docs/reference/implemented-cards.md` | les 279 cartes implémentées | le nom ou l'id (`Seva Shadowdancer`, `azeroth_216`) |
-| `References/wow_rules.txt` | le rulebook complet | le numéro de règle (`602.3`) |
+| `references/wow_rules.txt` | le rulebook complet | le numéro de règle (`602.3`) |
 | `data/rules_deviations.md` | les écarts volontaires au rulebook | le nom de la carte |
 
 Détail par sous-système — ouvrir le fichier concerné par la tâche en cours :
@@ -48,7 +48,7 @@ Détail par sous-système — ouvrir le fichier concerné par la tâche en cours
 ## Implementing a card — required steps
 
 1. Find the card in `data/cards.csv` (grep by name). **Chercher aussi la carte dans `docs/reference/implemented-cards.md`** (si elle y est déjà, l'entrée dit exactement ce qui est implémenté). Read the card image to get exact card text. If `image_path` is blank but the image file exists under `assets/cards/`, fill in `image_path` now.
-2. **Confirm the card text with the user before writing any code.** Also check `References/wow_rules.txt` for any keywords or mechanics.
+2. **Confirm the card text with the user before writing any code.** Also check `references/wow_rules.txt` for any keywords or mechanics.
 3. **Chercher la mécanique dans `docs/reference/effects.md` avant d'écrire du code** — une recette existante la couvre souvent déjà, et en dupliquer une est le défaut le plus fréquent. Puis implémenter : engine actions in `game_logic/stack_resolver.gd`, AI heuristics in `game_logic/ai/base_ai.gd` if needed. **A card granting the hero a keyword needs no new flag** — `hero_keyword:KEYWORD` for a while-in-play grant, `hero_grant_keyword:KEYWORD` for a timed one, a `GameState.FORM_GRANTS` entry for something a form confers. All three are read by the one `_has_keyword` funnel.
 4. Write headless test scenarios in `game_logic/tests/test_scenarios.gd` covering the new mechanic.
 5. Update `data/cards.csv`: set `data_status=verified`, `engine_status=implemented`, fill `power_text` and `effects` recipe. Do this last, after tests pass. **Puis ajouter la ligne de recette dans `docs/reference/effects.md` (si la clé est nouvelle) et l'entrée de carte dans `docs/reference/implemented-cards.md`** — ces deux fichiers sont la source de vérité, pas `CLAUDE.md`.

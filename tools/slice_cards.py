@@ -9,7 +9,7 @@ from PIL import Image
 
 # ── Paths ────────────────────────────────────────────────────────────────────
 ROOT        = Path(__file__).parent.parent
-JSON_PATH   = ROOT / "Tools" / "PNJfromTTSmod" / "2236124562.json"
+JSON_PATH   = ROOT / "tools" / "PNJfromTTSmod" / "2236124562.json"
 IMAGES_DIR  = Path.home() / "OneDrive" / "Documents" / "My Games" / "Tabletop Simulator" / "Mods" / "Images"
 CACHE_DIR   = Path(__file__).parent / "atlas_cache"
 CDN_MIRROR  = "https://steamusercontent-a.akamaihd.net"

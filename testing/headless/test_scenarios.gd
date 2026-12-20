@@ -12789,7 +12789,7 @@ func _test_chain_lightning() -> void:
 		"sc46-g2: 2nd target still took wave-2's 2 dmg despite the 1st target dying first")
 
 	# sc46-h / sc46-i: Untargetable — card-specific override of the normal
-	# Untargetable rule (References/wow_rules.txt ~line 4215): CANNOT be the
+	# Untargetable rule (references/wow_rules.txt ~line 4215): CANNOT be the
 	# 1st target, but CAN be the 2nd (or 3rd) target of Chain Lightning only.
 	var state6 := _base_state(db, "p1_hero", "p2_hero")
 	_add_resources(state6, "p1", 5)
@@ -13224,7 +13224,7 @@ func _test_multi_shot() -> void:
 
 # ══════════════════════════════════════════════════════════════════════════════
 # SCENARIO 47 — Untargetable (Jeleane Nightbreeze, dark_portal_170): "This card
-# can't be targeted" (References/wow_rules.txt ~line 4215, in play only). Links
+# can't be targeted" (references/wow_rules.txt ~line 4215, in play only). Links
 # can't choose it as a target (rule 706), but combat is NOT targeting (601.2b)
 # and non-targeted effects (AoE) are unaffected. A target that BECOMES
 # Untargetable after the announce is illegal at resolution (glossary 4217) —

@@ -13,8 +13,8 @@ Dernière vérification : 2026-12-20.
 | `CLAUDE.md` | invariants, carte des modules, workflow carte, colonnes CSV, conventions IA | normatif | en entier |
 | `docs/reference/effects.md` | les 272 recettes de la colonne `effects` | normatif | **par recherche de clé** |
 | `docs/reference/implemented-cards.md` | les 279 cartes implémentées | normatif | **par recherche de nom ou d'id** |
-| `References/wow_rules.txt` | rulebook complet | normatif (source) | par numéro de règle |
-| `References/pdf/` | rulebook PDF, SimpleRules | normatif (source) | — |
+| `references/wow_rules.txt` | rulebook complet | normatif (source) | par numéro de règle |
+| `references/pdf/` | rulebook PDF, SimpleRules | normatif (source) | — |
 | `data/rules_deviations.md` | écarts volontaires au rulebook | normatif | par nom de carte |
 | `data/ui_timing_warnings.md` | avertissements de timing UI | explicatif | en entier |
 | `docs/architecture/priority.md` | boucle de priorité, chaîne, choix à résolution immédiate | normatif | en entier |
@@ -35,8 +35,8 @@ Dernière vérification : 2026-12-20.
 | `docs/ui/hotseat.md` | deux humains sur un écran | normatif | en entier |
 | `testing/TEST_PLAN.md` | plan de test : prérequis Godot, commandes headless, inventaire des 4 suites, baseline, procédure d'ajout de tests | normatif | en entier |
 | `game_logic/tests/*.tscn` | les 4 suites headless (`test_primitives`, `test_stack`, `test_scenarios`, `test_deck_manager`) + `sim_ai_vs_ai.gd` | — | — |
-| `References/Spec/wowtcg_architecture_spec_1.md` | ancienne spécification d'architecture | **archivé** — `CLAUDE.md` fait foi | — |
-| `References/SandboxVsDuelTable.txt` | ancien guide de scènes | **archivé** — scènes disparues | — |
+| `references/spec/wowtcg_architecture_spec_1.md` | ancienne spécification d'architecture | **archivé** — `CLAUDE.md` fait foi | — |
+| `references/SandboxVsDuelTable.txt` | ancien guide de scènes | **archivé** — scènes disparues | — |
 
 ## Où vit chaque section de l'ancien `CLAUDE.md`
 

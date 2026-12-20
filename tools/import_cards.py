@@ -1,6 +1,6 @@
 """
 Converts the wowcards.info export format into cards.csv.
-Input:  Tools/raw_import.csv
+Input:  tools/raw_import.csv
 Output: data/cards.csv
 """
 import csv

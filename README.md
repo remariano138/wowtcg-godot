@@ -6,7 +6,7 @@ Implémentation numérique du *World of Warcraft Trading Card Game* (set
 
 ## Objet / Objectifs
 
-- Reproduire fidèlement le règles du WoW TCG (`References/wow_rules.txt`),
+- Reproduire fidèlement le règles du WoW TCG (`references/wow_rules.txt`),
   y compris les cas limites (fenêtres de priorité, chaîne d'interruptions,
   combat en plusieurs étapes, mots-clés, équipement, formes de héros).
 - Séparer strictement **état**, **moteur de règles**, **bus d'événements**,
@@ -25,8 +25,8 @@ Implémentation numérique du *World of Warcraft Trading Card Game* (set
 | `input/` | `input_router.gd` : clics → actions proposées, surlignage de légalité |
 | `data/` | `cards.csv` (926 cartes, 20 colonnes), `tokens.csv`, `rules_deviations.md` (écarts assumés), `ui_timing_warnings.md` |
 | `decks/` | 21 decks JSON (`battle_ready/`, `ideas/`, `templates/`) |
-| `Tools/` | Scripts Python d'import et de découpe d'images (`slice_cards.py`, `import_cards.py`, `implemented_synthesis.py`) |
-| `References/` | Règles officielles (`wow_rules.txt`, PDF), spec d'architecture (`Spec/`), notes de test |
+| `tools/` | Scripts Python d'import et de découpe d'images (`slice_cards.py`, `import_cards.py`, `implemented_synthesis.py`) |
+| `references/` | Règles officielles (`wow_rules.txt`, PDF), spec d'architecture (`spec/`), notes de test |
 | `CLAUDE.md` | Guide court : invariants du moteur, carte des modules, workflow carte, colonnes CSV, conventions IA |
 | `docs/` | Documentation détaillée — `docs/INDEX.md` est le point d'entrée ; `docs/reference/` contient les recettes `effects` et le catalogue des cartes implémentées |
 | `scratch_tmp/` | Captures d'écran de travail (vestige, suivi par Git) |
@@ -46,6 +46,6 @@ Implémentation numérique du *World of Warcraft Trading Card Game* (set
   par scène dans l'éditeur ; 893 tests (773 scénarios, 89 deck manager,
   24 primitives, 7 chaîne). Aucun runner headless documenté, aucune CI.
 - **Assets** : `assets/cards/` (art découpé, > 3,5 Go) est gitignoré et absent
-  du poste ; `Tools/slice_cards.py` doit le régénérer avant tout test visuel.
+  du poste ; `tools/slice_cards.py` doit le régénérer avant tout test visuel.
 - **Git** : branche `main` = `origin/main` (`f0c75aa`), `project.godot` modifié,
   `skills/` (dépôt Git imbriqué, 1,8 Mo) non suivi et non ignoré.

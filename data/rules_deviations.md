@@ -1,7 +1,7 @@
 # Rules deviations
 
 Engine behavior that intentionally contradicts (or narrows) the printed card
-text or `References/wow_rules.txt`, for traceability. Every entry here should
+text or `references/wow_rules.txt`, for traceability. Every entry here should
 be reflected by a code comment at the enforcement site pointing back to this
 file.
 
@@ -1316,7 +1316,7 @@ only your hero."
 
 The second clause is printed WITHOUT "if able" on this card. The comprehensive
 rules quote the same card WITH it (the 601.2d worked example under
-`References/wow_rules.txt`, "…and can attack only your hero if able."), and
+`references/wow_rules.txt`, "…and can attack only your hero if able."), and
 601.2c defines the whole modifier class as carrying that fallback: "However,
 if such a proposal can't be made (because there are no such characters in
 play, or all such characters are Elusive, for example), any other legal

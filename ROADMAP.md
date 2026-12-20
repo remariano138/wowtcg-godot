@@ -29,8 +29,8 @@
 3. **R7 — Éclater `game_logic/stack_resolver.gd`.** 18 801 lignes / 513
    fonctions : extraire par famille (annonce, ciblage, résolution, combat,
    effets continus) derrière une façade conservant l'API publique.
-4. **R8 — Sortir les données de référence du dépôt.** `Tools/PNJfromTTSmod/2236124562.json`
-   (12 Mo) et `References/pdf/*.pdf` (7,2 Mo) alourdissent chaque clone ; un
+4. **R8 — Sortir les données de référence du dépôt.** `tools/PNJfromTTSmod/2236124562.json`
+   (12 Mo) et `references/pdf/*.pdf` (7,2 Mo) alourdissent chaque clone ; un
    stockage externe ou Git LFS suffirait.
 
 ## 3. Consolider la documentation
@@ -42,12 +42,12 @@
    `docs/rules/`, `docs/ui/`, `docs/workflow/` ; index dans `docs/INDEX.md`.
    `CLAUDE.md` ne garde que les invariants et les workflows.
 2. **R11 — Générer le catalogue des cartes implémentées.**
-   `Tools/implemented_synthesis.py` produit déjà la synthèse : la brancher pour
+   `tools/implemented_synthesis.py` produit déjà la synthèse : la brancher pour
    que la liste documentaire ne soit plus maintenue à la main.
-3. **R12 — Réconcilier spec et code.** `References/Spec/wowtcg_architecture_spec_1.md`
+3. **R12 — Réconcilier spec et code.** `references/spec/wowtcg_architecture_spec_1.md`
    n'est citée que 5 fois dans le code ; relier chaque module à sa section
    (ou acter que le document est historique et l'archiver explicitement).
-4. **R13 — Nettoyer les références mortes.** `References/SandboxVsDuelTable.txt`
+4. **R13 — Nettoyer les références mortes.** `references/SandboxVsDuelTable.txt`
    décrit `scenes/boards/SandboxTable.tscn` et `DuelTable.tscn`, tous deux
    disparus, et `docs/workflow/backlog.md` renvoie encore à
    `logic/BasicAI_behavior.txt`.
@@ -56,8 +56,8 @@
 
 1. **R14 — Remplir les 450 lignes de `data/cards.csv` sans type ni coût.**
    Elles occupent la moitié du fichier sans être jouables ni testables ;
-   l'import (`Tools/import_cards.py`, `raw_import.csv`) doit pouvoir les
-   compléter depuis les données déjà présentes dans `Tools/`.
+   l'import (`tools/import_cards.py`, `raw_import.csv`) doit pouvoir les
+   compléter depuis les données déjà présentes dans `tools/`.
 2. **R15 — Statuer sur les 39 cartes `data_status=unchecked`.** Soit elles
    passent `verified` après relecture de l'image, soit elles sortent du jeu de
    données, pour que l'indicateur redevienne fiable.
@@ -75,5 +75,5 @@
    fichiers de mods Steam : il faut documenter la provenance et les conditions
    de redistribution avant toute publication.
 3. **R19 — Empaqueter l'art de façon reproductible.** `assets/cards/` (3,5 Go)
-   n'existe qu'après `Tools/slice_cards.py` ; documenter la chaîne complète
+   n'existe qu'après `tools/slice_cards.py` ; documenter la chaîne complète
    (téléchargement des atlas → découpe → vérification du nombre de fichiers).

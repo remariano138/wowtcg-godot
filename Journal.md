@@ -61,6 +61,37 @@ consulte une fois qu'on sait en avoir besoin.
   (session Windows, `D:\wowtcg-godot`). Les 8 fichiers `.gd` touchés ne le sont
   que dans des commentaires (2 à 9 lignes de diff chacun, aucune instruction).
 
+### Lot d'hygiène et remise à plat du `TODO.md`
+
+`72dba79` — six items triviaux soldés, deux avec un écart assumé par rapport à
+la formulation d'origine :
+
+| Item | Contenu |
+|---|---|
+| T6 | `.gitignore` : `Tools/atlas_cache/` (la casse minuscule laissait le cache d'atlas **non ignoré** sur un système sensible à la casse) |
+| T7 | `.gitignore` : ajout de `scratch_tmp/` — non suivi depuis `59f0a32` mais pas ignoré, donc il revenait au premier `git add -A` |
+| T8 | `Tools/*.py` : trois docstrings disaient `tools/` |
+| T10 | `docs/workflow/backlog.md` : puce `logic/BasicAI_behavior.txt` retirée |
+| T13 | `.editorconfig` : `end_of_line`, `insert_final_newline`, tabulation pour `*.gd` et `*.{json,tscn,tres,godot,cfg}`, espaces pour `*.py`. **`trim_trailing_whitespace` volontairement faux en Markdown** : deux espaces en fin de ligne y sont un retour à la ligne significatif, utilisé dans `CLAUDE.md` et `References/wow_rules.md` — l'appliquer globalement, comme le demandait le TODO, aurait cassé la mise en forme |
+| T14 | `.gitattributes` : `binary` sur `.png` / `.jpg` / `.wav` / `.ogg` / `.pdf` / `.ods` — 147 fichiers suivis, vérifié, aucun fichier texte touché. **Les `.json` de `decks/` restent du TEXTE**, contrairement à la formulation d'origine (« `.json` de données ») : ils sont écrits et relus à la main, et leur diff ligne à ligne est le seul moyen de relire un changement de liste de deck |
+
+**`TODO.md` réécrit** avec des statuts contrôlés dans l'arbre de travail et non
+d'après ses propres cases : **9 faits, 1 partiel, 5 ouverts**. Corrections
+relevées au passage : T1 et T3 étaient cochés « à faire » alors qu'ils sont
+réglés depuis `59f0a32` ; T11 porte sur **11** entrées et non 13 (lignes
+385-395 de `test_scenarios.gd`) ; **T2 et T15-T19 n'existent pas** (T2 disparu
+sans trace de sa résolution, T15-T19 jamais attribués) ; deux items portaient le
+numéro de liste `3.` en P3. Ajout de **T22** : annuler la modification non
+committée de `project.godot`.
+
+### Le point `project.godot`, précisé
+La montée en 4.7 **est committée** (`59f0a32`) — il n'y a plus de version en
+attente. La seule modification pendante est une régression d'une ligne qui
+repointe `run/main_scene` de `res://playtest.tscn` vers
+`res://scenes/boards/DuelTable.tscn`, chemin inexistant : l'annulation exacte de
+T1. Rien à y conserver ; non annulée faute d'accord explicite (modification non
+écrite par la session).
+
 ### Suites — restauration et abandon
 
 - **`testing/TEST_PLAN.md` restauré** depuis `59f0a32` : fichier récent

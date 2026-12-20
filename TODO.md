@@ -42,7 +42,7 @@
    `logic/BasicAI_behavior.txt` « legacy » : ce fichier a été supprimé avec
    `_archive/` au commit `2ae3e60`. *(effort : 2 min)*
 7. **T11** — [ ] Réindenter les 13 entrées du tableau `tests` de
-   `game_logic/tests/test_scenarios.gd` (lignes ~390-395) qui utilisent une
+   `testing/headless/test_scenarios.gd` (lignes ~390-395) qui utilisent une
    tabulation au lieu de deux : elles sont bien enregistrées, mais le mélange
    d'indentation rend le bloc illisible et fragile au copier-coller.
    *(effort : 5 min)*

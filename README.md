@@ -20,7 +20,7 @@ Implémentation numérique du *World of Warcraft Trading Card Game* (set
 |---|---|
 | `game_logic/` | Moteur : `stack_resolver.gd` (priorité/chaîne), `turn_manager.gd`, `state/` (GameState, CardInstance, zones, buffs), `actions/primitives.gd`, `deck_manager.gd`, `side_deck_swap.gd`, `stats/`, `audio/` |
 | `game_logic/ai/` | `base_ai.gd` (heuristiques), `generic_ai.gd`, `full_random_ai.gd`, profils dans `ai_profiles/` |
-| `game_logic/tests/` | Scénarios headless (`test_scenarios.gd`), primitives, chaîne, gestionnaire de decks, simulation IA vs IA |
+| `testing/headless/` | Scénarios headless (`test_scenarios.gd`), primitives, chaîne, gestionnaire de decks, simulation IA vs IA |
 | `renderer/` | `board_renderer.gd`, `card_node.gd`, `card_art.gd`, `deck_editor/`, `side_deck_swapper.gd`, scènes de test/playtest |
 | `input/` | `input_router.gd` : clics → actions proposées, surlignage de légalité |
 | `data/` | `cards.csv` (926 cartes, 20 colonnes), `tokens.csv`, `rules_deviations.md` (écarts assumés), `ui_timing_warnings.md` |

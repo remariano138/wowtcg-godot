@@ -47,12 +47,12 @@ echo "run_tests: class cache refreshed (--import)"
 
 # ------------------------------------------------------------------ suite map
 declare -A SUITES
-SUITES[test_stack]="res://game_logic/tests/test_stack.tscn"
-SUITES[test_primitives]="res://game_logic/tests/test_primitives.tscn"
-SUITES[test_deck_manager]="res://game_logic/tests/test_deck_manager.tscn"
-SUITES[test_scenarios]="res://game_logic/tests/test_scenarios.tscn"
+SUITES[test_stack]="res://testing/headless/test_stack.tscn"
+SUITES[test_primitives]="res://testing/headless/test_primitives.tscn"
+SUITES[test_deck_manager]="res://testing/headless/test_deck_manager.tscn"
+SUITES[test_scenarios]="res://testing/headless/test_scenarios.tscn"
 # SceneTree script (runs 40 full AI-vs-AI games, detects stalls) — via -s.
-SUITES[sim_ai_vs_ai]="res://game_logic/tests/sim_ai_vs_ai.gd"
+SUITES[sim_ai_vs_ai]="res://testing/headless/sim_ai_vs_ai.gd"
 
 # ------------------------------------------------------------------- arguments
 STOP_ON_FAIL=false

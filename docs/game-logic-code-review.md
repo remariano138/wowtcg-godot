@@ -7,7 +7,7 @@ classiques, choix de callbacks, mémoire, style GDScript, notes Godot 4.7).
 ## 1. Périmètre et méthode
 
 - **Contenu** : logique pure en `RefCounted`/`Resource` + 3 nœuds (autoloads).
-  Fichiers tests (`game_logic/tests/`, ~52 000 lignes) hors analyse détaillée.
+  Fichiers tests (`testing/headless/`, ~52 000 lignes) hors analyse détaillée.
 - **Lecture intégrale** (21 fichiers) : `game_manager.gd`, `turn_manager.gd` (681 l.),
   `deck_manager.gd` (608 l.), `side_deck_swap.gd`, `pending_action.gd`, `timing.gd`,
   `event_bus.gd`, `events/game_event.gd` (835 l.), `state/` (`game_state.gd` 2057 l.,

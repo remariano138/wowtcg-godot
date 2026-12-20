@@ -61,8 +61,17 @@ decks. Aucun code de moteur ou de rendu n'a été modifié.
 - Résultats du run complet (headless, 4.7.2) : `test_primitives` 150/0 ✓ · `test_stack` 46/0 ✓ · `test_scenarios` 5948/0 ✓ · `test_deck_manager` 1116/8 (8 échecs = checks d'art `assets/cards/tokens/*`, dossiers git-ignorés) · `sim_ai_vs_ai` **FAIL** : deadlocks réels reproduits (3 sur les premières parties, phases action/ready, IA passant indéfiniment — paires ex. `alliance_mage_litori_frostburn` vs `alliance_hunter_elendril`, `alliance_hunter_elendril` vs `horde_warrior_gorebelly`).
 - Constats documentés dans `docs/tests-code-review.md` (§ 5 exécution, § 5.1 cache, § 5.2 deadlocks) ; synthèse des actions passée à 6 entrées.
 
+#### 7. Regroupement des tests Godot dans `testing/`
+
+- **Soir** — Déplacement de tous les tests sous `testing/`, organisés par famille :
+  - `game_logic/tests/` → **`testing/headless/`** (5 harnais : `test_primitives`, `test_stack`, `test_scenarios`, `test_deck_manager`, `sim_ai_vs_ai` + `.tscn`/`.uid`), chemins mis à jour dans `testing/run_tests.sh` et dans les `.tscn` (références `uid://` conservées).
+  - `renderer/tests/` → **`testing/playtest/`** (`playtest.gd`, `phase3_test.*`, `specific_playtest.gd` + `.uid`).
+  - Scènes racine conservées : `playtest.tscn` (scène principale, `run/main_scene` inchangé) et `specific_playtest.tscn` — seuls les chemins de scripts référencés sont réécrits (`res://testing/playtest/…`) ; correction du `extends "res://testing/playtest/playtest.gd"` dans `specific_playtest.gd`.
+- Docs vivantes mises à jour (`README.md`, `ROADMAP.md`, `TODO.md`, `CLAUDE.md`, `game_logic/ai/ai_functions.md`, `decks/templates/README.md`, `docs/tests-code-review.md`, `docs/game-logic-code-review.md`, `docs/network-multiplayer-plan.md`) ; historique de `Journal.md` laissé intact.
+- Re-validation headless (flatpak 4.7.2) depuis les nouveaux chemins : `test_primitives` 150/0 ✓ · `test_stack` 46/0 ✓ · `test_scenarios` 5948/0 ✓ · `test_deck_manager` 1116/8 (toujours les seuls checks d'art git-ignorés) — identique au baseline.
+
 ### État Git
-- Dépôt racine `wowtcg-godot` : 7 commits distants récupérés puis 2 commits locaux (`59f0a32`, `e463658`) poussés de l'après-midi ; `main` et `origin/main` alignés. Le commit `4e8094b` (revue de code, audit des tests, `testing/run_tests.sh`) est rebasé au-dessus et poussé. `project.godot` : `run/main_scene=res://playtest.tscn` + `features 4.7` déjà committés dans `59f0a32` — l'écart local (montée 4.6→4.7) est devenu redondant et a été jeté. Restent non suivis : `.opencode/`, `docs/network-multiplayer-plan.md`.
+- Dépôt racine `wowtcg-godot` : regroupement des tests dans `testing/headless/` + `testing/playtest/` (renames suivis, `.uid` conservés) ; chemins des docs et du runner mis à jour ; re-validation headless conforme au baseline (seuls restent les 8 checks d'art `assets/cards/tokens/*` git-ignorés). `project.godot` inchangé ce soir (`run/main_scene=res://playtest.tscn`, features 4.7). Restent non suivis : `.opencode/`, `docs/network-multiplayer-plan.md`, `References/…` (travail d'un autre agent).
 - Sous-dépôt `skills/` (`main`) : 1 commit du jour (`f8c87df`), toujours en avance de 1 sur `origin/main`, travail propre ; push impossible faute de permission sur `vl4dt/godot-skills`.
 
 ### Points d'attention

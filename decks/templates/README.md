@@ -10,7 +10,7 @@ template, pick a hero, and swap the flexible slots for hero-class cards.
   hero: `validate_deck` requires a hero and would reject them.
 - **To use one:** copy the JSON into `decks/ideas/`, give it a new `deck_id`
   (= filename stem), a `display_name`, and a `hero_card_def_id`. Then run
-  `game_logic/tests/test_deck_manager.gd` — it authorizes every shipped deck,
+  `testing/headless/test_deck_manager.gd` — it authorizes every shipped deck,
   so faction/class/Talent/4-copy problems fail there rather than at the menu.
 - **Same file format and same conventions as a real deck list**, including the
   `card_entries` ordering (Quests → Equipment → everything else; within each

@@ -12,7 +12,7 @@
 3. **R3 — Migration vers gdUnit4 ou GUT.** Remplacer le harnais maison
    (`_pass`/`_fail`, impressions console) par un framework fournissant
    découverte, filtrage, rapports JUnit et mesures de couverture.
-4. **R4 — Découpage de `game_logic/tests/test_scenarios.gd`.** 48 155 lignes /
+4. **R4 — Découpage de `testing/headless/test_scenarios.gd`.** 48 155 lignes /
    2,3 Mo dans un seul fichier : à répartir par domaine (combat, mots-clés,
    équipement, IA, deck), un fichier par famille de cartes.
 
@@ -23,7 +23,7 @@
    `project.godot` attend `scenes/` ; une
    arborescence `scenes/boards/`, `scenes/tests/`, `scenes/ui/` rendrait la
    convention visible et supprimerait la référence morte.
-2. **R6 — Éclater `renderer/tests/playtest.gd`.** 10 589 lignes pour une seule
+2. **R6 — Éclater `testing/playtest/playtest.gd`.** 10 589 lignes pour une seule
    scène : séparer table de jeu, HUD, dialogues et log rendrait le fichier
    navigable et testable par morceaux.
 3. **R7 — Éclater `game_logic/stack_resolver.gd`.** 18 801 lignes / 513

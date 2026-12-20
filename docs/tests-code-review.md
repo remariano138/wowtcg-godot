@@ -1,4 +1,4 @@
-# Audit des tests — `game_logic/tests/` (WoW TCG, Godot 4.x)
+# Audit des tests — `testing/headless/` (WoW TCG, Godot 4.x)
 
 Audit de la suite de tests de la couche de règles, conduit le 20/12/2026 en
 lecture intégrale des 5 fichiers (52 283 lignes) + analyse statique automatisée

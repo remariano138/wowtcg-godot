@@ -1,4 +1,4 @@
-extends "res://renderer/tests/playtest.gd"
+extends "res://testing/playtest/playtest.gd"
 
 # ── Specific repro scene ────────────────────────────────────────────────────────
 #

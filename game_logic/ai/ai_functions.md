@@ -35,7 +35,7 @@ Other properties:
 | `base_ai.gd` → `_best_damage_target` | Priority 0: lethal-on-hero shortcut for the heuristics built on it (Radak sacrifice, damage+heal powers). |
 | `base_ai.gd` → `_get_hero_power_actions` (generic single-target branch) | Damage powers like Ta'zo's `deal_damage_to_target`: when any legal target is lethal, ONLY lethal-target actions are returned — so even FullRandomAI picks a kill (the hero alone if the hero is lethal). |
 | `base_ai.gd` → `_get_ally_power_actions` | Targeted ally powers (Grimdron): lethal candidates are tried first, then most-damaged order. |
-| `renderer/tests/playtest.gd` → `_handle_enter_play_target` | AI choice for enter-play targeted damage (Taz'dingo-style): picks among lethal targets first, random legal target otherwise. |
+| `testing/playtest/playtest.gd` → `_handle_enter_play_target` | AI choice for enter-play targeted damage (Taz'dingo-style): picks among lethal targets first, random legal target otherwise. |
 
 ---
 
@@ -283,7 +283,7 @@ targeting flow (`input_router.start_targeting`).
 | `full_random_ai.gd` → `decide_action` | Checked FIRST, before any random pick — the ambush is deterministic, never left to the dice. |
 | `generic_ai.gd` → `decide_action` | Also checked first (step 1 of its pipeline); GenericAI calls `combat_instant_action` directly, not via `super` — it has no random fallback. |
 
-Tests: scenario 34 in `game_logic/tests/test_scenarios.gd`.
+Tests: scenario 34 in `testing/headless/test_scenarios.gd`.
 
 ## `BaseAI.evasion_action(state, db, player_id) -> PendingAction`
 
@@ -343,7 +343,7 @@ Related Form behaviors:
 - `BaseAI.choose_form_return` always pays the 2 (the engine only opens the
   choice when affordable).
 
-Tests: the Forms block in `game_logic/tests/test_scenarios.gd`
+Tests: the Forms block in `testing/headless/test_scenarios.gd`
 (`_test_ai_bear_form_flash_in`, `_test_ai_bash_freezes_attacking_hero`,
 `_test_ai_hero_attack_lethal_gate`, `_test_ai_claw_ambush`).
 

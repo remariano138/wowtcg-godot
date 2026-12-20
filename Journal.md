@@ -45,7 +45,7 @@ decks. Aucun code de moteur ou de rendu n'a été modifié.
 | Hash | Contenu |
 |---|---|
 | `59f0a32` | `3594c65` (correction de `main_scene` vers `res://playtest.tscn`, ajout de `testing/TEST_PLAN.md` et `docs/opencode-dev-optimization.md`) rebasé au-dessus des 7 commits distants du jour. Conflit add/add sur `Journal.md` résolu en conservant l'entrée du 2026-12-20 et en réintégrant l'ancienne entrée comme section `## 2026-12-19`. `scratch_tmp/` (10 fichiers), suivi côté distant et présent en non-suivi en local avec un contenu identique (vérifié par `cmp`), retiré du suivi ; item T1 soldé |
-| `e463658` | Ajustement de trois listes : Elendril (`-1` Sky-Hunter Swift Boots, `-1` Track Humanoids, `+1` Krol Blade, `+1` Edgemaster's Handguards), Sen'zir Beastwalker (`+2` Burn Away), Telrander / *ideas* (`-2` Neeka, `-2` Vestia Abiectus, `+4` Jeleane Nightbreeze, Warden Ravella porté à 4, objet `metadata` compacté). **Non vérifié** : `game_logic/tests/test_deck_manager.tscn` n'a pas pu être exécuté (aucun binaire Godot disponible dans l'environnement courant) |
+| `e463658` | Ajustement de trois listes : Elendril (`-1` Sky-Hunter Swift Boots, `-1` Track Humanoids, `+1` Krol Blade, `+1` Edgemaster's Handguards), Sen'zir Beastwalker (`+2` Burn Away), Telrander / *ideas* (`-2` Neeka, `-2` Vestia Abiectus, `+4` Jeleane Nightbreeze, Warden Ravella porté à 4, objet `metadata` compacté). **Validé** le 2026-12-20 au moyen de `testing/run_tests.sh test_deck_manager` (flatpak Godot 4.7.2) : les trois decks passent charges, autorisation et round-trip (1116 vérifications ≥60 cartes/hero/authorized) — les seuls échecs (8) restent les checks d'art des tokens git-ignorés `assets/cards/tokens/*.jpg` |
 
 #### 5. Revue de code `game_logic/` — `docs/game-logic-code-review.md`
 
@@ -70,7 +70,7 @@ decks. Aucun code de moteur ou de rendu n'a été modifié.
 2. Traiter `skills/` dans le dépôt parent (T4 : l'ignorer, le retirer ou le déclarer en sous-module).
 3. Uniformiser les exit codes des harnais de test (`quit(0/1)`) : `test_primitives.gd:47`, `test_stack.gd:29`, `test_scenarios.gd:806` (audit § 3.1).
 4. Investiguer les deadlocks reproduits par `sim_ai_vs_ai` (audit § 5.2 : driver vs resolver) et conditionner les checks d'art de `test_deck_manager` (dépendance `assets/cards/` git-ignorée).
-5. Rejouer `test_deck_manager` sur une machine disposant de Godot et incluant `e463658` pour valider la légalité des trois decks modifiés.
+5. ~~Rejouer `test_deck_manager` sur une machine disposant de Godot et incluant `e463658` pour valider la légalité des trois decks modifiés.~~ — fait (cf. § 4, `e463658`) : les trois decks sont valides.
 
 ## 2026-12-19
 

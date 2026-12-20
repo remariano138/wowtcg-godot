@@ -33,6 +33,7 @@ Dernière vérification : 2026-12-20.
 | `docs/workflow/backlog.md` | chantiers ouverts | informatif | en entier |
 | `docs/ui/input-and-layout.md` | surlignage, graveyard, mute, attachment spread, layout | normatif | par sous-section |
 | `docs/ui/hotseat.md` | deux humains sur un écran | normatif | en entier |
+| `testing/TEST_PLAN.md` | plan de test : prérequis Godot, commandes headless, inventaire des 4 suites, baseline, procédure d'ajout de tests | normatif | en entier |
 | `game_logic/tests/*.tscn` | les 4 suites headless (`test_primitives`, `test_stack`, `test_scenarios`, `test_deck_manager`) + `sim_ai_vs_ai.gd` | — | — |
 | `References/Spec/wowtcg_architecture_spec_1.md` | ancienne spécification d'architecture | **archivé** — `CLAUDE.md` fait foi | — |
 | `References/SandboxVsDuelTable.txt` | ancien guide de scènes | **archivé** — scènes disparues | — |

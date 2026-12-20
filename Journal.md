@@ -61,6 +61,26 @@ consulte une fois qu'on sait en avoir besoin.
   (session Windows, `D:\wowtcg-godot`). Les 8 fichiers `.gd` touchés ne le sont
   que dans des commentaires (2 à 9 lignes de diff chacun, aucune instruction).
 
+### Suites — restauration et abandon
+
+- **`testing/TEST_PLAN.md` restauré** depuis `59f0a32` : fichier récent
+  (2026-12-19) et toujours valide. Une puce périmée corrigée (§7 « Scène
+  principale manquante » : corrigé depuis par `59f0a32`, avec le rappel de ne
+  pas committer la modification en attente de `project.godot`). Référencé de
+  nouveau dans `docs/INDEX.md`.
+- **`PLAN.md` abandonné** : c'était le plan de réorganisation documentaire du
+  2026-12-18, soit précisément le chantier exécuté ci-dessus — périmé par son
+  application (son §4 mappait des plages de lignes d'un `CLAUDE.md` de 843 Ko
+  qui n'existe plus). Trois de ses cinq corrections du §5 sont faites ou sans
+  objet (phrase prétendument tronquée : elle ne l'était pas ; note de nommage
+  Hotseat/DuelTable : dans `docs/ui/hotseat.md` ; statut et date par document :
+  dans `docs/INDEX.md`). Les **deux restantes sont reportées dans `TODO.md`**
+  en T20 (`primitives.md` périmé sur `move_card` / `move_card_silent` / liste
+  des primitives) et T21 (avertissement en tête des documents archivés).
+- `TODO.md` : T10 repointé vers `docs/workflow/backlog.md`, T12 marqué fait
+  pour l'essentiel par `testing/TEST_PLAN.md` et réorienté (ne plus viser
+  `CLAUDE.md`).
+
 ### État Git
 `main` en avance de 3 commits sur `origin/main` (`5449a74`, `3abe570`,
 `19dc7e1`), non poussés. Reste non commité : `project.godot` (voir le point

@@ -38,9 +38,10 @@
    `scenes/boards/SandboxTable.tscn` et `DuelTable.tscn`, deux fichiers
    inexistants : soit les scènes reviennent, soit la note est mise à jour.
    *(effort : 10 min)*
-6. **T10** — [ ] Retirer de `CLAUDE.md` la mention de
+6. **T10** — [ ] Retirer de `docs/workflow/backlog.md` la mention de
    `logic/BasicAI_behavior.txt` « legacy » : ce fichier a été supprimé avec
-   `_archive/` au commit `2ae3e60`. *(effort : 2 min)*
+   `_archive/` au commit `2ae3e60`. (La puce a quitté `CLAUDE.md` lors du
+   découpage du 2026-12-20, `3abe570`.) *(effort : 2 min)*
 7. **T11** — [ ] Réindenter les 13 entrées du tableau `tests` de
    `testing/headless/test_scenarios.gd` (lignes ~390-395) qui utilisent une
    tabulation au lieu de deux : elles sont bien enregistrées, mais le mélange
@@ -49,12 +50,27 @@
 
 ## P3 — Qualité et outillage
 
-1. **T12** — [ ] Documenter dans `CLAUDE.md` la procédure de test actuelle
-   (quelle scène ouvrir, quel total `PASS` attendu par suite : 773 / 89 / 24 / 7)
-   et le fait que `assets/cards/` doit être régénéré par `Tools/slice_cards.py`
-   avant tout test visuel : rien de tout cela n'est écrit aujourd'hui.
-   *(effort : 20 min)*
-2. **T13** — [ ] Compléter `.editorconfig` (aujourd'hui limité à `charset`) avec
+1. **T12** — [~] Documenter la procédure de test actuelle. **Fait pour
+   l'essentiel** par `testing/TEST_PLAN.md` (2026-12-19, restauré le
+   2026-12-20) : prérequis Godot/Flatpak, commandes headless, inventaire des
+   4 suites, baseline observée, procédure d'ajout de tests. Reste à y ajouter
+   que `assets/cards/` doit être régénéré par `Tools/slice_cards.py` avant tout
+   test visuel. Ne plus viser `CLAUDE.md`, devenu un guide court.
+   *(effort : 5 min)*
+2. **T20** — [ ] Corriger `game_logic/actions/primitives.md`, périmé sur trois
+   points (repris du §5 de `PLAN.md`, plan abandonné le 2026-12-20) : décrire
+   `move_card` comme un nettoyage à **toute sortie de jeu** et non seulement à
+   l'entrée au graveyard (c'est l'invariant 400.6a énoncé par `CLAUDE.md`) ;
+   préciser que `move_card_silent` ne fait que swapper zones/`zone_id`, sans
+   cleanup, et est **réservée au setup** ; compléter la liste des primitives
+   (`create_token`, `prevent`, `put_damage`, `draw_one`, `mark_decked`,
+   `shuffle_*`…). *(effort : 30 min)*
+3. **T21** — [ ] Ajouter un avertissement en tête des documents archivés
+   (`References/Spec/wowtcg_architecture_spec_1.md`,
+   `References/SandboxVsDuelTable.txt`) renvoyant vers le document actif — ils
+   sont déjà marqués « archivé » dans `docs/INDEX.md`, mais rien ne le dit dans
+   le fichier lui-même. Recoupe T9. *(effort : 10 min)*
+4. **T13** — [ ] Compléter `.editorconfig` (aujourd'hui limité à `charset`) avec
    `indent_style = tab` et `indent_size = 1` pour `*.gd`, et
    `trim_trailing_whitespace = true` : ces règles ne sont pas portées par le
    dépôt. *(effort : 5 min)*

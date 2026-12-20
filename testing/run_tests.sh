@@ -2,7 +2,7 @@
 #
 # run_tests.sh — run the WoW TCG headless test suites with Godot 4.x.
 #
-# Locates Godot (binary on PATH, or the org.godotengine.Godot flatpak), then
+# Locates Godot ($GODOT env var, binary on PATH, or the org.godotengine.Godot flatpak), then
 # runs every headless test suite and reports a per-suite PASS/FAIL summary.
 # Exits non-zero if any suite fails/crashes, so it is usable both locally and
 # as a CI entry point.
@@ -22,7 +22,9 @@ cd "$PROJECT_DIR" || exit 1
 
 # ---------------------------------------------------------------- Godot lookup
 GODOT_BIN=""
-if command -v godot >/dev/null 2>&1; then
+if [ -n "${GODOT:-}" ]; then
+	GODOT_BIN="$GODOT"
+elif command -v godot >/dev/null 2>&1; then
 	GODOT_BIN="$(command -v godot)"
 elif command -v godot4 >/dev/null 2>&1; then
 	GODOT_BIN="$(command -v godot4)"

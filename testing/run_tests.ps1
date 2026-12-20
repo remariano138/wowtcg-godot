@@ -1,7 +1,7 @@
 # Lance les suites de tests headless.
 # Godot est cherché dans cet ordre : variable d'environnement GODOT, puis `godot` dans le PATH.
-# Usage : .\tools\run_tests.ps1            (toutes les suites)
-#         .\tools\run_tests.ps1 scenarios  (suites dont le nom contient "scenarios")
+# Usage : .\testing\run_tests.ps1            (toutes les suites)
+#         .\testing\run_tests.ps1 scenarios  (suites dont le nom contient "scenarios")
 param([string]$Filter = "")
 
 $root = Split-Path $PSScriptRoot -Parent
@@ -16,11 +16,14 @@ if (-not $godot -or -not (Test-Path $godot)) {
     exit 2
 }
 
-$suites = Get-ChildItem "$root\game_logic\tests" -Filter "test_*.tscn" | Where-Object { $_.Name -like "*$Filter*" }
+# .godot/ est ignore par git : un import rafraichit le cache des class_name (clone frais).
+Start-Process $godot -ArgumentList '--headless', '--path', "`"$root`"", '--import' -NoNewWindow -Wait -RedirectStandardOutput (Join-Path ([IO.Path]::GetTempPath()) "godot_import.txt") | Out-Null
+
+$suites = Get-ChildItem "$root\testing\headless" -Filter "test_*.tscn" | Where-Object { $_.Name -like "*$Filter*" }
 $failed = @()
 foreach ($s in $suites) {
     $out = Join-Path ([IO.Path]::GetTempPath()) "godot_$($s.BaseName).txt"
-    $p = Start-Process $godot -ArgumentList '--headless', '--path', "`"$root`"", "res://game_logic/tests/$($s.Name)" `
+    $p = Start-Process $godot -ArgumentList '--headless', '--path', "`"$root`"", "res://testing/headless/$($s.Name)" `
         -NoNewWindow -Wait -PassThru -RedirectStandardOutput $out
     $summary = Get-Content $out | Select-String "^=== .*passed" | Select-Object -Last 1
     Write-Host ("{0,-24} {1}" -f $s.BaseName, $summary)

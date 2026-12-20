@@ -7,7 +7,7 @@ Hearthstone) since WoW TCG has its own specific rulings.
 
 Card data lives in: `data/cards.csv` (plus `data/tokens.csv` for effect-created
 tokens — both load into one `CardDatabase` via `load_all()`)
-Active playtest scene: `renderer/tests/playtest.gd` (human vs AI, full UI)
+Active playtest scene: `testing/playtest/playtest.gd` (human vs AI, full UI)
 Engine lives in: `game_logic/` — see Architecture section below.
 
 
@@ -50,7 +50,7 @@ Détail par sous-système — ouvrir le fichier concerné par la tâche en cours
 1. Find the card in `data/cards.csv` (grep by name). **Chercher aussi la carte dans `docs/reference/implemented-cards.md`** (si elle y est déjà, l'entrée dit exactement ce qui est implémenté). Read the card image to get exact card text. If `image_path` is blank but the image file exists under `assets/cards/`, fill in `image_path` now.
 2. **Confirm the card text with the user before writing any code.** Also check `references/wow_rules.txt` for any keywords or mechanics.
 3. **Chercher la mécanique dans `docs/reference/effects.md` avant d'écrire du code** — une recette existante la couvre souvent déjà, et en dupliquer une est le défaut le plus fréquent. Puis implémenter : engine actions in `game_logic/stack_resolver.gd`, AI heuristics in `game_logic/ai/base_ai.gd` if needed. **A card granting the hero a keyword needs no new flag** — `hero_keyword:KEYWORD` for a while-in-play grant, `hero_grant_keyword:KEYWORD` for a timed one, a `GameState.FORM_GRANTS` entry for something a form confers. All three are read by the one `_has_keyword` funnel.
-4. Write headless test scenarios in `game_logic/tests/test_scenarios.gd` covering the new mechanic.
+4. Write headless test scenarios in `testing/headless/test_scenarios.gd` covering the new mechanic.
 5. Update `data/cards.csv`: set `data_status=verified`, `engine_status=implemented`, fill `power_text` and `effects` recipe. Do this last, after tests pass. **Puis ajouter la ligne de recette dans `docs/reference/effects.md` (si la clé est nouvelle) et l'entrée de carte dans `docs/reference/implemented-cards.md`** — ces deux fichiers sont la source de vérité, pas `CLAUDE.md`.
 6. **Ask the user whether the newly implemented card should be added to any deck(s)** in `decks/battle_ready/*.json`. Do not add it unprompted.
 
@@ -83,7 +83,7 @@ Détail par sous-système — ouvrir le fichier concerné par la tâche en cours
 | `game_logic/priority_policy.md` | Why the engine must NOT auto-pass after each announcement. Holding priority is normally weakly dominated (the opponent gets a window after every resolution, so stacking shields nothing and only leaks information) — **except** that a non-empty chain locks the turn player out of sorcery speed, which is a real reason the non-turn player stacks during the opponent's action phase. **Read before simplifying the priority loop.** |
 | `game_logic/ai/base_ai.gd` | AI action selection — `get_reasonable_actions` → scored → best chosen. |
 | `renderer/board_renderer.gd` | Visual layer: card nodes, highlights, animations. No rules logic. |
-| `renderer/tests/playtest.gd` | The running playtest scene. Wires everything together. AI + human. |
+| `testing/playtest/playtest.gd` | The running playtest scene. Wires everything together. AI + human. |
 | `input/input_router.gd` | Human input → PendingAction. The only place that calls `submit_action` for humans. |
 
 

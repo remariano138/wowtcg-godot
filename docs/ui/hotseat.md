@@ -7,7 +7,7 @@ section » de `docs/INDEX.md`.
 
 **Note de nommage** : « Duel Table » vient d'une scène `DuelTable.tscn` qui
 n'existe plus dans le dépôt. La scène vivante est `playtest.tscn` →
-`renderer/tests/playtest.gd`, décrite ci-dessous.
+`testing/playtest/playtest.gd`, décrite ci-dessous.
 
 ---
 

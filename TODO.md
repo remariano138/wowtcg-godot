@@ -30,7 +30,7 @@ première vérification datée, sans trace de sa résolution ; T15-T19 n'ont jam
    inexistants : soit les scènes reviennent, soit la note est mise à jour.
    Recoupe T21. *(effort : 10 min)*
 2. **T11** — ⬜ Réindenter les **11** entrées du tableau `tests` de
-   `game_logic/tests/test_scenarios.gd` (lignes 385-395, de
+   `testing/headless/test_scenarios.gd` (lignes 385-395, de
    `_test_escape_artist_interrupts_ability` à `_test_ai_blink_evasion`) qui
    utilisent une tabulation au lieu de deux. Elles sont bien enregistrées, mais
    le mélange d'indentation rend le bloc illisible et fragile au copier-coller.

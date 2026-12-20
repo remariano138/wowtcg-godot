@@ -84,6 +84,45 @@ sans trace de sa résolution, T15-T19 jamais attribués) ; deux items portaient 
 numéro de liste `3.` en P3. Ajout de **T22** : annuler la modification non
 committée de `project.godot`.
 
+### Colonnes CSV, `project.godot` et inventaire des scènes
+
+| Hash | Contenu |
+|---|---|
+| — | **T22 soldé** : la modification non committée de `project.godot` est annulée (`git checkout --`). `run/main_scene` = `res://playtest.tscn`, arbre propre |
+| `ba22142` | **Noms de colonnes corrigés dans `CLAUDE.md`** + suppression de `phase3_test` |
+
+**La liste de colonnes de `CLAUDE.md` était fausse depuis l'origine** : elle
+donnait les noms de propriétés `CardDef` (`set_id`, `card_num`, `card_type`,
+`faction`, `class_restriction`, `subtype_detail`, `printed_atk`,
+`printed_health`) au lieu de l'en-tête réel du fichier (`expansion`,
+`collector_number`, `type`, `alignment`, `class`, `tags`, `atk`, `health`). Les
+20 positions correspondaient, donc rien n'était cassé — mais un `grep` sur un
+nom de colonne documenté ne trouvait rien dans le CSV, et la table des recettes
+parle partout de « la colonne `tags` », introuvable dans la liste. **Ce sont les
+noms d'en-tête qui portent la charge** : `CardDatabase.load_csv` indexe par nom
+(`row.get("expansion")`), jamais par position, donc un renommage casse le
+chargement **silencieusement** (le `get` renvoie `""`). `CLAUDE.md` donne
+désormais l'en-tête réel, la table de correspondance des huit colonnes
+renommées au chargement, et le fait qu'`engine_status` est un **filtre** et non
+un champ. *(Erreur recopiée telle quelle lors du découpage de la veille : les
+noms n'avaient pas été vérifiés contre le fichier.)*
+
+**Inventaire des 8 scènes** : aucune n'est morte (chacune a son script, aucun
+manquant). Deux suspectes à l'âge, une seule supprimée.
+
+- **`renderer/tests/phase3_test.tscn` / `.gd` — supprimée.** Démo d'architecture
+  de juillet (1 seul commit, jamais retouchée pendant que `board_renderer.gd`
+  bougeait 53 fois) : une carte bleue et 4 boutons, pour prouver que le renderer
+  est piloté par événements. Démontré depuis par `playtest.gd`. Ses deux
+  références dans `testing/TEST_PLAN.md` retirées avec elle. À noter : ses
+  appels `GameLogic.*` correspondaient **encore** aux signatures actuelles — ce
+  n'est donc pas du code cassé qui est parti, mais du code redondant.
+- **`specific_playtest.tscn` — conservée.** Ce n'est pas un test périmé mais un
+  **outil de debug ponctuel** : il reconstruit une situation précise à la
+  demande (ici une fenêtre d'attaque où le seul coup légal est le pouvoir
+  d'Elder Moorf). `TEST_PLAN.md` le décrit désormais comme tel plutôt que comme
+  un « playtest ciblé ».
+
 ### Le point `project.godot`, précisé
 La montée en 4.7 **est committée** (`59f0a32`) — il n'y a plus de version en
 attente. La seule modification pendante est une régression d'une ligne qui

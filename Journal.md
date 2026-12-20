@@ -10,7 +10,9 @@
 Journée de documentation et de nettoyage du dépôt : audit initial (README,
 ROADMAP, TODO), conversion des règles officielles en Markdown, restructuration
 du guide `skills/AGENTS.md` et suppression de fichiers morts. Aucun code de
-moteur ou de rendu n'a été modifié.
+moteur ou de rendu n'a été modifié. En fin de journée, synchronisation avec
+`origin/main` (7 commits distants récupérés, travail local rebasé par-dessus)
+et ajustement de trois listes de decks.
 
 ### Détail
 
@@ -35,16 +37,23 @@ moteur ou de rendu n'a été modifié.
 |---|---|---|
 | `f8c87df` | 15:27 | Restructuration : `AGENTS.md` réécrit en guide de travail du dépôt (147 lignes), création de `docs/usage.md` (208 lignes), `CLAUDE.md` réduit à un pointeur `@AGENTS.md`, mise à jour de `README.md` et `CONTEXT.md`. `scripts/validate-skills.sh` : 91/91 checks OK ; `scripts/verify.sh` identique au baseline (35 passés / 23 échecs préexistants). Push vers `vl4dt/godot-skills` refusé (pas de droit d'écriture pour `JMarianoIFSTTAR`) |
 
+#### 4. Synchronisation avec `origin/main` et listes de decks
+
+| Hash | Contenu |
+|---|---|
+| `59f0a32` | `3594c65` (correction de `main_scene` vers `res://playtest.tscn`, ajout de `testing/TEST_PLAN.md` et `docs/opencode-dev-optimization.md`) rebasé au-dessus des 7 commits distants du jour. Conflit add/add sur `Journal.md` résolu en conservant l'entrée du 2026-12-20 et en réintégrant l'ancienne entrée comme section `## 2026-12-19`. `scratch_tmp/` (10 fichiers), suivi côté distant et présent en non-suivi en local avec un contenu identique (vérifié par `cmp`), retiré du suivi ; item T1 soldé |
+| `e463658` | Ajustement de trois listes : Elendril (`-1` Sky-Hunter Swift Boots, `-1` Track Humanoids, `+1` Krol Blade, `+1` Edgemaster's Handguards), Sen'zir Beastwalker (`+2` Burn Away), Telrander / *ideas* (`-2` Neeka, `-2` Vestia Abiectus, `+4` Jeleane Nightbreeze, Warden Ravella porté à 4, objet `metadata` compacté). **Non vérifié** : `game_logic/tests/test_deck_manager.tscn` n'a pas pu être exécuté (aucun binaire Godot disponible dans l'environnement courant) |
+
 ### État Git
-- Dépôt racine `wowtcg-godot` : 5 commits du jour, poussés sur `origin/main` (`remariano138/wowtcg-godot`, commit `06a82cd`) ; restent non commités `project.godot` (montée de version 4.6 → 4.7) et `skills/` (dépôt imbriqué non suivi).
-- Sous-dépôt `skills/` (`main`) : 1 commit du jour (`f8c87df`), en avance de 1 sur `origin/main`, travail propre ; push impossible faute de permission sur `vl4dt/godot-skills`.
+- Dépôt racine `wowtcg-godot` : 7 commits distants récupérés puis 2 commits locaux (`59f0a32`, `e463658`) poussés ; `main` et `origin/main` alignés. Reste non commité : `project.godot` (voir point d'attention 2), ainsi que les suppressions non commitées de `PLAN.md`, `.opencode/skills/journal/SKILL.md`, `docs/opencode-dev-optimization.md` et `testing/TEST_PLAN.md`.
+- Sous-dépôt `skills/` (`main`) : inchangé — toujours en avance de 1 (`f8c87df`), push impossible faute de permission sur `vl4dt/godot-skills`.
 
 ### Points d'attention
 1. Obtenir l'accès en écriture sur `vl4dt/godot-skills` (ou un fork) pour pousser `f8c87df`.
-2. Trancher la version de Godot pour `project.godot` (T3 : committer la montée 4.7 ou revenir à 4.6).
+2. `project.godot` porte une modification non commitée qui **repointe `run/main_scene` vers `res://scenes/boards/DuelTable.tscn`**, un chemin inexistant dans le dépôt : la committer annulerait la correction de `59f0a32`. La montée `config/features` en 4.7, elle, est déjà committée dans `59f0a32` — il n'y a plus de montée de version en attente (T3 soldé de fait).
 3. Traiter `skills/` dans le dépôt parent (T4 : l'ignorer, le retirer ou le déclarer en sous-module).
-4. Corriger la scène principale morte `res://scenes/boards/DuelTable.tscn` (T1).
-
+4. ~~Corriger la scène principale morte `res://scenes/boards/DuelTable.tscn` (T1)~~ — fait dans `59f0a32`.
+5. Rejouer `test_deck_manager` sur une machine disposant de Godot pour valider la légalité des trois decks modifiés dans `e463658`.
 
 ## 2026-12-19
 

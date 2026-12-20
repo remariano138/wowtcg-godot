@@ -70,8 +70,13 @@ decks. Aucun code de moteur ou de rendu n'a été modifié.
 - Docs vivantes mises à jour (`README.md`, `ROADMAP.md`, `TODO.md`, `CLAUDE.md`, `game_logic/ai/ai_functions.md`, `decks/templates/README.md`, `docs/tests-code-review.md`, `docs/game-logic-code-review.md`, `docs/network-multiplayer-plan.md`) ; historique de `Journal.md` laissé intact.
 - Re-validation headless (flatpak 4.7.2) depuis les nouveaux chemins : `test_primitives` 150/0 ✓ · `test_stack` 46/0 ✓ · `test_scenarios` 5948/0 ✓ · `test_deck_manager` 1116/8 (toujours les seuls checks d'art git-ignorés) — identique au baseline.
 
+#### 8. Règle de travail « push validé » — `AGENTS.md`
+
+- Création de `AGENTS.md` à la racine du dépôt : **interdiction de `git push` sans validation explicite préalable** de l'utilisateur (proposer, attendre l'accord, pousser). Décision après discussion : la règle est propre au dépôt, **pas** dans la config ESTAS (proposée puis retirée).
+- Commit `b4c85d4` (20:5x) : création du fichier, poussé avec validation explicite (`pousse`).
+
 ### État Git
-- Dépôt racine `wowtcg-godot` : regroupement des tests dans `testing/headless/` + `testing/playtest/` (renames suivis, `.uid` conservés) ; chemins des docs et du runner mis à jour ; re-validation headless conforme au baseline (seuls restent les 8 checks d'art `assets/cards/tokens/*` git-ignorés). `project.godot` inchangé ce soir (`run/main_scene=res://playtest.tscn`, features 4.7). Restent non suivis : `.opencode/`, `docs/network-multiplayer-plan.md`, `References/…` (travail d'un autre agent).
+- Dépôt racine `wowtcg-godot` : regroupement des tests dans `testing/headless/` + `testing/playtest/` (renames suivis, `.uid` conservés) ; chemins des docs et du runner mis à jour ; re-validation headless conforme au baseline (seuls restent les 8 checks d'art `assets/cards/tokens/*` git-ignorés). `project.godot` inchangé ce soir (`run/main_scene=res://playtest.tscn`, features 4.7). Ajout de `AGENTS.md` (règle push validé, commit `b4c85d4`, poussé avec validation explicite). Restent non suivis : `.opencode/`, `docs/network-multiplayer-plan.md`, `References/…` (travail d'un autre agent).
 - Sous-dépôt `skills/` (`main`) : 1 commit du jour (`f8c87df`), toujours en avance de 1 sur `origin/main`, travail propre ; push impossible faute de permission sur `vl4dt/godot-skills`.
 
 ### Points d'attention

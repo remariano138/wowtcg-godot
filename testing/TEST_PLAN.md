@@ -67,9 +67,10 @@ flatpak run --filesystem=/run/media/remi/DATA/wowtcg-godot org.godotengine.Godot
 
 Ouvrir le projet dans l'éditeur puis lancer la scène voulue :
 
-- `renderer/tests/phase3_test.tscn` / `phase3_test.gd` — rendu/interaction (Phase 3).
 - `renderer/tests/playtest.gd` (scène associée au playtest) — partie jouable, hotseat/IA.
-- `renderer/tests/specific_playtest.gd` — playtest ciblé.
+- `renderer/tests/specific_playtest.gd` / `specific_playtest.tscn` — outil de
+  repro ponctuel : reconstruit une situation précise pour la déboguer (à ce jour
+  une fenêtre d'attaque où le seul coup légal est le pouvoir d'Elder Moorf).
 
 Ces tests valident l'intégration renderer + input + moteur ; le verdict est visuel/manuel.
 
@@ -82,7 +83,6 @@ Ces tests valident l'intégration renderer + input + moteur ; le verdict est vis
 | `game_logic/tests/test_scenarios.gd` (+ `.tscn`) | headless, scénarios | Règles bout-en-bout via `StackResolver`/`TurnManager` avec `ScriptedAI` : combat, protecteurs, ciblage, triggers entrée/fin/attaque, équipements, formes, pouvoirs héros, cartes spécifiques (gros volume) | scène `.tscn` |
 | `game_logic/tests/test_deck_manager.gd` (+ `.tscn`) | headless, assertions | Chargement/validation/autorisation des decks, expansion runtime, roundtrip, side deck & swap, variations, profils IA, tokens CSV, flags de forme, recettes de cartes (données ↔ règles) | scène `.tscn` |
 | `game_logic/tests/sim_ai_vs_ai.gd` | headless, repro | Stalls/deadlocks en parties IA vs IA (boucle de décision GenericAI) | `--script` |
-| `renderer/tests/phase3_test.*` | manuel/visuel | Rendu & interactions de base | éditeur |
 | `renderer/tests/playtest.gd`, `specific_playtest.gd` | manuel/visuel | Playtest intégré (moteur + UI) | éditeur |
 
 ## 5. Couverture par couche

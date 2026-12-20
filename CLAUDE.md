@@ -91,11 +91,39 @@ Détail par sous-système — ouvrir le fichier concerné par la tâche en cours
 
 ## Card data format (data/cards.csv columns)
 
+En-tête réel du fichier (20 colonnes, dans cet ordre) :
+
 ```
-set_id, card_num, name, cost, card_type, faction, class_restriction, card_subtype,
-subtype_detail, printed_atk, dmg_type, printed_health, rarity, keywords,
+expansion, collector_number, name, cost, type, alignment, class, subtype,
+tags, atk, dmg_type, health, rarity, keywords,
 power_text, data_status, engine_status, effects, image_path, mute_when
 ```
+
+**Ce sont les noms qui portent la charge** : `CardDatabase.load_csv` indexe les
+colonnes **par leur nom d'en-tête** (`row.get("expansion")`, …), jamais par
+position — renommer une colonne casse le chargement silencieusement, le `get`
+retournant `""`. L'id d'une carte est `expansion_collectornumber`
+(`azeroth_216`).
+
+Huit colonnes portent un **autre nom une fois chargées** dans `CardDef`, et
+c'est ce second nom qu'emploient le code et `docs/reference/effects.md` :
+
+| Colonne CSV | Propriété `CardDef` |
+|---|---|
+| `expansion` + `collector_number` | `card_def_id` (concaténés) |
+| `name` | `card_name` |
+| `type` | `card_type` (+ `is_instant`) |
+| `alignment` | `alignment` |
+| `class` | `card_class` |
+| `subtype` | `card_subtype` |
+| `tags` | `tags` |
+| `atk` / `health` | `printed_atk` / `printed_health` |
+| `cost` | `cost` (+ `cost_base` / `cost_x` pour un coût en X) |
+
+Les autres (`dmg_type`, `rarity`, `keywords`, `power_text`, `effects`,
+`image_path`, `mute_when`) gardent leur nom. `data_status` et `engine_status`
+ne sont pas chargées dans `CardDef` : `engine_status` est un **filtre** —
+`load_csv` ignore toute ligne qui ne vaut pas `implemented`.
 
 **`effects` string** — pipe-separated segments, each colon-separated, e.g.
 `ongoing|attach:ally|attached_buff:2:2`.

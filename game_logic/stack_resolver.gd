@@ -3955,7 +3955,8 @@ static func _chain_lightning_targets(action: PendingAction) -> Array[String]:
 	return result
 
 
-# Validates a Chain Lightning target announcement (card-specific — see CLAUDE.md).
+# Validates a Chain Lightning target announcement (card-specific — see the
+# chain_lightning entry in docs/reference/effects.md).
 # 1st target: must be a legal hero-or-ally target and may NOT be Untargetable
 # (card-specific override of the normal Untargetable rule). 2nd/3rd targets:
 # must be a legal hero-or-ally target, distinct from all previously chosen
@@ -3994,7 +3995,8 @@ static func _can_play_chain_lightning(state: GameState, action: PendingAction, d
 	return true
 
 
-# Validates a Multi-Shot announcement (azeroth_41 — see CLAUDE.md). "Your hero
+# Validates a Multi-Shot announcement (azeroth_41 — see multi_shot in
+# docs/reference/effects.md). "Your hero
 # deals N ranged damage to each of up to three target heroes and/or allies."
 # Up to 3 distinct hero-or-ally targets in announce order (target_id mandatory;
 # target_id_2/_3 optional, _3 requires _2). Unlike Chain Lightning, ALL three
@@ -6017,7 +6019,8 @@ static func _resolve_play_instant(state: GameState,
 						# printed order with its own destruction/game-over check (a
 						# target killed by an earlier wave just can't be hit again,
 						# 711.1). All slots select rather than target, so every wave
-						# allows an Untargetable target (706 exception — see CLAUDE.md).
+						# allows an Untargetable target (706 exception — see the untargetable
+						# keyword entry in docs/reference/effects.md).
 						var ms_amount := int(parts[1]) if parts.size() > 1 else 0
 						var ms_ps := state.players.get(action.source_player) as PlayerState
 						var ms_hero_id: String = ms_ps.hero_instance_id if ms_ps else ""

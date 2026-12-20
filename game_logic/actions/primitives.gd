@@ -1057,7 +1057,7 @@ static func heal(state: GameState, target_id: String, amount: int, db, source_id
 	# powers, combat triggers, party sweeps and turn-start triggers by
 	# construction. Gated on the HERO being the healer, which is why the source
 	# of a "your hero heals..." effect must be passed as that hero (see
-	# hero_heal_bonus in CLAUDE.md): a heal a card performs itself (Lady Courtney
+	# hero_heal_bonus in docs/reference/effects.md): a heal a card performs itself (Lady Courtney
 	# Noel, Healing Stream Totem, Maxum Ironbrew) is deliberately NOT boosted.
 	# Applied BEFORE the damage cap below, so the +1 is real only when there is
 	# damage for it to remove — "heals that amount plus 1" can never overheal.

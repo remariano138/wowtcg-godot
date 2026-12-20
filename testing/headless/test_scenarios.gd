@@ -12663,7 +12663,7 @@ func _test_flamestrike() -> void:
 # SCENARIO 46 — Chain Lightning: 3 waves (3/2/1 nature), each an optional "may"
 # after the mandatory 1st target. Card-specific targeting rule: the 1st target
 # may NOT be Untargetable, but the 2nd/3rd targets CAN be (override of the
-# normal Untargetable rule — see CLAUDE.md).
+# normal Untargetable rule — see docs/reference/effects.md).
 #
 # Assertions:
 #   sc46-a  no target at all → illegal submission

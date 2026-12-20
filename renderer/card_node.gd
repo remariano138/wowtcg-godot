@@ -162,14 +162,13 @@ static func create(inst_id: String, card_name: String,
 
 	# ATK-buff badge — white number in a green circle, bottom-left corner.
 	# Hidden by default; shown (replacing the printed ATK) while a buff is active.
-	const BADGE_D := 22.0
 	var atk_bg := Panel.new()
 	var atk_style := StyleBoxFlat.new()
 	atk_style.bg_color = BADGE_BUFF_COLOR
-	atk_style.set_corner_radius_all(int(BADGE_D * 0.5))
+	atk_style.set_corner_radius_all(int(SMALL_BADGE_D * 0.5))
 	atk_bg.add_theme_stylebox_override("panel", atk_style)
-	atk_bg.size     = Vector2(BADGE_D, BADGE_D)
-	atk_bg.position = Vector2(-W * 0.5 + 2, H * 0.5 - BADGE_D - 2)
+	atk_bg.size     = Vector2(SMALL_BADGE_D, SMALL_BADGE_D)
+	atk_bg.position = Vector2(-W * 0.5 + 2, H * 0.5 - SMALL_BADGE_D - 2)
 	atk_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	atk_bg.visible  = false
 	node.add_child(atk_bg)
@@ -178,7 +177,7 @@ static func create(inst_id: String, card_name: String,
 	var atk_lbl := Label.new()
 	atk_lbl.add_theme_font_size_override("font_size", 13)
 	atk_lbl.add_theme_color_override("font_color", Color.WHITE)
-	atk_lbl.size     = Vector2(BADGE_D, BADGE_D)
+	atk_lbl.size     = Vector2(SMALL_BADGE_D, SMALL_BADGE_D)
 	atk_lbl.position = atk_bg.position
 	atk_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	atk_lbl.vertical_alignment   = VERTICAL_ALIGNMENT_CENTER
@@ -194,10 +193,10 @@ static func create(inst_id: String, card_name: String,
 	var ctr_bg := Panel.new()
 	var ctr_style := StyleBoxFlat.new()
 	ctr_style.bg_color = Color(0.85, 0.4, 0.1)
-	ctr_style.set_corner_radius_all(int(BADGE_D * 0.5))
+	ctr_style.set_corner_radius_all(int(SMALL_BADGE_D * 0.5))
 	ctr_bg.add_theme_stylebox_override("panel", ctr_style)
-	ctr_bg.size     = Vector2(BADGE_D, BADGE_D)
-	ctr_bg.position = Vector2(-W * 0.5 + 2, H * 0.5 - BADGE_D - 2)
+	ctr_bg.size     = Vector2(SMALL_BADGE_D, SMALL_BADGE_D)
+	ctr_bg.position = Vector2(-W * 0.5 + 2, H * 0.5 - SMALL_BADGE_D - 2)
 	ctr_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ctr_bg.visible  = false
 	node.add_child(ctr_bg)
@@ -206,7 +205,7 @@ static func create(inst_id: String, card_name: String,
 	var ctr_lbl := Label.new()
 	ctr_lbl.add_theme_font_size_override("font_size", 13)
 	ctr_lbl.add_theme_color_override("font_color", Color.WHITE)
-	ctr_lbl.size     = Vector2(BADGE_D, BADGE_D)
+	ctr_lbl.size     = Vector2(SMALL_BADGE_D, SMALL_BADGE_D)
 	ctr_lbl.position = ctr_bg.position
 	ctr_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	ctr_lbl.vertical_alignment   = VERTICAL_ALIGNMENT_CENTER
@@ -227,8 +226,8 @@ static func create(inst_id: String, card_name: String,
 	shd_bg.add_theme_color_override("font_color", Color(0.55, 0.78, 1.0))
 	shd_bg.add_theme_constant_override("outline_size", 5)
 	shd_bg.add_theme_color_override("font_outline_color", Color(0, 0, 0, 1.0))
-	shd_bg.size     = Vector2(BADGE_D + 8, BADGE_D + 8)
-	shd_bg.position = Vector2(W * 0.5 - BADGE_D - 8, -H * 0.5 + 1)
+	shd_bg.size     = Vector2(SMALL_BADGE_D + 8, SMALL_BADGE_D + 8)
+	shd_bg.position = Vector2(W * 0.5 - SMALL_BADGE_D - 8, -H * 0.5 + 1)
 	shd_bg.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	shd_bg.vertical_alignment   = VERTICAL_ALIGNMENT_CENTER
 	shd_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -257,10 +256,10 @@ static func create(inst_id: String, card_name: String,
 	var hp_bg := Panel.new()
 	var hp_style := StyleBoxFlat.new()
 	hp_style.bg_color = Color(0.2, 0.45, 0.85)
-	hp_style.set_corner_radius_all(int(BADGE_D * 0.5))
+	hp_style.set_corner_radius_all(int(SMALL_BADGE_D * 0.5))
 	hp_bg.add_theme_stylebox_override("panel", hp_style)
-	hp_bg.size     = Vector2(BADGE_D, BADGE_D)
-	hp_bg.position = Vector2(W * 0.5 - BADGE_D - 2, H * 0.5 - BADGE_D - 2)
+	hp_bg.size     = Vector2(SMALL_BADGE_D, SMALL_BADGE_D)
+	hp_bg.position = Vector2(W * 0.5 - SMALL_BADGE_D - 2, H * 0.5 - SMALL_BADGE_D - 2)
 	hp_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hp_bg.visible  = false
 	node.add_child(hp_bg)
@@ -269,7 +268,7 @@ static func create(inst_id: String, card_name: String,
 	var hp_lbl := Label.new()
 	hp_lbl.add_theme_font_size_override("font_size", 13)
 	hp_lbl.add_theme_color_override("font_color", Color.WHITE)
-	hp_lbl.size     = Vector2(BADGE_D, BADGE_D)
+	hp_lbl.size     = Vector2(SMALL_BADGE_D, SMALL_BADGE_D)
 	hp_lbl.position = hp_bg.position
 	hp_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hp_lbl.vertical_alignment   = VERTICAL_ALIGNMENT_CENTER

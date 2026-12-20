@@ -8,8 +8,9 @@ extends Control
 # Deck level: card pool (left) → deck list (right); +/- copies per entry.
 # The deck list shows ONE of the deck's two entry lists at a time — Main Deck
 # (the 60) or Side Deck (the 10 swapped in between games) — picked with the
-# selector above it. `_active_entries()` is the single read, so every edit
-# (Add, +1, −1, Remove, the Alt inspector) acts on whichever is shown; only
+# selector above it. `_active_entries()` is the single read (a copy) and
+# `_set_active_entries()` the single write, so every edit (Add, +1, −1,
+# Remove, the Alt inspector) acts on whichever is shown; only
 # the 4-copies-per-name cap deliberately counts BOTH lists, since a side card
 # may be swapped into the main deck.
 # The legality panel is DeckManager.authorize_deck_def, re-run on every edit,
@@ -296,12 +297,20 @@ func _hero_index(hero_id: String) -> int:
 	return -1
 
 
-# Which of the deck's two entry lists the deck-list pane is showing. Returned
-# BY REFERENCE, so callers mutate the deck through it.
+# Which of the deck's two entry lists the deck-list pane is showing, as a COPY:
+# reading it can never change the deck. An edit changes the copy and hands it
+# back through _set_active_entries, so every write to the deck is explicit.
 func _active_entries() -> Array[DeckCardEntry]:
 	if _deck == null:
 		return []
-	return _deck.side_entries if _side_selected() else _deck.card_entries
+	return (_deck.side_entries if _side_selected() else _deck.card_entries).duplicate()
+
+
+func _set_active_entries(entries: Array[DeckCardEntry]) -> void:
+	if _side_selected():
+		_deck.side_entries = entries
+	else:
+		_deck.card_entries = entries
 
 
 func _side_selected() -> bool:
@@ -384,8 +393,9 @@ func _refresh_pool() -> void:
 	defs.sort_custom(func(a, b): return a.card_name.naturalnocasecmp_to(b.card_name) < 0)
 	_pool_list.clear()
 	_pool_ids.clear()
+	var owned_by_name := DeckManager.copies_by_name(_deck, _db)   # one pass, not one per pool row
 	for def in defs:
-		var owned := _copies_of_name(def.card_name)
+		var owned: int = owned_by_name.get(def.card_name, 0)
 		var text := "%s   — %s, %s" % [def.card_name, _cost_text(def), def.card_type]
 		if owned > 0:
 			text += "   (%d in deck)" % owned
@@ -439,24 +449,17 @@ func _cost_text(def: CardDef) -> String:
 	return "cost %d" % def.cost if def.cost >= 0 else "no cost"
 
 
+# Rule 100.4: four copies TOTAL across the main and side decks — see
+# DeckManager.copies_by_name.
 func _copies_of_name(card_name: String) -> int:
-	var n := 0
-	# Rule 100.4 spans the whole deck file: four copies TOTAL across the main
-	# and side decks, since a side card may be swapped into the main one.
-	for entries in [_deck.card_entries, _deck.side_entries]:
-		for entry in entries:
-			var def := _db.get_def(entry.card_def_id)
-			if def and def.card_name == card_name:
-				n += entry.count
-	return n
+	return int(DeckManager.copies_by_name(_deck, _db).get(card_name, 0))
 
 
 func _on_strategy_changed() -> void:
 	if _deck == null:
 		return
 	# One line in the JSON / picker: newlines are folded into spaces.
-	_deck.strategy = _strategy_edit.text.replace("
-", " ").strip_edges()
+	_deck.strategy = _strategy_edit.text.replace("\n", " ").strip_edges()
 	_dirty = true
 	var title := _deck.display_name if _deck.display_name != "" else "(untitled)"
 	_title_lbl.text = title + "  *"
@@ -491,6 +494,7 @@ func _on_add() -> void:
 	if idx < 0:
 		entries.append(DeckCardEntry.make(id, 1))
 		idx = entries.size() - 1
+	_set_active_entries(entries)
 	_mark_dirty()
 	_pool_list.select(sel[0])
 	_deck_list.select(idx)
@@ -518,6 +522,7 @@ func _change_selected(delta: int) -> void:
 		entry.count += delta
 	if entry.count <= 0:
 		entries.remove_at(sel[0])
+	_set_active_entries(entries)
 	_mark_dirty()
 
 
@@ -547,6 +552,10 @@ func _on_variations() -> void:
 	var layer := CanvasLayer.new()
 	layer.layer = 28
 	add_child(layer)
+	# The swapper has its own Alt inspector over its own lists: this editor's
+	# _input stands down while it is open, so only one inspector is maintained.
+	set_process_input(false)
+	_inspector.visible = false
 	var swapper := SideDeckSwapper.new()
 	layer.add_child(swapper)
 	swapper.setup(_deck, _db, _deck.display_name, true)
@@ -558,6 +567,7 @@ func _on_variations() -> void:
 		_mark_dirty())
 	var close := func() -> void:
 		layer.queue_free()
+		set_process_input(true)
 		_refresh_all()
 	swapper.locked_in.connect(func(_d): close.call())
 	swapper.cancelled.connect(func(): close.call())

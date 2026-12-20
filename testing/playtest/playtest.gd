@@ -2220,7 +2220,6 @@ func _set_window_open(win: Panel, open: bool) -> void:
 	win.visible = open
 	if not open and _dragging_window == win:
 		_dragging_window = null
-	_update_window_btns()
 	_refresh_card_input_shields()
 
 
@@ -2292,12 +2291,6 @@ func _drag_tool_window() -> void:
 	pos.y = clamp(pos.y, 0.0, vp.y - TOOL_WINDOW_TITLE_H)
 	_dragging_window.position = pos
 	_refresh_card_input_shields()
-
-
-func _update_window_btns() -> void:
-	# The toggle buttons are gone (turn info is on the strips, Controls is on Esc).
-	# Kept as a no-op hook so _set_window_open still has one place to notify.
-	return
 
 
 # ── Game state setup ───────────────────────────────────────────────────────────

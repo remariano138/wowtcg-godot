@@ -37,14 +37,8 @@ signal cancelled
 # The swapper never writes to disk — the deck editor owns that.
 signal variations_changed(variations: Array)
 
-const RARITY_COLORS := {
-	"Uncommon": Color(0.35, 0.95, 0.35),
-	"Rare": Color(0.35, 0.6, 1.0),
-	"Epic": Color(0.75, 0.4, 1.0),
-}
 const OUT_COLOR := Color(1.0, 0.45, 0.45)
 const IN_COLOR := Color(0.45, 1.0, 0.55)
-const INSPECTOR_SIZE := Vector2(300, 420)
 
 var _db: CardDatabase
 var _swap: SideDeckSwap
@@ -67,8 +61,34 @@ var _del_var_btn: Button
 var _errors_lbl: RichTextLabel
 var _desc_lbl: Label                # the selected variation's description
 var _lock_btn: Button
-var _inspector: TextureRect
-var _tex_cache: Dictionary = {}
+var _inspector: DeckUiKit.Inspector
+
+
+# Opens the swapper on its own CanvasLayer (28: above a menu and the board) under
+# `parent` — the one way both hosts, the deck editor and the playtest launcher,
+# show it. The layer is freed before `on_locked(deck)` / `on_cancel()` run, so a
+# callback may open another swapper straight away. `on_variations(vars)` is the
+# host's chance to persist a saved or deleted variation (the swapper never
+# writes to disk). Returns the layer, for a host that must close it early.
+const HOST_LAYER := 28
+
+static func host(parent: Node, deck: DeckDefinition, db: CardDatabase, who: String,
+		allow_saving: bool, on_variations: Callable, on_locked: Callable,
+		on_cancel: Callable) -> CanvasLayer:
+	var layer := CanvasLayer.new()
+	layer.layer = HOST_LAYER
+	parent.add_child(layer)
+	var swapper := SideDeckSwapper.new()
+	layer.add_child(swapper)
+	swapper.setup(deck, db, who, allow_saving)
+	swapper.variations_changed.connect(func(vars: Array) -> void: on_variations.call(vars))
+	swapper.locked_in.connect(func(locked: DeckDefinition) -> void:
+		layer.queue_free()
+		on_locked.call(locked))
+	swapper.cancelled.connect(func() -> void:
+		layer.queue_free()
+		on_cancel.call())
+	return layer
 
 
 # The only entry point: `deck` is the deck as loaded from disk — it is COPIED,
@@ -119,12 +139,12 @@ func _build_ui() -> void:
 	_main_lbl = Label.new()
 	_main_lbl.add_theme_font_size_override("font_size", 18)
 	left.add_child(_main_lbl)
-	_main_list = _make_list()
+	_main_list = DeckUiKit.make_list()
 	_main_list.item_activated.connect(func(_i): _take_out())
 	left.add_child(_main_list)
 	var lb := HBoxContainer.new()
 	left.add_child(lb)
-	_add_button(lb, "Take out ▶", _take_out)
+	DeckUiKit.add_button(lb, "Take out ▶", _take_out)
 
 	# Swaps panel — the whole reason this screen exists.
 	var mid := VBoxContainer.new()
@@ -153,9 +173,9 @@ func _build_ui() -> void:
 	_desc_lbl.visible = false
 	mid.add_child(_desc_lbl)
 	if _allow_saving:
-		_save_var_btn = _add_button(mid, "Save swaps as variation…", _on_save_variation)
+		_save_var_btn = DeckUiKit.add_button(mid, "Save swaps as variation…", _on_save_variation)
 		_save_var_btn.tooltip_text = "Store the swaps above under a name, so one click sets them up before a game."
-		_del_var_btn = _add_button(mid, "Delete this variation", _on_delete_variation)
+		_del_var_btn = DeckUiKit.add_button(mid, "Delete this variation", _on_delete_variation)
 
 	# Side deck.
 	var right := VBoxContainer.new()
@@ -176,12 +196,12 @@ func _build_ui() -> void:
 	_side_lbl = Label.new()
 	_side_lbl.add_theme_font_size_override("font_size", 18)
 	right.add_child(_side_lbl)
-	_side_list = _make_list()
+	_side_list = DeckUiKit.make_list()
 	_side_list.item_activated.connect(func(_i): _bring_in())
 	right.add_child(_side_list)
 	var rb := HBoxContainer.new()
 	right.add_child(rb)
-	_add_button(rb, "◀ Bring in", _bring_in)
+	DeckUiKit.add_button(rb, "◀ Bring in", _bring_in)
 
 	_errors_lbl = RichTextLabel.new()
 	_errors_lbl.bbcode_enabled = true
@@ -192,39 +212,13 @@ func _build_ui() -> void:
 	btns.add_theme_constant_override("separation", 12)
 	btns.alignment = BoxContainer.ALIGNMENT_CENTER
 	root.add_child(btns)
-	_lock_btn = _add_button(btns, "Lock in deck", func(): locked_in.emit(_swap.deck))
+	_lock_btn = DeckUiKit.add_button(btns, "Lock in deck", func(): locked_in.emit(_swap.deck))
 	_lock_btn.custom_minimum_size = Vector2(220, 42)
-	var back := _add_button(btns, "Back to menu", func(): cancelled.emit())
+	var back := DeckUiKit.add_button(btns, "Back to menu", func(): cancelled.emit())
 	back.custom_minimum_size = Vector2(160, 42)
 
-	var layer := CanvasLayer.new()
-	layer.layer = 30
-	add_child(layer)
-	_inspector = TextureRect.new()
-	_inspector.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	_inspector.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_inspector.size = INSPECTOR_SIZE
-	_inspector.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_inspector.visible = false
-	layer.add_child(_inspector)
-
-
-func _add_button(parent: Node, text: String, cb: Callable) -> Button:
-	var b := Button.new()
-	b.text = text
-	b.clip_text = false
-	b.custom_minimum_size = Vector2(max(78.0, text.length() * 9.5 + 24.0), 32)
-	b.pressed.connect(cb)
-	parent.add_child(b)
-	return b
-
-
-func _make_list() -> ItemList:
-	var l := ItemList.new()
-	l.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	l.select_mode = ItemList.SELECT_SINGLE
-	l.add_theme_font_size_override("font_size", 16)
-	return l
+	_inspector = DeckUiKit.Inspector.new(_db, _hovered_card_id, 30)
+	add_child(_inspector)
 
 
 # ── Edits ─────────────────────────────────────────────────────────────────────
@@ -268,9 +262,8 @@ func _refresh() -> void:
 	_swaps_lbl.text = _swaps_bbcode()
 	_refresh_presets()
 	var errs := _swap.errors(_db)
-	_errors_lbl.text = ("[color=#80ff80]Deck is legal — %s[/color]"
-			% ("locked in as saved" if not _swap.has_changes() else "ready to lock in")) if errs.is_empty() \
-		else "[color=#ff8080]" + "\n".join(errs) + "[/color]"
+	_errors_lbl.text = DeckUiKit.legality_bbcode(errs, "Deck is legal — %s"
+			% ("locked in as saved" if not _swap.has_changes() else "ready to lock in"))
 	# The launcher re-runs this very check, so an illegal deck must not leave.
 	_lock_btn.disabled = not errs.is_empty()
 
@@ -311,7 +304,8 @@ func _on_preset_selected(idx: int) -> void:
 			continue
 		var err := _swap.apply_variation(v)
 		if err != "":
-			_errors_lbl.text = "[color=#ff8080]Variation '%s' can't be applied: %s[/color]" % [name, err]
+			_errors_lbl.text = DeckUiKit.legality_bbcode(
+				["Variation '%s' can't be applied: %s" % [name, err]], "")
 			return
 		break
 	_refresh()
@@ -405,9 +399,8 @@ func _fill(list: ItemList, entries: Array[DeckCardEntry], ids: Array[String]) ->
 		var def := _db.get_def(entry.card_def_id)
 		var i: int
 		if def:
-			i = list.add_item("%d×  %s   — %s, %s" % [entry.count, def.card_name, _cost_text(def), def.card_type])
-			if RARITY_COLORS.has(def.rarity):
-				list.set_item_custom_fg_color(i, RARITY_COLORS[def.rarity])
+			i = list.add_item("%d×  %s   — %s, %s" % [entry.count, def.card_name, DeckUiKit.cost_text(def), def.card_type])
+			DeckUiKit.apply_rarity(list, i, def)
 		else:
 			i = list.add_item("%d×  ?? %s  (unknown or not implemented)" % [entry.count, entry.card_def_id])
 			list.set_item_custom_fg_color(i, OUT_COLOR)
@@ -439,39 +432,7 @@ func _name_of(card_def_id: String) -> String:
 	return def.card_name if def else card_def_id
 
 
-func _cost_text(def: CardDef) -> String:
-	if def.cost_x:
-		return ("%d+X" % def.cost_base) if def.cost_base > 0 else "X"
-	return "cost %d" % def.cost if def.cost >= 0 else "no cost"
-
-
-# ── Alt inspector (the deck editor's reading aid, same contract) ───────────────
-
-func _input(event: InputEvent) -> void:
-	if event is InputEventKey and (event as InputEventKey).keycode == KEY_ALT:
-		_update_inspector()
-	elif event is InputEventMouseMotion:
-		_update_inspector()
-
-
-func _update_inspector() -> void:
-	if _inspector == null:
-		return
-	if not Input.is_key_pressed(KEY_ALT):
-		_inspector.visible = false
-		return
-	var tex := _texture_for(_hovered_card_id())
-	if tex == null:
-		_inspector.visible = false
-		return
-	_inspector.texture = tex
-	var mouse := get_viewport().get_mouse_position()
-	var vp := get_viewport().get_visible_rect().size
-	_inspector.position = Vector2(
-		clamp(mouse.x + 24, 0.0, vp.x - INSPECTOR_SIZE.x),
-		clamp(mouse.y - INSPECTOR_SIZE.y * 0.5, 0.0, vp.y - INSPECTOR_SIZE.y))
-	_inspector.visible = true
-
+# ── Alt inspector (DeckUiKit.Inspector reads the card under the mouse here) ──
 
 func _hovered_card_id() -> String:
 	for pair in [[_main_list, _main_ids], [_side_list, _side_ids]]:
@@ -482,18 +443,3 @@ func _hovered_card_id() -> String:
 		var ids: Array = pair[1]
 		return ids[idx] if idx >= 0 and idx < ids.size() else ""
 	return ""
-
-
-func _texture_for(card_def_id: String) -> Texture2D:
-	if card_def_id == "":
-		return null
-	if _tex_cache.has(card_def_id):
-		return _tex_cache[card_def_id]
-	var def := _db.get_def(card_def_id)
-	var tex: Texture2D = null
-	if def and def.image_path != "" and def.image_path != "No match":
-		var p := "res://" + def.image_path.replace("\\", "/")
-		if ResourceLoader.exists(p):
-			tex = load(p)
-	_tex_cache[card_def_id] = tex
-	return tex

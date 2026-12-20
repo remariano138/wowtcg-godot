@@ -1254,23 +1254,18 @@ func _run_side_deck_phase(picks: Array, on_ready: Callable, on_cancel: Callable,
 func _show_side_deck_swapper(deck: DeckDefinition, deck_id: String, who: String,
 		on_locked: Callable, on_cancel: Callable) -> void:
 	_close_side_deck_swapper()
-	_swapper_layer = CanvasLayer.new()
-	_swapper_layer.layer = 28
-	add_child(_swapper_layer)
-	var swapper := SideDeckSwapper.new()
-	_swapper_layer.add_child(swapper)
 	# Saving is allowed here too: the swaps worth keeping are usually the ones
 	# you work out facing a real opponent, so a preset can be named from this
-	# screen as well as from the deck editor.
-	swapper.setup(deck, _db, who, true)
-	swapper.variations_changed.connect(func(vars: Array) -> void:
-		_persist_variations(deck_id, vars))
-	swapper.locked_in.connect(func(locked: DeckDefinition) -> void:
-		_close_side_deck_swapper()
-		on_locked.call(locked))
-	swapper.cancelled.connect(func() -> void:
-		_close_side_deck_swapper()
-		on_cancel.call())
+	# screen as well as from the deck editor. host() frees the layer itself
+	# before either callback runs.
+	_swapper_layer = SideDeckSwapper.host(self, deck, _db, who, true,
+		func(vars: Array) -> void: _persist_variations(deck_id, vars),
+		func(locked: DeckDefinition) -> void:
+			_swapper_layer = null
+			on_locked.call(locked),
+		func() -> void:
+			_swapper_layer = null
+			on_cancel.call())
 
 
 # Write a variation list back to the deck FILE. The swapper never touches disk

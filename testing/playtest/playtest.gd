@@ -3273,8 +3273,8 @@ func _turn_step_bbcode(pid: String) -> String:
 	# Marker is empty until start_game picks who goes first — don't leave the
 	# stray leading space that "%s %s" would.
 	var mark: String = _play_order_marker(pid)
-	var who: String = _player_name(pid) if mark == "" \
-		else "%s %s" % [mark, _player_name(pid)]
+	var who: String = _bb(_player_name(pid)) if mark == "" \
+		else "%s %s" % [mark, _bb(_player_name(pid))]
 	parts.append(("[b][color=#ffd24a]%s's turn[/color][/b]" if mine
 		else "[color=#71717e]%s's turn[/color]") % who)
 	for step in TURN_STEPS:
@@ -3876,6 +3876,23 @@ func _log_player(pid: String) -> String:
 	return _player_name(pid)
 
 
+# BBCode-safe text: any "[" in a card or player name would otherwise open a tag
+# inside the RichTextLabel markup it is interpolated into (issue #7). Godot's
+# [lb] renders a literal "["; a lone "]" is harmless once no "[" opens a tag.
+static func _bb(text: String) -> String:
+	return text.replace("[", "[lb]")
+
+
+# _log_card / _log_player for BBCode. The plain versions stay unescaped because
+# they also feed ordinary Labels, where "[lb]" would show up verbatim.
+func _bb_card(id: String) -> String:
+	return _bb(_log_card(id))
+
+
+func _bb_player(pid: String) -> String:
+	return _bb(_log_player(pid))
+
+
 # Human wording for a form_broken payload. The reason is engine-generated:
 # "weapon_strike", "non_<tag>_ability" (the Feral forms) or "<tag>_ability"
 # (Shadowform's inverted break) — derive the wording rather than hardcoding
@@ -3904,7 +3921,7 @@ func _flush_pending_exhaust(skip_player: String = "") -> void:
 		var n: int = _pending_exhaust[p]
 		if n > 0:
 			var col := "#888"
-			_log_entry("[color=%s]%s exhausts %d resource%s[/color]" % [col, _log_player(p), n, ("" if n == 1 else "s")])
+			_log_entry("[color=%s]%s exhausts %d resource%s[/color]" % [col, _bb_player(p), n, ("" if n == 1 else "s")])
 		_pending_exhaust.erase(p)
 
 
@@ -3921,7 +3938,7 @@ func _log_event(event: GameEvent) -> void:
 	match event.event_type:
 		"turn_changed":
 			var n: int    = event.payload.get("turn", 0)
-			var p: String = _log_player(event.payload.get("player", ""))
+			var p: String = _bb_player(event.payload.get("player", ""))
 			_log_entry("\n[color=#d4af37]═══════════════[/color]")
 			_log_entry("[color=#d4af37][b][font_size=15]Turn %s · %s[/font_size][/b][/color]" % [_turn_label(n), p])
 			_log_entry("[color=#d4af37]═══════════════[/color]")
@@ -3936,7 +3953,7 @@ func _log_event(event: GameEvent) -> void:
 			_log_in_mulligan = true
 			_log_entry("[color=#888]── Mulligan ──[/color]")
 		"mulligan_committed":
-			var p: String    = _log_player(event.payload.get("player", ""))
+			var p: String    = _bb_player(event.payload.get("player", ""))
 			var wants: bool  = event.payload.get("mulligan", false)
 			var msg := "%s %s" % [p, ("mulligans" if wants else "keeps hand")]
 			_log_entry("[color=#888]%s[/color]" % msg)
@@ -3953,7 +3970,7 @@ func _log_event(event: GameEvent) -> void:
 					if ci:
 						card_owner = ci.owner
 				var col := "#7af" if card_owner == "p1" else "#fa8"
-				_log_entry("[color=%s]%s draws a card[/color]" % [col, _log_player(card_owner)])
+				_log_entry("[color=%s]%s draws a card[/color]" % [col, _bb_player(card_owner)])
 			elif from_z.ends_with("_hand") and (to_z.ends_with("_ally_row") or to_z.ends_with("_hero_row")):
 				var card_owner := ""
 				if _state:
@@ -3965,29 +3982,29 @@ func _log_event(event: GameEvent) -> void:
 				var n: int = _pending_exhaust.get(card_owner, 0)
 				_pending_exhaust.erase(card_owner)
 				if n > 0:
-					_log_entry("[color=%s]%s exhausts %d resource%s to play [b]%s[/b][/color]" % [col, _log_player(card_owner), n, ("" if n == 1 else "s"), _log_card(cid)])
+					_log_entry("[color=%s]%s exhausts %d resource%s to play [b]%s[/b][/color]" % [col, _bb_player(card_owner), n, ("" if n == 1 else "s"), _bb_card(cid)])
 				else:
-					_log_entry("[color=%s]%s plays [b]%s[/b][/color]" % [col, _log_player(card_owner), _log_card(cid)])
+					_log_entry("[color=%s]%s plays [b]%s[/b][/color]" % [col, _bb_player(card_owner), _bb_card(cid)])
 		"resource_placed":
-			var p:  String = _log_player(event.payload.get("player", ""))
+			var p:  String = _bb_player(event.payload.get("player", ""))
 			var face_up: bool = event.payload.get("face_up", false)
 			if face_up:
 				var cid: String = event.payload.get("card_id", "")
-				_log_entry("[color=#888]%s places %s face-up[/color]" % [p, _log_card(cid)])
+				_log_entry("[color=#888]%s places %s face-up[/color]" % [p, _bb_card(cid)])
 			else:
 				_log_entry("[color=#888]%s places a card face-down[/color]" % p)
 		"action_proposed":
 			if event.payload.get("action_type", "") == "propose_combat":
-				var p: String = _log_player(event.payload.get("player", ""))
-				var patt: String = _log_card(event.payload.get("attacker_id", ""))
-				var pdef: String = _log_card(event.payload.get("defender_id", ""))
+				var p: String = _bb_player(event.payload.get("player", ""))
+				var patt: String = _bb_card(event.payload.get("attacker_id", ""))
+				var pdef: String = _bb_card(event.payload.get("defender_id", ""))
 				_log_entry("[color=#fc8]%s proposes: %s attacks %s[/color]" % [p, patt, pdef])
 		"action_fizzled":
 			if event.payload.get("action_type", "") == "propose_combat":
 				_log_entry("[color=#a66]-- combat proposal fizzled --[/color]")
 		"combat_started":
-			var att: String = _log_card(event.payload.get("attacker_id", ""))
-			var def: String = _log_card(event.payload.get("defender_id", ""))
+			var att: String = _bb_card(event.payload.get("attacker_id", ""))
+			var def: String = _bb_card(event.payload.get("defender_id", ""))
 			_log_entry("[color=#fc8][b]%s ⚔ %s[/b][/color]" % [att, def])
 		"attack_window_opened":
 			_window_generation += 1
@@ -4008,94 +4025,94 @@ func _log_event(event: GameEvent) -> void:
 			_refresh_ui()
 			_drain_passes()  # human chose protector; drain the defend window
 		"combat_cancelled":
-			var can_att: String = _log_card(event.payload.get("attacker_id", ""))
-			var can_def: String = _log_card(event.payload.get("defender_id", ""))
+			var can_att: String = _bb_card(event.payload.get("attacker_id", ""))
+			var can_def: String = _bb_card(event.payload.get("defender_id", ""))
 			_log_entry("[color=#a66][b]-- combat cancelled --[/b] (%s ⚔ %s, no damage)[/color]"
 				% [can_att, can_def])
 		"card_removed_from_combat":
 			# Avanthera. Rule 602.4 — the step plays on; 603.1b then deals no damage.
-			var rfc_card: String = _log_card(event.payload.get("card_id", ""))
+			var rfc_card: String = _bb_card(event.payload.get("card_id", ""))
 			_log_entry("[color=#a66]%s removed itself from combat (%s) — no combat damage[/color]"
 				% [rfc_card, event.payload.get("role", "")])
 		"attacker_removed_from_combat":
-			var rem_att: String = _log_card(event.payload.get("attacker_id", ""))
-			var rem_src: String = _log_card(event.payload.get("source_id", ""))
+			var rem_att: String = _bb_card(event.payload.get("attacker_id", ""))
+			var rem_src: String = _bb_card(event.payload.get("source_id", ""))
 			_log_entry("[color=#a66]%s removed from combat by %s[/color]" % [rem_att, rem_src])
 		"link_interrupted":
 			# Rule 711 (Escape Artist): the link left the chain doing nothing.
-			var int_card: String = _log_card(event.payload.get("card_id", ""))
-			var int_src:  String = _log_card(event.payload.get("source_id", ""))
+			var int_card: String = _bb_card(event.payload.get("card_id", ""))
+			var int_src:  String = _bb_card(event.payload.get("source_id", ""))
 			_log_entry("[color=#a66]%s [b]interrupted[/b] by %s — it does nothing[/color]"
 				% [int_card, int_src])
 		"damage_dealt":
-			var src:    String = _log_card(event.payload.get("source", ""))
-			var tgt:    String = _log_card(event.payload.get("target", ""))
+			var src:    String = _bb_card(event.payload.get("source", ""))
+			var tgt:    String = _bb_card(event.payload.get("target", ""))
 			var amt:    int    = event.payload.get("amount", 0)
 			_log_entry("[color=#f66]%s receives %d dmg from %s[/color]" % [tgt, amt, src])
 		"hp_changed":
 			var old_hp: int = event.payload.get("old_hp", 0)
 			var new_hp: int = event.payload.get("new_hp", 0)
 			if new_hp > old_hp:
-				var tgt_name: String = _log_card(event.payload.get("card", ""))
+				var tgt_name: String = _bb_card(event.payload.get("card", ""))
 				var src_id:   String = event.payload.get("source", "")
 				var healed:   int    = new_hp - old_hp
 				if src_id != "":
-					var src_name: String = _log_card(src_id)
+					var src_name: String = _bb_card(src_id)
 					_log_entry("[color=#8f8]%s healed %s for %d hp[/color]" % [src_name, tgt_name, healed])
 				else:
 					_log_entry("[color=#8f8]%s healed for %d hp[/color]" % [tgt_name, healed])
 		"card_destroyed":
-			var card_name: String = _log_card(event.payload.get("card",   ""))
+			var card_name: String = _bb_card(event.payload.get("card",   ""))
 			var source: String = event.payload.get("source", "")
 			if source != "":
-				var src_name: String = _log_card(source)
+				var src_name: String = _bb_card(source)
 				_log_entry("[color=#f44][b]%s destroyed by %s[/b][/color]" % [card_name, src_name])
 			else:
 				_log_entry("[color=#f44][b]%s destroyed[/b][/color]" % card_name)
 		"deck_empty":
 			_log_entry("[color=#a66]%s's deck is empty[/color]"
-				% _log_player(event.payload.get("player", "")))
+				% _bb_player(event.payload.get("player", "")))
 		"attack_tax_paid":
 			# Rule 600.3 (Winter's Grasp): resources spent just to announce the
 			# attack. Worth a log line — the payment is otherwise invisible.
 			_log_entry("[color=#9cf]%s pays (%d) to attack with %s[/color]"
-				% [_log_player(event.payload.get("player", "")),
+				% [_bb_player(event.payload.get("player", "")),
 				   int(event.payload.get("amount", 0)),
-				   _log_card(event.payload.get("attacker_id", ""))])
+				   _bb_card(event.payload.get("attacker_id", ""))])
 		"weapon_struck":
 			_log_entry("[color=#fc8]%s strikes with [b]%s[/b][/color]"
-				% [_log_player(event.payload.get("player", "")),
-				   _log_card(event.payload.get("weapon_id", ""))])
+				% [_bb_player(event.payload.get("player", "")),
+				   _bb_card(event.payload.get("weapon_id", ""))])
 		"readied_on_strike":
 			_log_entry("[color=#9cf]%s readies %s and their hero[/color]"
-				% [_log_player(event.payload.get("player", "")),
-				   _log_card(event.payload.get("weapon_id", ""))])
+				% [_bb_player(event.payload.get("player", "")),
+				   _bb_card(event.payload.get("weapon_id", ""))])
 		"readied_on_attack":
 			_log_entry("[color=#9cf]%s readies %s[/color]"
-				% [_log_player(event.payload.get("player", "")),
-				   _log_card(event.payload.get("card_id", ""))])
+				% [_bb_player(event.payload.get("player", "")),
+				   _bb_card(event.payload.get("card_id", ""))])
 		"attack_exhaust_resolved":
 			_log_entry("[color=#9cf]%s exhausts %s[/color]"
-				% [_log_player(event.payload.get("player", "")),
-				   _log_card(event.payload.get("target_id", ""))])
+				% [_bb_player(event.payload.get("player", "")),
+				   _bb_card(event.payload.get("target_id", ""))])
 		"whelp_bounce_resolved":
 			_log_entry("[color=#9cf]%s pays to return %s to hand[/color]"
-				% [_log_player(event.payload.get("player", "")),
-				   _log_card(event.payload.get("ally_id", ""))])
+				% [_bb_player(event.payload.get("player", "")),
+				   _bb_card(event.payload.get("ally_id", ""))])
 		"track_look_resolved":
 			# A "look at" is private — the log is shared, so it may only say WHERE
 			# the card went, never which card it was. The ONE exception is Gift of
 			# the Elven Magi's take, whose printed text is "you may REVEAL it and put
 			# it into your hand" — the engine names the card in `revealed` exactly
 			# when that happened, so keying off it cannot leak a private look.
-			var tr_p: String = _log_player(event.payload.get("player", ""))
+			var tr_p: String = _bb_player(event.payload.get("player", ""))
 			var tr_dest: String = String(event.payload.get("dest", "bottom"))
 			var tr_shown: String = String(event.payload.get("revealed", ""))
 			if not bool(event.payload.get("to_bottom", false)):
 				_log_entry("[color=#af8]%s keeps the top card of their deck on top[/color]" % tr_p)
 			elif tr_dest == "hand":
 				_log_entry("[color=#af8]%s reveals %s and puts it into their hand[/color]"
-					% [tr_p, _log_card(tr_shown) if tr_shown != "" else "the top card of their deck"])
+					% [tr_p, _bb_card(tr_shown) if tr_shown != "" else "the top card of their deck"])
 			elif tr_dest == "graveyard":
 				_log_entry("[color=#af8]%s puts the top card of their deck into their graveyard[/color]" % tr_p)
 			else:
@@ -4103,81 +4120,81 @@ func _log_event(event: GameEvent) -> void:
 		"form_return_resolved":
 			if event.payload.get("paid", false):
 				_log_entry("[color=#9cf]%s pays to return %s to hand[/color]"
-					% [_log_player(event.payload.get("player", "")),
-					   _log_card(event.payload.get("card_id", ""))])
+					% [_bb_player(event.payload.get("player", "")),
+					   _bb_card(event.payload.get("card_id", ""))])
 		"form_broken":
 			# card_destroyed logs the destruction itself; this adds the WHY.
 			_log_entry("[color=#a66](%s broke %s's Form)[/color]"
 				% [_form_break_reason(event.payload.get("reason", "")),
-				   _log_player(event.payload.get("player", ""))])
+				   _bb_player(event.payload.get("player", ""))])
 		"ferocity_granted":
 			_log_entry("[color=#af8]%s has ferocity this turn[/color]"
-				% _log_card(event.payload.get("card_id", "")))
+				% _bb_card(event.payload.get("card_id", "")))
 		"quest_turned_face_down":
 			_log_entry("[color=#a66]%s's %s is turned face down (no reward)[/color]"
-				% [_log_player(event.payload.get("player", "")),
-				   _log_card(event.payload.get("quest_id", ""))])
+				% [_bb_player(event.payload.get("player", "")),
+				   _bb_card(event.payload.get("quest_id", ""))])
 		"hand_returned_to_deck":
 			_log_entry("[color=#888]%s puts their hand (%d cards) on the bottom of their deck[/color]"
-				% [_log_player(event.payload.get("player", "")),
+				% [_bb_player(event.payload.get("player", "")),
 				   event.payload.get("count", 0)])
 		"deck_removed_from_game":
 			_log_entry("[color=#888]%s removes their deck (%d cards) from the game[/color]"
-				% [_log_player(event.payload.get("player", "")),
+				% [_bb_player(event.payload.get("player", "")),
 				   (event.payload.get("card_ids", []) as Array).size()])
 		"draw_replaced":
 			_log_entry("[color=#888]%s's draw is replaced by Forbidden Knowledge[/color]"
-				% _log_player(event.payload.get("player", "")))
+				% _bb_player(event.payload.get("player", "")))
 		"forbidden_pick_resolved":
 			_log_entry("[color=#888]%s takes %s from the cards they removed[/color]"
-				% [_log_player(event.payload.get("player", "")),
-				   _log_card(event.payload.get("card_id", ""))])
+				% [_bb_player(event.payload.get("player", "")),
+				   _bb_card(event.payload.get("card_id", ""))])
 		"instant_resolved":
-			var p: String   = _log_player(event.payload.get("player", ""))
+			var p: String   = _bb_player(event.payload.get("player", ""))
 			var cid: String = event.payload.get("card_id", "")
 			var col := "#7af" if event.payload.get("player", "") == "p1" else "#fa8"
-			_log_entry("[color=%s]%s plays [b]%s[/b][/color]" % [col, p, _log_card(cid)])
+			_log_entry("[color=%s]%s plays [b]%s[/b][/color]" % [col, p, _bb_card(cid)])
 		"hero_power_used":
-			var p: String = _log_player(event.payload.get("player", ""))
+			var p: String = _bb_player(event.payload.get("player", ""))
 			_log_entry("[color=#aef]%s hero power[/color]" % p)
 		"ally_power_used":
-			var p: String   = _log_player(event.payload.get("player", ""))
+			var p: String   = _bb_player(event.payload.get("player", ""))
 			var cid: String = event.payload.get("ally_id", "")
 			var target_id: String = event.payload.get("target_id", "")
 			if target_id != "":
-				_log_entry("[color=#aef]%s activated [b]%s[/b] on %s[/color]" % [p, _log_card(cid), _log_card(target_id)])
+				_log_entry("[color=#aef]%s activated [b]%s[/b] on %s[/color]" % [p, _bb_card(cid), _bb_card(target_id)])
 			else:
-				_log_entry("[color=#aef]%s activated [b]%s[/b][/color]" % [p, _log_card(cid)])
+				_log_entry("[color=#aef]%s activated [b]%s[/b][/color]" % [p, _bb_card(cid)])
 		"quest_completed":
-			var p:  String = _log_player(event.payload.get("player", ""))
+			var p:  String = _bb_player(event.payload.get("player", ""))
 			var cid: String = event.payload.get("quest_id", "")
-			_log_entry("[color=#af8]%s completes %s[/color]" % [p, _log_card(cid)])
+			_log_entry("[color=#af8]%s completes %s[/color]" % [p, _bb_card(cid)])
 		"reveal_pick_resolved":
-			var rp:  String = _log_player(event.payload.get("player", ""))
+			var rp:  String = _bb_player(event.payload.get("player", ""))
 			var rcid: String = event.payload.get("card_id", "")
 			# to_top (It's a Secret to Everybody) is a private "look at" - the log
 			# is shared, so never name the card that was kept on top.
 			if bool(event.payload.get("to_top", false)):
 				_log_entry("[color=#af8]%s keeps a card on top of their deck (rest to bottom)[/color]" % rp)
 			else:
-				_log_entry("[color=#af8]%s takes %s (rest to bottom of deck)[/color]" % [rp, _log_card(rcid)])
+				_log_entry("[color=#af8]%s takes %s (rest to bottom of deck)[/color]" % [rp, _bb_card(rcid)])
 		"armor_prevention_used":
-			var p:  String = _log_player(event.payload.get("player", ""))
+			var p:  String = _bb_player(event.payload.get("player", ""))
 			var cid: String = event.payload.get("card_id", "")
 			var d:   int    = event.payload.get("def", 0)
-			_log_entry("[color=#9cf]%s exhausts [b]%s[/b] to block %d dmg[/color]" % [p, _log_card(cid), d])
+			_log_entry("[color=#9cf]%s exhausts [b]%s[/b] to block %d dmg[/color]" % [p, _bb_card(cid), d])
 		"damage_prevented":
-			var tgt: String = _log_card(event.payload.get("target_id", ""))
+			var tgt: String = _bb_card(event.payload.get("target_id", ""))
 			var amt: int    = event.payload.get("amount", 0)
 			_log_entry("[color=#9cf]%s blocks %d dmg[/color]" % [tgt, amt])
 		"player_decked":
-			var dp: String = _log_player(event.payload.get("player", ""))
+			var dp: String = _bb_player(event.payload.get("player", ""))
 			_log_entry("[color=#f66]%s is decked — drew from an empty deck[/color]" % dp)
 		"game_over":
 			var head: String = "DRAW" if bool(event.payload.get("draw", false)) \
-					else "%s WINS" % _log_player(event.payload.get("winner", ""))
+					else "%s WINS" % _bb_player(event.payload.get("winner", ""))
 			_log_entry("\n[color=#d4af37][b]═══ %s ═══[/b][/color]\n%s"
-					% [head, GameEvent.game_over_explanation(event.payload, _player_names())])
+					% [head, _bb(GameEvent.game_over_explanation(event.payload, _player_names()))])
 
 
 # ── AI ─────────────────────────────────────────────────────────────────────────

@@ -1808,6 +1808,21 @@ func _test_side_deck_swapper_screen() -> void:
 		"…and the card brought IN")
 	screen.queue_free()
 
+	# host(): the one way the deck editor and the launcher open the screen. It
+	# puts the swapper on its own layer and frees that layer before the callback.
+	var got := {"cancelled": false}
+	var hosted := SideDeckSwapper.host(self, saved, db, "Player 1", false,
+		func(_v: Array) -> void: pass,
+		func(_d: DeckDefinition) -> void: pass,
+		func() -> void: got["cancelled"] = true)
+	_check(hosted.layer == SideDeckSwapper.HOST_LAYER and hosted.get_parent() == self,
+		"host() opens the swapper on its own layer under the host")
+	var hosted_screen := hosted.get_child(0) as SideDeckSwapper
+	_check(hosted_screen != null, "…holding the swapper itself")
+	hosted_screen.cancelled.emit()
+	_check(got["cancelled"] and hosted.is_queued_for_deletion(),
+		"…and Back frees the layer, then calls the host's on_cancel")
+
 	# The preset dropdown: Original plus every VALID variation, selecting one
 	# applies its swaps, and editor mode can delete it.
 	var with_vars := DeckManager.load_deck("horde_warlock_radak_doombringer")

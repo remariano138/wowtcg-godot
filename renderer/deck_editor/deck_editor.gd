@@ -17,20 +17,13 @@ extends Control
 # so a deck can be saved while illegal (work in progress) but says why.
 #
 # Alt + hover on any card row shows the magnified card image — the same
-# reading aid as the board's Alt inspector (BoardRenderer), rebuilt here
-# because this scene has no BoardRenderer.
+# reading aid as the board's Alt inspector, here DeckUiKit.Inspector (shared
+# with the side-deck swapper) because this scene has no BoardRenderer.
 
 const PLAYTEST_SCENE := "res://playtest.tscn"
 const CATEGORY_LABELS := {"battle_ready": "Battle Ready", "ideas": "Ideas"}
 const LIST_LABELS: Array[String] = ["Main Deck", "Side Deck"]
 const TYPE_FILTERS: Array[String] = ["All types", "Ally", "Ability", "Equipment", "Quest"]
-const INSPECTOR_SIZE := Vector2(300, 420)
-# Row font colour by rarity (Common keeps the default grey).
-const RARITY_COLORS := {
-	"Uncommon": Color(0.35, 0.95, 0.35),
-	"Rare": Color(0.35, 0.6, 1.0),
-	"Epic": Color(0.75, 0.4, 1.0),
-}
 
 var _db: CardDatabase
 
@@ -57,8 +50,7 @@ var _deck_list: ItemList
 var _errors_lbl: RichTextLabel
 var _strategy_edit: TextEdit
 var _status_lbl: Label
-var _inspector: TextureRect
-var _tex_cache: Dictionary = {}
+var _inspector: DeckUiKit.Inspector
 
 
 func _ready() -> void:
@@ -96,7 +88,7 @@ func _build_ui() -> void:
 	var bar := HBoxContainer.new()
 	bar.add_theme_constant_override("separation", 8)
 	root.add_child(bar)
-	_add_button(bar, "◀ Back", _on_back)
+	DeckUiKit.add_button(bar, "◀ Back", _on_back)
 	var lbl := Label.new()
 	lbl.text = "  Deck:"
 	bar.add_child(lbl)
@@ -104,15 +96,15 @@ func _build_ui() -> void:
 	_deck_picker.custom_minimum_size = Vector2(320, 0)
 	_deck_picker.item_selected.connect(_on_deck_picked)
 	bar.add_child(_deck_picker)
-	_add_button(bar, "New", _on_new)
-	_add_button(bar, "Save", _on_save)
-	_add_button(bar, "Save As…", _on_save_as).tooltip_text = "Save this deck under another name"
+	DeckUiKit.add_button(bar, "New", _on_new)
+	DeckUiKit.add_button(bar, "Save", _on_save)
+	DeckUiKit.add_button(bar, "Save As…", _on_save_as).tooltip_text = "Save this deck under another name"
 	# Beside the other save commands, because a variation is saved WITH the deck
 	# (it is a key in the same file), not an edit to the card lists.
-	_add_button(bar, "Variations…", _on_variations).tooltip_text = \
+	DeckUiKit.add_button(bar, "Variations…", _on_variations).tooltip_text = \
 		"Named side-deck presets (\"anti weapons\") — save the swaps you repeat against a matchup"
-	_add_button(bar, "Rename…", _on_rename)
-	_add_button(bar, "Delete…", _on_delete)
+	DeckUiKit.add_button(bar, "Rename…", _on_rename)
+	DeckUiKit.add_button(bar, "Delete…", _on_delete)
 	_status_lbl = Label.new()
 	_status_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_status_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -173,12 +165,12 @@ func _build_ui() -> void:
 	_legal_cb.button_pressed = true
 	_legal_cb.toggled.connect(func(_b): _refresh_pool())
 	filters.add_child(_legal_cb)
-	_pool_list = _make_list()
+	_pool_list = DeckUiKit.make_list()
 	_pool_list.item_activated.connect(func(_i): _on_add())
 	left.add_child(_pool_list)
 	var pool_btns := HBoxContainer.new()
 	left.add_child(pool_btns)
-	_add_button(pool_btns, "Add ▶  (double-click)", _on_add)
+	DeckUiKit.add_button(pool_btns, "Add ▶  (double-click)", _on_add)
 
 	var right := VBoxContainer.new()
 	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -195,15 +187,15 @@ func _build_ui() -> void:
 	_list_opt.tooltip_text = "Main Deck is the 60-card deck; Side Deck is the %d cards swapped in between games." % DeckManager.SIDE_SIZE
 	_list_opt.item_selected.connect(_on_list_changed)
 	dl.add_child(_list_opt)
-	_deck_list = _make_list()
+	_deck_list = DeckUiKit.make_list()
 	right.add_child(_deck_list)
 	var deck_btns := HBoxContainer.new()
 	deck_btns.add_theme_constant_override("separation", 8)
 	right.add_child(deck_btns)
-	_add_button(deck_btns, "+1", func(): _change_selected(1))
-	_add_button(deck_btns, "−1", func(): _change_selected(-1))
-	_add_button(deck_btns, "Remove", func(): _change_selected(-99))
-	_add_button(deck_btns, "Sort", _on_sort).tooltip_text = 		"Quests, then Equipment, then the rest; each by rarity (Epic first), then cost"
+	DeckUiKit.add_button(deck_btns, "+1", func(): _change_selected(1))
+	DeckUiKit.add_button(deck_btns, "−1", func(): _change_selected(-1))
+	DeckUiKit.add_button(deck_btns, "Remove", func(): _change_selected(-99))
+	DeckUiKit.add_button(deck_btns, "Sort", _on_sort).tooltip_text = 		"Quests, then Equipment, then the rest; each by rarity (Epic first), then cost"
 
 	# Deck description — the JSON "strategy" entry shown in the deck picker.
 	var sl := Label.new()
@@ -222,37 +214,8 @@ func _build_ui() -> void:
 	_errors_lbl.bbcode_enabled = true
 	root.add_child(_errors_lbl)
 
-	var layer := CanvasLayer.new()
-	layer.layer = 15
-	add_child(layer)
-	_inspector = TextureRect.new()
-	_inspector.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	_inspector.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_inspector.size = INSPECTOR_SIZE
-	_inspector.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_inspector.visible = false
-	layer.add_child(_inspector)
-
-
-# Buttons are laid out in HBoxes that will happily squeeze them, so each one
-# asks for room for its own label rather than relying on the container.
-func _add_button(parent: Node, text: String, cb: Callable) -> Button:
-	var b := Button.new()
-	b.text = text
-	b.clip_text = false
-	b.custom_minimum_size = Vector2(max(78.0, text.length() * 9.5 + 24.0), 32)
-	b.pressed.connect(cb)
-	parent.add_child(b)
-	return b
-
-
-func _make_list() -> ItemList:
-	var l := ItemList.new()
-	l.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	l.select_mode = ItemList.SELECT_SINGLE
-	l.add_theme_font_size_override("font_size", 16)
-	l.tooltip_text = ""
-	return l
+	_inspector = DeckUiKit.Inspector.new(_db, _hovered_card_id, 15)
+	add_child(_inspector)
 
 
 # ── State → widgets ────────────────────────────────────────────────────────────
@@ -361,8 +324,8 @@ func _refresh_deck_list() -> void:
 	for entry in _active_entries():
 		var def := _db.get_def(entry.card_def_id)
 		if def:
-			var i := _deck_list.add_item("%d×  %s   — %s, %s" % [entry.count, def.card_name, _cost_text(def), def.card_type])
-			_apply_rarity(_deck_list, i, def)
+			var i := _deck_list.add_item("%d×  %s   — %s, %s" % [entry.count, def.card_name, DeckUiKit.cost_text(def), def.card_type])
+			DeckUiKit.apply_rarity(_deck_list, i, def)
 		else:
 			# 5) unknown / unimplemented ids are kept, never dropped on save.
 			var i := _deck_list.add_item("%d×  ?? %s  (unknown or not implemented)" % [entry.count, entry.card_def_id])
@@ -396,18 +359,17 @@ func _refresh_pool() -> void:
 	var owned_by_name := DeckManager.copies_by_name(_deck, _db)   # one pass, not one per pool row
 	for def in defs:
 		var owned: int = owned_by_name.get(def.card_name, 0)
-		var text := "%s   — %s, %s" % [def.card_name, _cost_text(def), def.card_type]
+		var text := "%s   — %s, %s" % [def.card_name, DeckUiKit.cost_text(def), def.card_type]
 		if owned > 0:
 			text += "   (%d in deck)" % owned
 		var i := _pool_list.add_item(text)
-		_apply_rarity(_pool_list, i, def)
+		DeckUiKit.apply_rarity(_pool_list, i, def)
 		_pool_ids.append(def.card_def_id)
 
 
 func _refresh_errors() -> void:
 	var errs := DeckManager.authorize_deck_def(_deck, _db)
-	var text := "[color=#80ff80]Deck is legal.[/color]" if errs.is_empty() \
-		else "[color=#ff8080]" + "\n".join(errs) + "[/color]"
+	var text := DeckUiKit.legality_bbcode(errs, "Deck is legal.")
 	var warn := _variation_warnings()
 	if warn != "":
 		text += "\n" + warn
@@ -431,22 +393,11 @@ func _rarity_breakdown_bbcode() -> String:
 		var n: int = int(counts.get(r, 0))
 		if n <= 0:
 			continue
-		var col: Color = RARITY_COLORS.get(r, Color(0.85, 0.85, 0.85))
+		var col: Color = DeckUiKit.RARITY_COLORS.get(r, Color(0.85, 0.85, 0.85))
 		var label: String = r if r != "" else "Unrated"
 		parts.append("[color=#%s]%d %s[/color]" % [col.to_html(false), n, label.to_lower()])
 	return "   ".join(parts)
 
-
-func _apply_rarity(list: ItemList, idx: int, def: CardDef) -> void:
-	list.set_item_tooltip_enabled(idx, false)
-	if RARITY_COLORS.has(def.rarity):
-		list.set_item_custom_fg_color(idx, RARITY_COLORS[def.rarity])
-
-
-func _cost_text(def: CardDef) -> String:
-	if def.cost_x:
-		return ("%d+X" % def.cost_base) if def.cost_base > 0 else "X"
-	return "cost %d" % def.cost if def.cost >= 0 else "no cost"
 
 
 # Rule 100.4: four copies TOTAL across the main and side decks — see
@@ -549,28 +500,21 @@ func _on_variations() -> void:
 	if _deck.side_entries.is_empty() and _deck.variations.is_empty():
 		_flash("Add some side-deck cards first — a variation swaps them in.")
 		return
-	var layer := CanvasLayer.new()
-	layer.layer = 28
-	add_child(layer)
 	# The swapper has its own Alt inspector over its own lists: this editor's
-	# _input stands down while it is open, so only one inspector is maintained.
-	set_process_input(false)
-	_inspector.visible = false
-	var swapper := SideDeckSwapper.new()
-	layer.add_child(swapper)
-	swapper.setup(_deck, _db, _deck.display_name, true)
-	swapper.variations_changed.connect(func(vars: Array) -> void:
-		var typed: Array[DeckVariation] = []
-		for v in vars:
-			typed.append(v)
-		_deck.variations = typed
-		_mark_dirty())
+	# stands down while it is open, so only one inspector is maintained.
+	_inspector.set_active(false)
 	var close := func() -> void:
-		layer.queue_free()
-		set_process_input(true)
+		_inspector.set_active(true)
 		_refresh_all()
-	swapper.locked_in.connect(func(_d): close.call())
-	swapper.cancelled.connect(func(): close.call())
+	SideDeckSwapper.host(self, _deck, _db, _deck.display_name, true,
+		func(vars: Array) -> void:
+			var typed: Array[DeckVariation] = []
+			for v in vars:
+				typed.append(v)
+			_deck.variations = typed
+			_mark_dirty(),
+		func(_d: DeckDefinition) -> void: close.call(),
+		close)
 
 
 # Obsolete variations are REPORTED here and only dropped on save: an edit passes
@@ -757,32 +701,7 @@ func _name_dialog(title: String, default_name: String, with_category: bool, on_o
 	edit.select_all()
 
 
-# ── Alt inspector ──────────────────────────────────────────────────────────────
-
-func _input(event: InputEvent) -> void:
-	if event is InputEventKey and (event as InputEventKey).keycode == KEY_ALT:
-		_update_inspector()
-	elif event is InputEventMouseMotion:
-		_update_inspector()
-
-
-func _update_inspector() -> void:
-	if not Input.is_key_pressed(KEY_ALT):
-		_inspector.visible = false
-		return
-	var id := _hovered_card_id()
-	var tex := _texture_for(id)
-	if tex == null:
-		_inspector.visible = false
-		return
-	_inspector.texture = tex
-	var mouse := get_viewport().get_mouse_position()
-	var vp := get_viewport().get_visible_rect().size
-	_inspector.position = Vector2(
-		clamp(mouse.x + 24, 0.0, vp.x - INSPECTOR_SIZE.x),
-		clamp(mouse.y - INSPECTOR_SIZE.y * 0.5, 0.0, vp.y - INSPECTOR_SIZE.y))
-	_inspector.visible = true
-
+# ── Alt inspector (DeckUiKit.Inspector reads the card under the mouse here) ──
 
 func _hovered_card_id() -> String:
 	if _deck == null:
@@ -802,18 +721,3 @@ func _hovered_card_id() -> String:
 	if hl.get_global_rect().has_point(hl.get_global_mouse_position()):
 		return _deck.hero_card_def_id
 	return ""
-
-
-func _texture_for(card_def_id: String) -> Texture2D:
-	if card_def_id == "":
-		return null
-	if _tex_cache.has(card_def_id):
-		return _tex_cache[card_def_id]
-	var def := _db.get_def(card_def_id)
-	var tex: Texture2D = null
-	if def and def.image_path != "" and def.image_path != "No match":
-		var p := "res://" + def.image_path.replace("\\", "/")
-		if ResourceLoader.exists(p):
-			tex = load(p)
-	_tex_cache[card_def_id] = tex
-	return tex

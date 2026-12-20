@@ -19,8 +19,8 @@
 ## 2. Réduire la dette de structure
 
 1. **R5 — Extraire les scènes de la racine.** Les `.tscn` (`playtest`,
-   `deck_editor`, `specific_playtest`, `phase5_test`, `phase7_test`) sont
-   éparpillés à la racine alors que `project.godot` attend `scenes/` ; une
+   `deck_editor`, `specific_playtest`) sont éparpillés à la racine alors que
+   `project.godot` attend `scenes/` ; une
    arborescence `scenes/boards/`, `scenes/tests/`, `scenes/ui/` rendrait la
    convention visible et supprimerait la référence morte.
 2. **R6 — Éclater `renderer/tests/playtest.gd`.** 10 589 lignes pour une seule

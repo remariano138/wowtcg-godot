@@ -7,16 +7,12 @@
    (2026-07-02). Soit restaurer la scène sous `scenes/boards/`, soit repointer
    `run/main_scene` sur `res://playtest.tscn`. Sans cela, « Play » échoue.
    *(effort : 15 min)*
-2. **T2** — [ ] Supprimer `phase5_test.tscn` et `phase7_test.tscn`, ou recréer
-   leurs scripts `renderer/tests/phase5_test.gd` et `phase7_test.gd` : les deux
-   scènes sont référencées mais leurs scripts n'existent plus.
-   *(effort : 15 min)*
-3. **T3** — [ ] Trancher la version de Godot : `project.godot` a été modifié
+2. **T3** — [ ] Trancher la version de Godot : `project.godot` a été modifié
    localement (`config/features` 4.6 → 4.7) sans commit, alors qu'aucun Godot
    n'est installé sur le poste d'audit. Committer la montée de version ou la
    annuler, puis vérifier que la CI/collaborateurs utilisent la même.
    *(effort : 10 min)*
-4. **T4** — [ ] Traiter `skills/` : c'est un dépôt Git imbriqué (1,8 Mo, avec
+3. **T4** — [ ] Traiter `skills/` : c'est un dépôt Git imbriqué (1,8 Mo, avec
    ses propres `.tscn` aux références cassées) ni suivi ni ignoré, qui pollue
    l'import Godot et `git status`. Le supprimer, l'ajouter au `.gitignore`, ou
    le déclarer en sous-module. *(effort : 10 min)*

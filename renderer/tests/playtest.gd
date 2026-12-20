@@ -3,7 +3,7 @@ extends Node2D
 # Phase 7a — Turn loop: ready → draw → action → end → (opponent's turn …)
 #
 # HOW TO RUN:
-#   Open phase7_test.tscn > Play Scene.
+#   Open playtest.tscn > Play Scene.
 #
 # CONTROLS:
 #   Click a green card in your hand  → plays it

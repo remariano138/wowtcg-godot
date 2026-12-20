@@ -41,7 +41,6 @@ Implémentation numérique du *World of Warcraft Trading Card Game* (set
 - **Scène principale cassée** : `run/main_scene=res://scenes/boards/DuelTable.tscn`
   pointe vers un fichier supprimé au commit `41d2246` (2026-07-02) ; le
   répertoire `scenes/` n'existe plus, donc « Play » échoue au démarrage.
-  `phase5_test.tscn` et `phase7_test.tscn` référencent aussi des scripts absents.
 - **Tests** : harnais maison (pas de GUT/gdUnit), exécution **manuelle** scène
   par scène dans l'éditeur ; 893 tests (773 scénarios, 89 deck manager,
   24 primitives, 7 chaîne). Aucun runner headless documenté, aucune CI.

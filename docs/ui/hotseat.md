@@ -57,8 +57,9 @@ human can also sit in the p2 seat vs an AI).
   decision point is simply wrong.
   `_enter_ambush_mode` points the InputRouter at them (rules make only instant-speed
   plays legal off-turn) with YELLOW highlights (`AMBUSH_HIGHLIGHT`), while the renderer
-  perspective stays with the seat — their hand stays face-down, a playable card's front
-  shows only while hovered (`_on_card_hover_scene`). The stop covers combat windows AND
+  perspective stays with the seat — their hand stays face-down, and ANY card's front
+  shows while hovered (`_hover_policy` → `HoverController`). Unplayable cards are not
+  highlighted and a click on them is refused anyway, so they are peekable too. The stop covers combat windows AND
   the CHAIN-response point right after a combat proposal (before the attack window) —
   where Litori's freeze / Exhaustion can still fizzle the proposal via the 601.3 recheck.
   Critical guard: the ambush stop re-points the router at the responder DURING the
@@ -92,9 +93,12 @@ human can also sit in the p2 seat vs an AI).
   choice, await the remote player's answer); no card-level code changes. New
   mandatory choices should go through this funnel rather than adding another
   `if _hotseat and pid != _local_player` branch.
-- **Hand hover magnify:** the local player's own hand cards scale ×1.2 (`HOVER_MAGNIFY`
-  on top of `HAND_CARD_SCALE`) + z-bump while hovered; hover/unhover signals are wired
-  in `_spawn_card_node`.
+- **Hand hover magnify:** the local player's own hand cards scale ×1.2
+  (`HoverController.HOVER_MAGNIFY` on top of `HAND_CARD_SCALE`) + z-bump while hovered.
+  All hover lives in `renderer/hover_controller.gd` (one current card, the magnify/peek
+  reaction, the Alt inspector with prioritised sources); the scene only supplies the
+  policy (`_hover_policy`: which hand magnifies, which hands may be peeked) and calls
+  `_renderer.hover.reapply()` when it changes.
   Protect / strike / ready points are board-public and still stop for the choice inline.
   Known v1 limits: a totem trigger owned by the off-screen player is resolved on the
   shared screen (social contract).

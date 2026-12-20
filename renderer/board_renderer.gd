@@ -82,10 +82,10 @@ var _input_router: InputRouter = null
 # When set, cards in any other player's hand zone are rendered face-down.
 var _perspective_player: String = ""
 
-# ── Card inspector (Alt + hover) ───────────────────────────────────────────────
-var _inspector: TextureRect = null        # large card image overlay
-var _ui_hover_tex: Texture2D = null       # card texture hovered inside a HUD popup
-var _hovered_card_id: String = ""         # instance_id of card under cursor
+# ── Hover ───────────────────────────────────────────────────────────────────────
+# All of it — current card, hand magnify/peek, the Alt inspector — lives in
+# HoverController (renderer/hover_controller.gd).
+var hover: HoverController = null
 
 # ── Graveyard peek (Alt + hover over a graveyard pile) ──────────────────────────
 # Also drives the ATTACHMENT peek (Alt + hover over a stack of attachments):
@@ -225,7 +225,9 @@ func _world_mouse() -> Vector2:
 
 func _ready() -> void:
 	EventBus.game_event.connect(_on_game_event)
-	_build_inspector()
+	hover = HoverController.new()
+	hover.renderer = self
+	add_child(hover)
 	_build_targeting_line()
 
 
@@ -278,40 +280,11 @@ func _process(_delta: float) -> void:
 		if cn:
 			_targeting_line.set_point_position(0, cn.global_position)
 		# Turn green when hovering a legal target, golden otherwise.
-		var over_valid := _hovered_card_id != "" and _hovered_card_id in _highlighted_ids
+		var over_valid := hover.current_id != "" and hover.current_id in _highlighted_ids
 		_targeting_line.default_color = _LINE_COLOR_VALID if over_valid else _LINE_COLOR_DEFAULT
 	if _targeting_cursor:
 		_targeting_cursor.global_position = mouse
 		_targeting_cursor.rotation_degrees = view_rotation_degrees   # stay upright on screen
-
-
-# The inspector lives in its own CanvasLayer: it's a screen-space reading aid,
-# so it must not rotate with the board camera.
-func _build_inspector() -> void:
-	var layer := CanvasLayer.new()
-	layer.layer = 15
-	add_child(layer)
-	_inspector = TextureRect.new()
-	_inspector.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	_inspector.expand_mode  = TextureRect.EXPAND_IGNORE_SIZE
-	_inspector.size         = Vector2(CardNode.W * 4, CardNode.H * 4)   # ~4× the card node
-	_inspector.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_inspector.visible      = false
-	_inspector.z_index      = 100
-	layer.add_child(_inspector)
-
-
-func _input(event: InputEvent) -> void:
-	if event is InputEventKey:
-		var k := event as InputEventKey
-		if k.keycode == KEY_ALT:
-			if k.pressed:
-				_try_show_inspector()
-			else:
-				_inspector.visible = false
-				_close_graveyard_peek()
-	elif event is InputEventMouseMotion and Input.is_key_pressed(KEY_ALT):
-		_try_show_inspector()
 
 
 # Returns the zone_id currently containing instance_id, or "" if none (matches
@@ -321,97 +294,6 @@ func _zone_of_card(instance_id: String) -> String:
 		if instance_id in (_zone_cards[zone_id] as Array):
 			return zone_id
 	return ""
-
-
-# Show the inspector for a SPECIFIC card, anchored beside the card's node on
-# the board rather than the mouse — used by the Combat window's name labels
-# (Alt+hover a combatant's written name examines the card it points at, which
-# disambiguates same-named allies: the magnified card appears next to the real
-# one). Camera-aware: the node position is taken through the canvas transform,
-# so the P2 seat's rotated view anchors correctly too.
-func show_inspector_for(card_id: String) -> void:
-	var cn := card_nodes.get(card_id) as CardNode
-	if not cn or not cn._tex_rect or not cn._tex_rect.texture:
-		return
-	_inspector.texture = cn._tex_rect.texture
-	var screen_pos: Vector2 = cn.get_global_transform_with_canvas().origin
-	var vp_size: Vector2 = get_viewport().get_visible_rect().size
-	var sz:      Vector2 = _inspector.size
-	_inspector.position = Vector2(
-		clamp(screen_pos.x + CardNode.W, 0.0, vp_size.x - sz.x),
-		clamp(screen_pos.y - sz.y * 0.5, 0.0, vp_size.y - sz.y))
-	_inspector.visible = true
-
-
-func hide_inspector() -> void:
-	if _inspector:
-		_inspector.visible = false
-
-
-# Alt+hover inside a HUD popup (the graveyard/reveal browser, the Track Humanoids
-# look, …). Those dialogs paint their cards as plain Buttons/TextureRects in the
-# HUD, not as CardNodes, so `_hovered_card_id` never sees them — the popup tells
-# the renderer which texture the mouse is over instead, and the inspector treats
-# it exactly like a hovered board card.
-func set_ui_hover_texture(tex: Texture2D) -> void:
-	_ui_hover_tex = tex
-	if _inspector and Input.is_key_pressed(KEY_ALT):
-		_try_show_inspector()
-
-
-# Passing the texture makes the clear a no-op if some other element has already
-# claimed the hover (mouse_exited can arrive after the next mouse_entered).
-func clear_ui_hover_texture(tex: Texture2D = null) -> void:
-	if tex != null and _ui_hover_tex != tex:
-		return
-	_ui_hover_tex = null
-	if _inspector:
-		_inspector.visible = false
-
-
-func _show_inspector_texture_at_mouse(tex: Texture2D) -> void:
-	_inspector.texture = tex
-	var mouse:   Vector2 = get_viewport().get_mouse_position()
-	var vp_size: Vector2 = get_viewport().get_visible_rect().size
-	var sz:      Vector2 = _inspector.size
-	_inspector.position = Vector2(
-		clamp(mouse.x + 24, 0.0, vp_size.x - sz.x),
-		clamp(mouse.y - sz.y * 0.5, 0.0, vp_size.y - sz.y))
-	_inspector.visible = true
-
-
-func _try_show_inspector() -> void:
-	if _ui_hover_tex:
-		_close_graveyard_peek()
-		_show_inspector_texture_at_mouse(_ui_hover_tex)
-		return
-	if _hovered_card_id == "":
-		_inspector.visible = false
-		_close_graveyard_peek()
-		return
-	var zone_id := _zone_of_card(_hovered_card_id)
-	if zone_id.ends_with("_graveyard"):
-		_inspector.visible = false
-		_open_graveyard_peek(zone_id)
-		return
-	# Attachments (rule 400) all sit at the same place behind their host, so a
-	# host carrying several (three Rends on a hero) shows only the top one and
-	# the inspector could never reach the others. With more than one on the
-	# host, Alt+hover opens the whole stack in the graveyard-style browser
-	# instead of magnifying the single card under the cursor.
-	if zone_id == "attached":
-		var host_id: String = str(_attachment_hosts.get(_hovered_card_id, ""))
-		var att_ids: Array = _attachments_of(host_id) if host_id != "" else []
-		if att_ids.size() > 1:
-			_inspector.visible = false
-			_open_attachment_peek(host_id, att_ids)
-			return
-	_close_graveyard_peek()
-	var cn := card_nodes.get(_hovered_card_id) as CardNode
-	if not cn or not cn._tex_rect or not cn._tex_rect.texture:
-		_inspector.visible = false
-		return
-	_show_inspector_texture_at_mouse(cn._tex_rect.texture)
 
 
 # Alt+hover over any card in a graveyard pile opens the (non-modal) examine
@@ -471,10 +353,7 @@ func register_card(instance_id: String, node: Node2D) -> void:
 		node.card_clicked.connect(_on_card_clicked)
 	if node.has_signal("card_right_clicked"):
 		node.card_right_clicked.connect(_on_card_right_clicked)
-	if node.has_signal("card_hovered"):
-		node.card_hovered.connect(_on_card_hovered)
-	if node.has_signal("card_unhovered"):
-		node.card_unhovered.connect(_on_card_unhovered)
+	hover.register(node)
 
 
 func register_zone(zone_id: String, anchor: Node2D) -> void:
@@ -562,6 +441,7 @@ func _on_game_event(event: GameEvent) -> void:
 			var from_z: String = event.payload["from"]
 			var to_z:   String = event.payload["to"]
 			var moved_card: String = event.payload["card"]
+			hover.on_card_moved(moved_card)
 			if to_z.ends_with("_graveyard") and _death_tweens.has(moved_card):
 				var death_tw: Tween = _death_tweens[moved_card]
 				if is_instance_valid(death_tw):
@@ -1316,7 +1196,7 @@ func _card_position_in_zone(card_id: String, zone_id: String) -> Vector2:
 
 
 # Put a hand card back into its fan slot's draw order — the counterpart of the
-# scene's hover pop (which lifts it above every other card). No-op elsewhere.
+# HoverController's hover pop (which lifts it above every other card). No-op elsewhere.
 func restore_hand_z(instance_id: String) -> void:
 	var zone := _zone_of_card(instance_id)
 	if not (zone in HAND_ZONES):
@@ -1339,9 +1219,9 @@ const HAND_HOVER_Z_INDEX := HAND_Z_INDEX + 64
 
 # The card's place in its fan's draw order (higher = drawn in front), or -1 when
 # it isn't a hand card. Reads the seat index the same way restore_hand_z does
-# rather than the live z_index, which the scene's hover pop overwrites — so this
+# rather than the live z_index, which HoverController's hover pop overwrites — so this
 # stays the truth about which of two overlapping cards is the front one even
-# while one of them is popped. Used by the scene to magnify only the frontmost
+# while one of them is popped. Used by HoverController to pick the frontmost
 # hovered card: it is the one the pointer is really on, and the one a click
 # lands on.
 func hand_fan_order(instance_id: String) -> int:
@@ -1748,30 +1628,6 @@ func set_card_outline(id: String, highlighted: bool, color: Color = Color(0.2, 1
 
 func _on_card_right_clicked(instance_id: String) -> void:
 	card_right_clicked.emit(instance_id)
-
-
-func _on_card_hovered(instance_id: String) -> void:
-	# In stacked (non-spread) zones, only the topmost card (last in list) drives the inspector.
-	for zone_id in _zone_cards:
-		var zone_list: Array = _zone_cards[zone_id]
-		# Attachments each sit behind their own host, not in one shared stack —
-		# any of them may drive the inspector.
-		if zone_id == "attached":
-			continue
-		if instance_id in zone_list and zone_id not in SPREAD_ZONES:
-			if zone_list[-1] != instance_id:
-				return
-			break
-	_hovered_card_id = instance_id
-	if Input.is_key_pressed(KEY_ALT):
-		_try_show_inspector()
-
-
-func _on_card_unhovered(instance_id: String) -> void:
-	if _hovered_card_id == instance_id:
-		_hovered_card_id = ""
-		_inspector.visible = false
-		_close_graveyard_peek()
 
 
 func _on_highlights_updated(playable_ids: Array, color: Color = Color(0.2, 1.0, 0.3)) -> void:

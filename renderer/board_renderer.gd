@@ -41,7 +41,7 @@ var _attachment_hosts: Dictionary = {}
 const ATTACH_PEEK := 21.0 * TABLE_CARD_SCALE
 const ATTACH_STACK_GAP := 26.0 * TABLE_CARD_SCALE   # extra peek per additional attachment
 
-# ── Attachment SPREAD (view-only; see "Attachment spread" in CLAUDE.md) ───────
+# ── Attachment SPREAD (view-only; docs/ui/input-and-layout.md) ───────────────
 # A host with two or more attachments stacks them at ATTACH_STACK_GAP, which
 # leaves each one ~75% buried: readable as "something is attached", but only the
 # outermost card has a comfortable click strip. That is a real problem for a

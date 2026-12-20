@@ -12,6 +12,9 @@ Select-String -Path docs/reference/effects.md -Pattern 'heal_source:self'
 Voir `CLAUDE.md` § « Card data format » pour les colonnes CSV, le workflow
 d'implémentation d'une carte et les invariants du moteur.
 
+Un renvoi « see the *X* section » se résout par la table « Où vit chaque
+section » de `docs/INDEX.md`.
+
 ---
 
 **`effects` string** — pipe-separated segments, each colon-separated:

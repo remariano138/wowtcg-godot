@@ -17,7 +17,8 @@ nothing is submitted until the player answers, and Cancel leaves the game state
 byte-identical. Being wrong only ever costs one extra click.
 
 This is the louder sibling of the `mute_when` CSV column (see the Auto-mute
-section in `CLAUDE.md`): `mute_when` quietly stops a provably-inert card holding
+section in `docs/ui/input-and-layout.md`): `mute_when` quietly stops a
+provably-inert card holding
 priority windows open, while a warning here stops a player **actively** throwing
 a resource away on a play they meant to make count.
 

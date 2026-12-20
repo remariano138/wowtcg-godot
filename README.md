@@ -27,7 +27,8 @@ Implémentation numérique du *World of Warcraft Trading Card Game* (set
 | `decks/` | 21 decks JSON (`battle_ready/`, `ideas/`, `templates/`) |
 | `Tools/` | Scripts Python d'import et de découpe d'images (`slice_cards.py`, `import_cards.py`, `implemented_synthesis.py`) |
 | `References/` | Règles officielles (`wow_rules.txt`, PDF), spec d'architecture (`Spec/`), notes de test |
-| `CLAUDE.md` | Document de référence de fait : architecture, conventions, format CSV, cartes implémentées, pièges de règles |
+| `CLAUDE.md` | Guide court : invariants du moteur, carte des modules, workflow carte, colonnes CSV, conventions IA |
+| `docs/` | Documentation détaillée — `docs/INDEX.md` est le point d'entrée ; `docs/reference/` contient les recettes `effects` et le catalogue des cartes implémentées |
 | `scratch_tmp/` | Captures d'écran de travail (vestige, suivi par Git) |
 
 ## État

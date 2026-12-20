@@ -87,7 +87,7 @@ re-added — the mute would keep working and nobody would notice the regression.
 **Do NOT use `require_turn_player` for this pattern any more.** It is once again
 what its name says: the printed "Use only on your turn" restriction (701.1). For
 a card that is merely POINTLESS at some times, add a `mute_when` token instead —
-see the Auto-mute section in CLAUDE.md.
+see the Auto-mute section in docs/ui/input-and-layout.md.
 
 ---
 
@@ -1016,7 +1016,8 @@ Every end-of-turn power now goes through the same trigger-queue framework the
 ready step, the combat step and the play triggers use: the powers TRIGGER as the
 end step starts (703.1), the effects they create are added to the chain in one
 PPP (708.1), and they resolve top-down with a priority window between each. See
-the **End-of-turn triggered effects** section of `CLAUDE.md`. The damage still
+the **End-of-turn triggered effects** section of `docs/architecture/triggers.md`.
+The damage still
 goes through `StackResolver.defer_packets`, so the armor prevention point
 (717.2c) is unchanged.
 

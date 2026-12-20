@@ -2969,7 +2969,8 @@ const _INERT_WEAPON_BONUS_KEYS := {
 # can't be played. That is why this lives in the router and not in the resolver.
 #
 # The column is a `+`-joined list of tokens; the card is muted when ANY holds.
-# Tokens (add new ones here AND to the Auto-mute section in CLAUDE.md):
+# Tokens (add new ones here AND to the Auto-mute section in
+# docs/ui/input-and-layout.md):
 #
 #   end_phase
 #       Muted during any end phase. For a power whose whole effect is about the

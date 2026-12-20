@@ -253,7 +253,8 @@ static func _enter_end(state: GameState, db) -> Array[GameEvent]:
 	# the effects they create are NOT resolved here — each is added to the chain
 	# during PPP, so every one of them is respondable. This is the exact twin of
 	# the ready step's framework above; see the End-of-turn triggered effects
-	# section in CLAUDE.md. Nothing fires yet, and nothing goes on the chain yet.
+	# section in docs/architecture/triggers.md. Nothing fires yet, and nothing
+	# goes on the chain yet.
 	#
 	# It replaced an inline sweep, which is the bug that framework exists to
 	# prevent: an inline end-of-turn effect can never be answered, so there was

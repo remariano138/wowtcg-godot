@@ -12,6 +12,9 @@ Select-String -Path docs/reference/implemented-cards.md -Pattern 'azeroth_216'
 
 Les recettes `effects` elles-mêmes sont dans `docs/reference/effects.md`.
 
+Un renvoi « see the *X* section » se résout par la table « Où vit chaque
+section » de `docs/INDEX.md`.
+
 ---
 
 Notable implemented mechanics:

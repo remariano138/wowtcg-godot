@@ -35,10 +35,12 @@
 
 ## 3. Consolider la documentation
 
-1. **R10 — Éclater `CLAUDE.md`.** 1 612 lignes / 824 Ko mêlent conventions,
-   format CSV, catalogue des 434 cartes implémentées et pièges de règles ;
-   découper en `docs/architecture.md`, `docs/card-format.md`,
-   `docs/implemented-cards.md`, `docs/rules-pitfalls.md` avec un index court.
+1. ~~**R10 — Éclater `CLAUDE.md`.**~~ **Fait (2026-12-20).** 843 Ko → 13 Ko.
+   La référence par carte est partie dans `docs/reference/effects.md` (272
+   recettes) et `docs/reference/implemented-cards.md` (279 cartes), lues par
+   recherche de clé ; le détail par sous-système dans `docs/architecture/`,
+   `docs/rules/`, `docs/ui/`, `docs/workflow/` ; index dans `docs/INDEX.md`.
+   `CLAUDE.md` ne garde que les invariants et les workflows.
 2. **R11 — Générer le catalogue des cartes implémentées.**
    `Tools/implemented_synthesis.py` produit déjà la synthèse : la brancher pour
    que la liste documentaire ne soit plus maintenue à la main.
@@ -47,7 +49,8 @@
    (ou acter que le document est historique et l'archiver explicitement).
 4. **R13 — Nettoyer les références mortes.** `References/SandboxVsDuelTable.txt`
    décrit `scenes/boards/SandboxTable.tscn` et `DuelTable.tscn`, tous deux
-   disparus, et `CLAUDE.md` renvoie encore à `logic/BasicAI_behavior.txt`.
+   disparus, et `docs/workflow/backlog.md` renvoie encore à
+   `logic/BasicAI_behavior.txt`.
 
 ## 4. Compléter la couverture fonctionnelle
 

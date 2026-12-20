@@ -1475,7 +1475,8 @@ func _offscreen_has_play(pid: String) -> bool:
 # heal — all of them land in the gap.
 #
 # Those links are respondable now (rule 503.1 / 708.1 — see the End-of-turn
-# triggered effects section in CLAUDE.md), so window 2 is no longer the LAST
+# triggered effects section in docs/architecture/triggers.md), so window 2 is
+# no longer the LAST
 # chance to answer them. It is still the last chance to answer them at a moment
 # when the source can be removed BEFORE it triggers, which for a 703.3 card is a
 # different and better answer: kill Venomstrike in window 2 and the burn never

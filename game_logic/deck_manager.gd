@@ -329,7 +329,7 @@ static func category_of(deck_id: String) -> String:
 	return ""
 
 
-# The deck-file ordering convention (CLAUDE.md Deck system): Quests, then
+# The deck-file ordering convention (docs/workflow/decks.md): Quests, then
 # Equipment, then everything else; inside each block rarity Epic → Rare →
 # Uncommon → Common → blank, then cheapest printed cost first (an X card
 # sorts on its printed number: "1+X" → 1, "X" → 0). Stable — ties keep their

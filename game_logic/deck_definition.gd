@@ -24,7 +24,7 @@ var source: String = ""             # "battle_ready" | "ideas"
 var metadata: Dictionary = {}
 # File-format detail, never serialized: whether the JSON file on disk starts
 # with a UTF-8 byte-order mark. Five shipped decks do, the rest don't; the
-# deck editor writes the file back the way it found it (CLAUDE.md Deck system).
+# deck editor writes the file back the way it found it (docs/workflow/decks.md).
 var file_has_bom: bool = false
 
 

@@ -483,7 +483,8 @@ func instant_protector_action(state: GameState, db, player_id: String) -> Pendin
 # as the defender. Everywhere else the lock is close to worthless (once the
 # attack window is open the moment has passed, and "this turn" expires before
 # their next attack step), which is also what the `no_combat_proposal` mute
-# token expresses for the human UI — see the Auto-mute section in CLAUDE.md.
+# token expresses for the human UI — see the Auto-mute section in
+# docs/ui/input-and-layout.md.
 #
 # The bar is the hero's SKIN, not a trade: nothing dies here, so the question is
 # only whether the hit is worth a 1-cost card. Litori's hero branch is reused —

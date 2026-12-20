@@ -32,7 +32,7 @@ var image_path: String = ""    # relative path under res://
 #
 # PURE UI DATA. Nothing in game_logic reads it and it never changes legality;
 # InputRouter._mute_condition_holds is the one interpreter. See the Auto-mute
-# section in CLAUDE.md for the token list.
+# section in docs/ui/input-and-layout.md for the token list.
 var mute_when: String = ""
 # True for defs loaded from data/tokens.csv. Tokens are created by effects, are
 # never deckable (DeckManager.authorize_deck_def rejects them), and cease to

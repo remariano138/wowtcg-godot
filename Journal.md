@@ -9,10 +9,13 @@
 ### Synthèse
 Journée de documentation et de nettoyage du dépôt : audit initial (README,
 ROADMAP, TODO), conversion des règles officielles en Markdown, restructuration
-du guide `skills/AGENTS.md` et suppression de fichiers morts. Aucun code de
-moteur ou de rendu n'a été modifié. En fin de journée, synchronisation avec
-`origin/main` (7 commits distants récupérés, travail local rebasé par-dessus)
-et ajustement de trois listes de decks.
+du guide `skills/AGENTS.md` et suppression de fichiers morts. L'après-midi a
+été consacré à l'audit de la couche de règles `game_logic/` et de sa suite de
+tests, conclu par un runner headless `testing/run_tests.sh` exécuté avec Godot
+4.7.2 (flatpak). En fin de journée, synchronisation avec `origin/main` (7
+commits distants récupérés, travail local rebasé par-dessus), correction de la
+scène principale vers `res://playtest.tscn` et ajustement de trois listes de
+decks. Aucun code de moteur ou de rendu n'a été modifié.
 
 ### Détail
 
@@ -44,16 +47,30 @@ et ajustement de trois listes de decks.
 | `59f0a32` | `3594c65` (correction de `main_scene` vers `res://playtest.tscn`, ajout de `testing/TEST_PLAN.md` et `docs/opencode-dev-optimization.md`) rebasé au-dessus des 7 commits distants du jour. Conflit add/add sur `Journal.md` résolu en conservant l'entrée du 2026-12-20 et en réintégrant l'ancienne entrée comme section `## 2026-12-19`. `scratch_tmp/` (10 fichiers), suivi côté distant et présent en non-suivi en local avec un contenu identique (vérifié par `cmp`), retiré du suivi ; item T1 soldé |
 | `e463658` | Ajustement de trois listes : Elendril (`-1` Sky-Hunter Swift Boots, `-1` Track Humanoids, `+1` Krol Blade, `+1` Edgemaster's Handguards), Sen'zir Beastwalker (`+2` Burn Away), Telrander / *ideas* (`-2` Neeka, `-2` Vestia Abiectus, `+4` Jeleane Nightbreeze, Warden Ravella porté à 4, objet `metadata` compacté). **Non vérifié** : `game_logic/tests/test_deck_manager.tscn` n'a pas pu être exécuté (aucun binaire Godot disponible dans l'environnement courant) |
 
+#### 5. Revue de code `game_logic/` — `docs/game-logic-code-review.md`
+
+- **17:06** — Revue systématique de la couche de règles (~88 000 lignes) avec la skill `godot-code-review` : 21 fichiers lus en entier + `stack_resolver.gd` (18 801 l.) échantillonné. Aucun bug actif ; N/A pour les catégories nœuds/signaux (`_process`, `get_node`, `.connect`, `queue_free` → 0 hors tests).
+- Constats : sérialisation incomplète `GameState.to_dict`/`PlayerState.to_dict` (risque latent priorité 1), mégafonctions du resolver (`_resolve_play_instant` 1 220 l.), IDs `"p1"/"p2"` codés en dur, `AIProfile.make_ai` → `Object`.
+- **17:10** — `game_logic/tests/` audité (52 283 lignes) : 773/773 scénarios listés dans `_ready` (vérifié statiquement), ~6 927 assertions, mais 3 harnais sortent par `quit()` sans code d'erreur → parution `docs/tests-code-review.md`.
+
+#### 6. Exécution headless + runner — `testing/run_tests.sh`
+
+- **17:40** — Godot détecté : **flatpak `org.godotengine.Godot` 4.7.2 stable** (`flatpak run … --version` → `4.7.2.stable.flathub`), exécutable headless dans le dépôt.
+- Création de `testing/run_tests.sh` : localise Godot (PATH/flatpak), régénère le cache `class_name` (`--import`), lance les 5 suites, agrège exit codes + ceinture grep `FAIL`/`STALL`.
+- Pièges d'environnement levés : cache `global_script_class_cache.cfg` vide sur clone frais (`.godot/` git-ignoré → `class_name` non résolus → parse error) ; scène principale `scenes/boards/DuelTable.tscn` absente du dépôt (corrigée depuis dans `59f0a32` → `res://playtest.tscn`).
+- Résultats du run complet (headless, 4.7.2) : `test_primitives` 150/0 ✓ · `test_stack` 46/0 ✓ · `test_scenarios` 5948/0 ✓ · `test_deck_manager` 1116/8 (8 échecs = checks d'art `assets/cards/tokens/*`, dossiers git-ignorés) · `sim_ai_vs_ai` **FAIL** : deadlocks réels reproduits (3 sur les premières parties, phases action/ready, IA passant indéfiniment — paires ex. `alliance_mage_litori_frostburn` vs `alliance_hunter_elendril`, `alliance_hunter_elendril` vs `horde_warrior_gorebelly`).
+- Constats documentés dans `docs/tests-code-review.md` (§ 5 exécution, § 5.1 cache, § 5.2 deadlocks) ; synthèse des actions passée à 6 entrées.
+
 ### État Git
-- Dépôt racine `wowtcg-godot` : 7 commits distants récupérés puis 2 commits locaux (`59f0a32`, `e463658`) poussés ; `main` et `origin/main` alignés. Reste non commité : `project.godot` (voir point d'attention 2), ainsi que les suppressions non commitées de `PLAN.md`, `.opencode/skills/journal/SKILL.md`, `docs/opencode-dev-optimization.md` et `testing/TEST_PLAN.md`.
-- Sous-dépôt `skills/` (`main`) : inchangé — toujours en avance de 1 (`f8c87df`), push impossible faute de permission sur `vl4dt/godot-skills`.
+- Dépôt racine `wowtcg-godot` : 7 commits distants récupérés puis 2 commits locaux (`59f0a32`, `e463658`) poussés de l'après-midi ; `main` et `origin/main` alignés. Le commit `4e8094b` (revue de code, audit des tests, `testing/run_tests.sh`) est rebasé au-dessus et poussé. `project.godot` : `run/main_scene=res://playtest.tscn` + `features 4.7` déjà committés dans `59f0a32` — l'écart local (montée 4.6→4.7) est devenu redondant et a été jeté. Restent non suivis : `.opencode/`, `docs/network-multiplayer-plan.md`.
+- Sous-dépôt `skills/` (`main`) : 1 commit du jour (`f8c87df`), toujours en avance de 1 sur `origin/main`, travail propre ; push impossible faute de permission sur `vl4dt/godot-skills`.
 
 ### Points d'attention
 1. Obtenir l'accès en écriture sur `vl4dt/godot-skills` (ou un fork) pour pousser `f8c87df`.
-2. `project.godot` porte une modification non commitée qui **repointe `run/main_scene` vers `res://scenes/boards/DuelTable.tscn`**, un chemin inexistant dans le dépôt : la committer annulerait la correction de `59f0a32`. La montée `config/features` en 4.7, elle, est déjà committée dans `59f0a32` — il n'y a plus de montée de version en attente (T3 soldé de fait).
-3. Traiter `skills/` dans le dépôt parent (T4 : l'ignorer, le retirer ou le déclarer en sous-module).
-4. ~~Corriger la scène principale morte `res://scenes/boards/DuelTable.tscn` (T1)~~ — fait dans `59f0a32`.
-5. Rejouer `test_deck_manager` sur une machine disposant de Godot pour valider la légalité des trois decks modifiés dans `e463658`.
+2. Traiter `skills/` dans le dépôt parent (T4 : l'ignorer, le retirer ou le déclarer en sous-module).
+3. Uniformiser les exit codes des harnais de test (`quit(0/1)`) : `test_primitives.gd:47`, `test_stack.gd:29`, `test_scenarios.gd:806` (audit § 3.1).
+4. Investiguer les deadlocks reproduits par `sim_ai_vs_ai` (audit § 5.2 : driver vs resolver) et conditionner les checks d'art de `test_deck_manager` (dépendance `assets/cards/` git-ignorée).
+5. Rejouer `test_deck_manager` sur une machine disposant de Godot et incluant `e463658` pour valider la légalité des trois decks modifiés.
 
 ## 2026-12-19
 

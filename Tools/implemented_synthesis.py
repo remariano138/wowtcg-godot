@@ -1,6 +1,6 @@
 """
 implemented_synthesis.py
-Run from the repo root: python tools/implemented_synthesis.py
+Run from the repo root: python Tools/implemented_synthesis.py
 
 Prints a synthesis of all *implemented* cards in data/cards.csv.
 A card is "implemented" when engine_status == "implemented".

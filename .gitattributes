@@ -1,2 +1,17 @@
 # Normalize EOL for all files that Git considers text files.
 * text=auto eol=lf
+
+# Binaires : jamais de normalisation de fin de ligne, jamais de diff textuel.
+*.png   binary
+*.jpg   binary
+*.jpeg  binary
+*.wav   binary
+*.ogg   binary
+*.pdf   binary
+*.ods   binary
+
+# Note : les .json de `decks/` sont volontairement traités comme du TEXTE.
+# Ils sont écrits et relus à la main, et leur diff ligne à ligne est le seul
+# moyen de relire un changement de liste de deck. Certains portent un BOM UTF-8
+# que `DeckManager` préserve à l'écriture (lire en utf-8-sig, réécrire à
+# l'identique) — ce n'est pas une raison de les marquer binaires.

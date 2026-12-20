@@ -2,7 +2,7 @@
 .godot/
 /android/
 
-# Sliced card art (3.5GB+, regenerate via tools/slice_cards.py) — keep out of git
+# Sliced card art (3.5GB+, regenerate via Tools/slice_cards.py) — keep out of git
 assets/cards/
 
 # Claude Code session-local settings
@@ -12,4 +12,7 @@ assets/cards/
 *.translation
 
 # Downloaded Steam CDN atlases (regenerable, large)
-tools/atlas_cache/
+Tools/atlas_cache/
+
+# Working screenshots (regenerable, untracked since 59f0a32)
+scratch_tmp/

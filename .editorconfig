@@ -2,3 +2,27 @@ root = true
 
 [*]
 charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+
+# GDScript : Godot indente à la tabulation et l'éditeur intégré l'impose.
+[*.gd]
+indent_style = tab
+indent_size = 1
+trim_trailing_whitespace = true
+
+[*.py]
+indent_style = space
+indent_size = 4
+trim_trailing_whitespace = true
+
+[*.{json,tscn,tres,godot,cfg}]
+indent_style = tab
+indent_size = 1
+trim_trailing_whitespace = true
+
+# PAS de trim_trailing_whitespace en Markdown : deux espaces en fin de ligne
+# sont un retour à la ligne significatif (utilisé dans CLAUDE.md et
+# References/wow_rules.md).
+[*.md]
+trim_trailing_whitespace = false

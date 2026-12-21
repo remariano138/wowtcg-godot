@@ -595,7 +595,7 @@ func _handle_discard_click(instance_id: String) -> void:
 	var zone := state.zones.get(card.zone_id) as Zone
 	if not zone or zone.zone_type != "hand":
 		return
-	var events := StackResolver.choose_discard(state, instance_id, db)
+	var events := MatchCommands.decide(state, "choose_discard", instance_id, db)
 	if events.is_empty():
 		return
 	EventBus.emit_events(events)
@@ -623,7 +623,7 @@ func _handle_control_discard_click(instance_id: String) -> void:
 	var zone := state.zones.get(card.zone_id) as Zone
 	if not zone or zone.zone_type != "hand":
 		return
-	var events := StackResolver.choose_control_discard(state, instance_id, db)
+	var events := MatchCommands.decide(state, "choose_control_discard", instance_id, db)
 	if events.is_empty():
 		return
 	EventBus.emit_events(events)
@@ -634,7 +634,7 @@ func _handle_control_discard_click(instance_id: String) -> void:
 func decline_control_discard() -> void:
 	if not _in_control_discard_mode:
 		return
-	var events := StackResolver.decline_control_discard(state, db)
+	var events := MatchCommands.decide(state, "decline_control_discard", null, db)
 	if events.is_empty():
 		return
 	EventBus.emit_events(events)
@@ -669,7 +669,7 @@ func _handle_resource_place_click(instance_id: String) -> void:
 	var zone := state.zones.get(card.zone_id) as Zone
 	if not zone or zone.zone_type != "hand":
 		return
-	var events := StackResolver.choose_hand_resource(state, instance_id, db)
+	var events := MatchCommands.decide(state, "choose_hand_resource", instance_id, db)
 	if events.is_empty():
 		return
 	EventBus.emit_events(events)
@@ -680,7 +680,7 @@ func _handle_resource_place_click(instance_id: String) -> void:
 func decline_hand_resource() -> void:
 	if not _in_resource_place_mode:
 		return
-	var events := StackResolver.decline_hand_resource(state, db)
+	var events := MatchCommands.decide(state, "decline_hand_resource", null, db)
 	if events.is_empty():
 		return
 	EventBus.emit_events(events)
@@ -711,7 +711,7 @@ func _handle_hand_play_click(instance_id: String) -> void:
 	var card := state.get_card(instance_id)
 	if not card or card.controller != local_player:
 		return
-	var events := StackResolver.choose_hand_play(state, instance_id, db)
+	var events := MatchCommands.decide(state, "choose_hand_play", instance_id, db)
 	if events.is_empty():
 		return
 	EventBus.emit_events(events)
@@ -1122,7 +1122,7 @@ func start_pet_sacrifice_mode(candidate_ids: Array) -> void:
 func _handle_pet_sacrifice_click(instance_id: String) -> void:
 	if instance_id not in _pet_sacrifice_candidates:
 		return
-	var events := StackResolver.choose_pet_sacrifice(state, instance_id, db)
+	var events := MatchCommands.decide(state, "choose_pet_sacrifice", instance_id, db)
 	if events.is_empty():
 		return
 	EventBus.emit_events(events)
@@ -1153,7 +1153,7 @@ func start_equipment_sacrifice_mode(candidate_ids: Array) -> void:
 func _handle_equip_sacrifice_click(instance_id: String) -> void:
 	if instance_id not in _equip_sacrifice_candidates:
 		return
-	var events := StackResolver.choose_equipment_sacrifice(state, instance_id, db)
+	var events := MatchCommands.decide(state, "choose_equipment_sacrifice", instance_id, db)
 	if events.is_empty():
 		return
 	EventBus.emit_events(events)
@@ -1182,7 +1182,7 @@ func start_unique_sacrifice_mode(candidate_ids: Array) -> void:
 func _handle_unique_sacrifice_click(instance_id: String) -> void:
 	if instance_id not in _unique_sacrifice_candidates:
 		return
-	var events := StackResolver.choose_unique_sacrifice(state, instance_id, db)
+	var events := MatchCommands.decide(state, "choose_unique_sacrifice", instance_id, db)
 	if events.is_empty():
 		return
 	EventBus.emit_events(events)
@@ -1215,7 +1215,7 @@ func start_form_sacrifice_mode(candidate_ids: Array) -> void:
 func _handle_form_sacrifice_click(instance_id: String) -> void:
 	if instance_id not in _form_sacrifice_candidates:
 		return
-	var events := StackResolver.choose_form_sacrifice(state, instance_id, db)
+	var events := MatchCommands.decide(state, "choose_form_sacrifice", instance_id, db)
 	if events.is_empty():
 		return
 	EventBus.emit_events(events)
@@ -1362,7 +1362,7 @@ func start_scream_bounce_mode(candidate_ids: Array) -> void:
 func _handle_scream_bounce_click(instance_id: String) -> void:
 	if instance_id not in _scream_bounce_candidates:
 		return
-	var events := StackResolver.choose_scream_bounce(state, instance_id, db)
+	var events := MatchCommands.decide(state, "choose_scream_bounce", instance_id, db)
 	if events.is_empty():
 		return
 	_in_scream_bounce_mode = false
@@ -1376,7 +1376,7 @@ func _handle_scream_bounce_click(instance_id: String) -> void:
 func _handle_plague_destroy_click(instance_id: String) -> void:
 	if instance_id not in _plague_destroy_candidates:
 		return
-	var events := StackResolver.choose_plague_destroy(state, instance_id, db)
+	var events := MatchCommands.decide(state, "choose_plague_destroy", instance_id, db)
 	if events.is_empty():
 		return
 	_in_plague_destroy_mode = false
@@ -1403,7 +1403,7 @@ func start_quest_facedown_mode(candidate_ids: Array) -> void:
 func _handle_quest_facedown_click(instance_id: String) -> void:
 	if instance_id not in _quest_facedown_candidates:
 		return
-	var events := StackResolver.choose_quest_facedown(state, instance_id, db)
+	var events := MatchCommands.decide(state, "choose_quest_facedown", instance_id, db)
 	if events.is_empty():
 		return
 	_in_quest_facedown_mode = false
@@ -1898,7 +1898,7 @@ func _handle_trigger_targeting_click(instance_id: String) -> void:
 	# chain and opens a priority window (the emitted action_proposed drives the
 	# scene's _drain_passes) before the damage resolves (rule 501.1a / 410).
 	if instance_id in StackResolver.get_active_trigger_targets(state, db):
-		var events := StackResolver.choose_trigger_target(state, instance_id, db)
+		var events := MatchCommands.decide(state, "choose_trigger_target", instance_id, db)
 		cancel_targeting()
 		EventBus.emit_events(events)
 		# The scene resumes driving the turn (and handles any next queued totem).
@@ -1909,7 +1909,7 @@ func _handle_death_target_targeting_click(instance_id: String) -> void:
 	# Boneshanks death trigger. Mandatory, direct-call resolution (no chain) —
 	# like the totem choice. Resolving may open the next queued death trigger.
 	if instance_id in StackResolver.get_active_death_target_targets(state, db):
-		var events := StackResolver.choose_death_target(state, instance_id, db)
+		var events := MatchCommands.decide(state, "choose_death_target", instance_id, db)
 		cancel_targeting()
 		EventBus.emit_events(events)
 		death_target_resolved.emit()
@@ -1918,7 +1918,7 @@ func _handle_death_target_targeting_click(instance_id: String) -> void:
 func _handle_quest_ally_grant_targeting_click(instance_id: String) -> void:
 	# Hidden Enemies reward pick. Mandatory, direct-call resolution (no chain).
 	if instance_id in StackResolver.get_quest_ally_grant_targets(state, db):
-		var events := StackResolver.choose_quest_ally_grant_target(state, instance_id, db)
+		var events := MatchCommands.decide(state, "choose_quest_ally_grant_target", instance_id, db)
 		cancel_targeting()
 		EventBus.emit_events(events)
 		quest_flow_resolved.emit()
@@ -1929,7 +1929,7 @@ func _handle_quest_ready_targeting_click(instance_id: String) -> void:
 	# resolution (no chain). The pool depends on which reward opened the point,
 	# so ask the active-pool reader rather than naming a flavour here.
 	if instance_id in StackResolver.get_active_quest_ready_candidates(state, db):
-		var events := StackResolver.choose_quest_ready_target(state, instance_id, db)
+		var events := MatchCommands.decide(state, "choose_quest_ready_target", instance_id, db)
 		cancel_targeting()
 		EventBus.emit_events(events)
 		quest_flow_resolved.emit()
@@ -1940,7 +1940,7 @@ func _handle_weapon_ready_targeting_click(instance_id: String) -> void:
 	# chain) — the power's resolution is already done, this is the last half.
 	if instance_id in StackResolver.get_weapon_ready_candidates(
 			state, state.pending_weapon_ready_player, db):
-		var events := StackResolver.choose_weapon_ready(state, instance_id, db)
+		var events := MatchCommands.decide(state, "choose_weapon_ready", instance_id, db)
 		cancel_targeting()
 		EventBus.emit_events(events)
 		quest_flow_resolved.emit()

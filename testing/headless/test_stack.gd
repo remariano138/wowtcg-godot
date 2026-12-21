@@ -20,6 +20,7 @@ func _ready() -> void:
 	_test_wrong_priority_rejected()
 	_test_empty_chain_window_close()
 	_test_three_seat_priority()
+	_test_match_commands()
 	_test_pending_action_serialization()
 
 	print("\n=== Results: %d passed  %d failed ===" % [_pass, _fail])
@@ -72,6 +73,39 @@ func _test_three_seat_priority() -> void:
 	ok(e3.any(func(ev: GameEvent) -> bool: return ev.event_type == "priority_window_closed"),
 		"3 seats: window closes after 3 passes")
 	eq(state.consecutive_passes, 0, "3 seats: pass counter reset")
+
+
+# Network plan A4: a decision answer is a MatchCommand, applied only when the
+# decision is open, owed by the command's seat, and given the right value type.
+func _test_match_commands() -> void:
+	print("\n-- match commands --")
+	var state := _make_state()
+	var none := MatchCommand.make("decline_hand_resource", "p1")
+	ok(MatchCommands.validate(state, none) != "", "cmd: rejected while not open")
+	state.pending_resource_place_player = "p1"
+	state.pending_resource_place_source = "src"
+	var wrong := MatchCommand.make("decline_hand_resource", "p2")
+	ok(MatchCommands.validate(state, wrong) != "", "cmd: wrong seat rejected")
+	eq(MatchCommands.apply(state, wrong).size(), 0, "cmd: wrong seat changes nothing")
+	eq(state.pending_resource_place_player, "p1", "cmd: decision still open")
+	ok(MatchCommands.validate(state, MatchCommand.make("choose_hand_resource", "p1", true)) != "",
+		"cmd: wrong value type rejected")
+	ok(MatchCommands.validate(state, MatchCommand.make("no_such_choice", "p1")) != "",
+		"cmd: unknown kind rejected")
+	eq(MatchCommands.owner_of(state, "decline_hand_resource"), "p1", "cmd: owner read from state")
+	var rt := MatchCommand.from_dict(MatchCommand.make("decline_hand_resource", "p1").to_dict())
+	var ev := MatchCommands.apply(state, rt)
+	ok(ev.any(func(e: GameEvent) -> bool: return e.event_type == "resource_place_declined"),
+		"cmd: round-tripped command applies")
+	eq(state.pending_resource_place_player, "", "cmd: decision closed")
+	var names := {}
+	for m in (StackResolver as Script).get_script_method_list():
+		names[m["name"]] = true
+	var missing := []
+	for kind in MatchCommands.DECISIONS:
+		if not names.has(kind):
+			missing.append(kind)
+	eq(missing, [], "cmd: every decision kind is a StackResolver call")
 
 
 func _make_state() -> GameState:

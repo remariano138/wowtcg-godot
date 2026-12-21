@@ -4983,7 +4983,7 @@ func _handle_form_sacrifice(payload: Dictionary) -> void:
 		for cid: String in candidates:
 			if cid == keep_id:
 				continue
-			var events := StackResolver.choose_form_sacrifice(_state, cid, _db)
+			var events := MatchCommands.decide(_state, "choose_form_sacrifice", cid, _db)
 			if not events.is_empty():
 				EventBus.emit_events(events)
 		_refresh_ui()
@@ -5010,7 +5010,7 @@ func _handle_unique_sacrifice(payload: Dictionary) -> void:
 		for cid: String in candidates:
 			if cid == keep_id:
 				continue
-			var events := StackResolver.choose_unique_sacrifice(_state, cid, _db)
+			var events := MatchCommands.decide(_state, "choose_unique_sacrifice", cid, _db)
 			if not events.is_empty():
 				EventBus.emit_events(events)
 		_refresh_ui()
@@ -5036,7 +5036,7 @@ func _handle_equipment_sacrifice(payload: Dictionary) -> void:
 		for cid: String in candidates:
 			if cid == keep_id:
 				continue
-			var events := StackResolver.choose_equipment_sacrifice(_state, cid, _db)
+			var events := MatchCommands.decide(_state, "choose_equipment_sacrifice", cid, _db)
 			if not events.is_empty():
 				EventBus.emit_events(events)
 		_refresh_ui()
@@ -5082,7 +5082,7 @@ func _handle_discard_choice(payload: Dictionary) -> void:
 				pick_id = pick.instance_id if pick else ""
 			if pick_id == "":
 				break
-			var events := StackResolver.choose_discard(_state, pick_id, _db)
+			var events := MatchCommands.decide(_state, "choose_discard", pick_id, _db)
 			EventBus.emit_events(events)
 		_refresh_ui()
 		if _discard_reason == "wrap_up":
@@ -5136,8 +5136,8 @@ func _handle_control_discard(payload: Dictionary) -> void:
 			else:
 				var pick := _pick_ai_discard(player)
 				pick_id = pick.instance_id if pick else ""
-		var events := StackResolver.choose_control_discard(_state, pick_id, _db) \
-				if pick_id != "" else StackResolver.decline_control_discard(_state, _db)
+		var events := MatchCommands.decide(_state, "choose_control_discard", pick_id, _db) \
+				if pick_id != "" else MatchCommands.decide(_state, "decline_control_discard", null, _db)
 		EventBus.emit_events(events)
 		_refresh_ui()
 		_schedule_next_turn()
@@ -5160,7 +5160,7 @@ func _handle_resource_place_choice(payload: Dictionary) -> void:
 		var pick_id := ""
 		if ai is BaseAI:
 			pick_id = (ai as BaseAI).choose_hand_resource(_state, _db, player)
-		var events := StackResolver.choose_hand_resource(_state, pick_id, _db) 				if pick_id != "" else StackResolver.decline_hand_resource(_state, _db)
+		var events := MatchCommands.decide(_state, "choose_hand_resource", pick_id, _db) 				if pick_id != "" else MatchCommands.decide(_state, "decline_hand_resource", null, _db)
 		EventBus.emit_events(events)
 		_refresh_ui()
 		_schedule_next_turn()
@@ -5187,7 +5187,7 @@ func _handle_hand_play_choice(payload: Dictionary) -> void:
 		if pick_id == "":
 			var cands := StackResolver.get_hand_play_candidates(_state, player, _db)
 			pick_id = cands[0] if not cands.is_empty() else ""
-		EventBus.emit_events(StackResolver.choose_hand_play(_state, pick_id, _db))
+		EventBus.emit_events(MatchCommands.decide(_state, "choose_hand_play", pick_id, _db))
 		_refresh_ui()
 		_schedule_next_turn()
 	else:
@@ -5214,7 +5214,7 @@ func _handle_pet_sacrifice(payload: Dictionary) -> void:
 		# pet_sacrifice_required if it didn't, which re-enters this handler.
 		var drop_id := _pick_ai_pet_drop(player, candidates)
 		if drop_id != "":
-			var events := StackResolver.choose_pet_sacrifice(_state, drop_id, _db)
+			var events := MatchCommands.decide(_state, "choose_pet_sacrifice", drop_id, _db)
 			if not events.is_empty():
 				EventBus.emit_events(events)
 		_refresh_ui()
@@ -5272,7 +5272,7 @@ func _handle_reveal_pick(payload: Dictionary) -> void:
 		# AI keeps the most valuable revealed card of the required type — or, when
 		# choosing for the opponent, hands them the LEAST valuable one.
 		var pick_id := _pick_ai_reveal(selectable, hostile)
-		var events := StackResolver.choose_reveal_pick(_state, pick_id, _db)
+		var events := MatchCommands.decide(_state, "choose_reveal_pick", pick_id, _db)
 		EventBus.emit_events(events)
 		_refresh_ui()
 		_schedule_next_turn()
@@ -5362,7 +5362,7 @@ func _handle_enter_play_target(payload: Dictionary) -> void:
 					best_cost = tcost
 					best_id = tid
 			if best_id == "":
-				EventBus.emit_events(StackResolver.decline_enter_play_effect(_state))
+				EventBus.emit_events(MatchCommands.decide(_state, "decline_enter_play_effect"))
 			else:
 				var dact := PendingAction.make("choose_enter_play_target", ctrl,
 					{"source_card_id": card_id, "target_id": best_id})
@@ -5386,7 +5386,7 @@ func _handle_enter_play_target(payload: Dictionary) -> void:
 			if jo_ai is BaseAI:
 				jo_pick = (jo_ai as BaseAI).choose_enter_play_graveyard(_state, _db, ctrl)
 			if jo_pick == "":
-				EventBus.emit_events(StackResolver.decline_enter_play_effect(_state))
+				EventBus.emit_events(MatchCommands.decide(_state, "decline_enter_play_effect"))
 			else:
 				var jo_act := PendingAction.make("choose_enter_play_target", ctrl,
 					{"source_card_id": card_id, "target_id": jo_pick})
@@ -5430,7 +5430,7 @@ func _handle_enter_play_target(payload: Dictionary) -> void:
 					best_cost3 = tcost3
 					best_id3 = tid
 			if best_id3 == "":
-				EventBus.emit_events(StackResolver.decline_enter_play_effect(_state))
+				EventBus.emit_events(MatchCommands.decide(_state, "decline_enter_play_effect"))
 			else:
 				var dact3 := PendingAction.make("choose_enter_play_target", ctrl,
 					{"source_card_id": card_id, "target_id": best_id3})
@@ -5472,7 +5472,7 @@ func _handle_enter_play_target(payload: Dictionary) -> void:
 						best_cost4 = tcost4
 						best_id4 = tid
 			if best_id4 == "":
-				EventBus.emit_events(StackResolver.decline_enter_play_effect(_state))
+				EventBus.emit_events(MatchCommands.decide(_state, "decline_enter_play_effect"))
 			else:
 				var dact4 := PendingAction.make("choose_enter_play_target", ctrl,
 					{"source_card_id": card_id, "target_id": best_id4})
@@ -5499,7 +5499,7 @@ func _handle_enter_play_target(payload: Dictionary) -> void:
 					best_atk5 = atk5
 					best_id5 = tid
 			if best_id5 == "":
-				EventBus.emit_events(StackResolver.decline_enter_play_effect(_state))
+				EventBus.emit_events(MatchCommands.decide(_state, "decline_enter_play_effect"))
 			else:
 				var dact5 := PendingAction.make("choose_enter_play_target", ctrl,
 					{"source_card_id": card_id, "target_id": best_id5})
@@ -5539,7 +5539,7 @@ func _handle_enter_play_target(payload: Dictionary) -> void:
 					best_cost2 = tcost2
 					best_id2 = tid
 			if best_id2 == "":
-				EventBus.emit_events(StackResolver.decline_enter_play_effect(_state))
+				EventBus.emit_events(MatchCommands.decide(_state, "decline_enter_play_effect"))
 			else:
 				var dact2 := PendingAction.make("choose_enter_play_target", ctrl,
 					{"source_card_id": card_id, "target_id": best_id2})
@@ -5653,9 +5653,9 @@ func _handle_trigger_target(payload: Dictionary) -> void:
 				pick = (ai_obj as BaseAI).choose_attack_exhaust(_state, _db, ctrl)
 			var ex_events: Array[GameEvent] = []
 			if pick != "":
-				ex_events = StackResolver.choose_trigger_target(_state, pick, _db)
+				ex_events = MatchCommands.decide(_state, "choose_trigger_target", pick, _db)
 			else:
-				ex_events = StackResolver.decline_trigger_target(_state, _db)
+				ex_events = MatchCommands.decide(_state, "decline_trigger_target", null, _db)
 			EventBus.emit_events(ex_events)
 			_refresh_ui()
 			_schedule_next_turn()
@@ -5691,7 +5691,7 @@ func _handle_trigger_target(payload: Dictionary) -> void:
 				best = tid
 		if best == "" and not own_legal.is_empty():
 			best = own_legal[0]   # forced to pick: a no-op heal is still legal
-		EventBus.emit_events(StackResolver.choose_trigger_target(_state, best, _db))
+		EventBus.emit_events(MatchCommands.decide(_state, "choose_trigger_target", best, _db))
 		_refresh_ui()
 		_schedule_next_turn()
 		return
@@ -5722,7 +5722,7 @@ func _handle_trigger_target(payload: Dictionary) -> void:
 				target_id = pool[0]
 			else:
 				target_id = targets[0]   # default: opposing hero (first in list)
-		var events := StackResolver.choose_trigger_target(_state, target_id, _db)
+		var events := MatchCommands.decide(_state, "choose_trigger_target", target_id, _db)
 		EventBus.emit_events(events)
 		_refresh_ui()
 		_schedule_next_turn()
@@ -5757,7 +5757,7 @@ func _handle_forbidden_pick(payload: Dictionary) -> void:
 			pick = (ai_obj as BaseAI).choose_forbidden_pick(_state, _db, player)
 		if pick == "":
 			pick = String(card_ids[0])
-		var events := StackResolver.choose_forbidden_pick(_state, pick, _db)
+		var events := MatchCommands.decide(_state, "choose_forbidden_pick", pick, _db)
 		EventBus.emit_events(events)
 		_refresh_ui()
 		_schedule_next_turn()
@@ -5778,7 +5778,7 @@ func _resolve_forbidden_pick(pick: String) -> void:
 	if pick == "":
 		return
 	_close_gy_dialog()
-	var events := StackResolver.choose_forbidden_pick(_state, pick, _db)
+	var events := MatchCommands.decide(_state, "choose_forbidden_pick", pick, _db)
 	_exit_choice_peek_mode()
 	EventBus.emit_events(events)
 	_set_status("")
@@ -5804,7 +5804,7 @@ func _handle_recomb_choice(payload: Dictionary) -> void:
 		var ai_obj: Object = _p1_ai if player == "p1" else _p2_ai
 		if ai_obj is BaseAI:
 			pick = (ai_obj as BaseAI).choose_recombobulation(_state, _db, player)
-		var events := StackResolver.choose_recombobulation(_state, pick, _db)
+		var events := MatchCommands.decide(_state, "choose_recombobulation", pick, _db)
 		EventBus.emit_events(events)
 		_refresh_ui()
 		_schedule_next_turn()
@@ -5833,7 +5833,7 @@ func _handle_circle_choice(payload: Dictionary) -> void:
 		var ai_obj: Object = _p1_ai if player == "p1" else _p2_ai
 		if ai_obj is BaseAI:
 			pick = (ai_obj as BaseAI).choose_circle_of_life(_state, _db, player, card_name)
-		var events := StackResolver.choose_circle_of_life(_state, pick, _db)
+		var events := MatchCommands.decide(_state, "choose_circle_of_life", pick, _db)
 		EventBus.emit_events(events)
 		_refresh_ui()
 		_schedule_next_turn()
@@ -5866,7 +5866,7 @@ func _handle_deck_search_choice(payload: Dictionary) -> void:
 		var ai_obj: Object = _p1_ai if player == "p1" else _p2_ai
 		if ai_obj is BaseAI:
 			pick = (ai_obj as BaseAI).choose_deck_search_to_top(_state, _db, player, card_type)
-		var events := StackResolver.choose_deck_search_to_top(_state, pick, _db)
+		var events := MatchCommands.decide(_state, "choose_deck_search_to_top", pick, _db)
 		EventBus.emit_events(events)
 		_refresh_ui()
 		_schedule_next_turn()
@@ -5909,7 +5909,7 @@ func _handle_death_target(payload: Dictionary) -> void:
 			# trigger is open (Boneshanks an ally, Vexra Darkfall a hero).
 			var legal := StackResolver.get_active_death_target_targets(_state, _db)
 			target_id = legal[0] if not legal.is_empty() else ""
-		var events := StackResolver.choose_death_target(_state, target_id, _db)
+		var events := MatchCommands.decide(_state, "choose_death_target", target_id, _db)
 		EventBus.emit_events(events)
 		_refresh_ui()
 		_schedule_next_turn()
@@ -6015,7 +6015,7 @@ func _handle_quest_choice(payload: Dictionary) -> void:
 				if entry.get("available", false):
 					chosen = [entry.get("mode", "")]
 					break
-		var events := StackResolver.choose_quest_modes(_state, chosen, _db)
+		var events := MatchCommands.decide(_state, "choose_quest_modes", chosen, _db)
 		EventBus.emit_events(events)
 		_refresh_ui()
 		_schedule_next_turn()
@@ -6077,7 +6077,7 @@ func _show_quest_choice_popup(quest_id: String, modes: Array, can_both: bool) ->
 func _pick_quest_modes(chosen: Array) -> void:
 	_clear_quest_choice_nodes()
 	_in_quest_choice_mode = false
-	var events := StackResolver.choose_quest_modes(_state, chosen, _db)
+	var events := MatchCommands.decide(_state, "choose_quest_modes", chosen, _db)
 	EventBus.emit_events(events)   # may open a sub-choice (its handler takes over)
 	_on_quest_flow_resolved()
 
@@ -6106,7 +6106,7 @@ func _handle_quest_ally_grant_target(payload: Dictionary) -> void:
 		else:
 			var legal := StackResolver.get_quest_ally_grant_targets(_state, _db)
 			target_id = legal[0] if not legal.is_empty() else ""
-		var events := StackResolver.choose_quest_ally_grant_target(_state, target_id, _db)
+		var events := MatchCommands.decide(_state, "choose_quest_ally_grant_target", target_id, _db)
 		EventBus.emit_events(events)
 		_refresh_ui()
 		_schedule_next_turn()
@@ -6136,7 +6136,7 @@ func _handle_quest_ready_target(payload: Dictionary) -> void:
 		else:
 			var legal := StackResolver.get_active_quest_ready_candidates(_state, _db)
 			target_id = legal[0] if not legal.is_empty() else ""
-		var events := StackResolver.choose_quest_ready_target(_state, target_id, _db)
+		var events := MatchCommands.decide(_state, "choose_quest_ready_target", target_id, _db)
 		EventBus.emit_events(events)
 		_refresh_ui()
 		_schedule_next_turn()
@@ -6164,7 +6164,7 @@ func _handle_weapon_ready(payload: Dictionary) -> void:
 		else:
 			var legal := StackResolver.get_weapon_ready_candidates(_state, player, _db)
 			weapon_id = legal[0] if not legal.is_empty() else ""
-		var events := StackResolver.choose_weapon_ready(_state, weapon_id, _db)
+		var events := MatchCommands.decide(_state, "choose_weapon_ready", weapon_id, _db)
 		EventBus.emit_events(events)
 		_refresh_ui()
 		_schedule_next_turn()
@@ -6188,7 +6188,7 @@ func _handle_shield_interrupt(payload: Dictionary) -> void:
 			pick = (ai_obj as BaseAI).choose_shield_interrupt(_state, _db, player)
 		elif not link_ids.is_empty():
 			pick = link_ids[0] as String
-		EventBus.emit_events(StackResolver.choose_shield_interrupt(_state, pick, _db))
+		EventBus.emit_events(MatchCommands.decide(_state, "choose_shield_interrupt", pick, _db))
 		_refresh_ui()
 		_schedule_next_turn()
 		return
@@ -6202,8 +6202,7 @@ func _handle_shield_interrupt(payload: Dictionary) -> void:
 			"text": "Interrupt %s" % (l_def.card_name if l_def else "ability"),
 			"callback": func() -> void:
 				_clear_modal_buttons()
-				EventBus.emit_events(StackResolver.choose_shield_interrupt(
-						_state, captured, _db))
+				EventBus.emit_events(MatchCommands.decide(_state, "choose_shield_interrupt", captured, _db))
 				_refresh_ui()
 				_schedule_next_turn(),
 		})
@@ -6211,8 +6210,7 @@ func _handle_shield_interrupt(payload: Dictionary) -> void:
 		"text": "Don't interrupt",
 		"callback": func() -> void:
 			_clear_modal_buttons()
-			EventBus.emit_events(StackResolver.choose_shield_interrupt(
-					_state, "", _db))
+			EventBus.emit_events(MatchCommands.decide(_state, "choose_shield_interrupt", "", _db))
 			_refresh_ui()
 			_schedule_next_turn(),
 	})
@@ -6238,7 +6236,7 @@ func _handle_scream_bounce(payload: Dictionary) -> void:
 		else:
 			var own := _state.cards_in_zone(player + "_ally_row")
 			pick_id = own[0].instance_id if not own.is_empty() else ""
-		var events := StackResolver.choose_scream_bounce(_state, pick_id, _db)
+		var events := MatchCommands.decide(_state, "choose_scream_bounce", pick_id, _db)
 		EventBus.emit_events(events)
 		_refresh_ui()
 		_schedule_next_turn()
@@ -6263,7 +6261,7 @@ func _handle_plague_destroy(payload: Dictionary) -> void:
 		else:
 			var own := _state.cards_in_zone(player + "_ally_row")
 			pick_id = own[0].instance_id if not own.is_empty() else ""
-		var events := StackResolver.choose_plague_destroy(_state, pick_id, _db)
+		var events := MatchCommands.decide(_state, "choose_plague_destroy", pick_id, _db)
 		EventBus.emit_events(events)
 		_refresh_ui()
 		_schedule_next_turn()
@@ -6292,7 +6290,7 @@ func _handle_quest_shuffle(payload: Dictionary) -> void:
 			picks = (ai_obj as BaseAI).choose_quest_graveyard_shuffle(_state, _db, player)
 		else:
 			picks = card_ids.duplicate()
-		var events := StackResolver.choose_quest_graveyard_shuffle(_state, picks, _db)
+		var events := MatchCommands.decide(_state, "choose_quest_graveyard_shuffle", picks, _db)
 		EventBus.emit_events(events)
 		_refresh_ui()
 		_schedule_next_turn()
@@ -6311,7 +6309,7 @@ func _handle_quest_shuffle(payload: Dictionary) -> void:
 func _resolve_quest_shuffle_choice(picks: Array) -> void:
 	_gy_quest_shuffle_mode = false
 	_close_gy_dialog()
-	var events := StackResolver.choose_quest_graveyard_shuffle(_state, picks, _db)
+	var events := MatchCommands.decide(_state, "choose_quest_graveyard_shuffle", picks, _db)
 	EventBus.emit_events(events)
 	_on_quest_flow_resolved()
 
@@ -6327,7 +6325,7 @@ func _handle_stoneform_destroy(payload: Dictionary) -> void:
 		var ai_obj: Object = _p1_ai if player == "p1" else _p2_ai
 		if ai_obj is BaseAI:
 			picks = (ai_obj as BaseAI).choose_stoneform_destroy(_state, _db, player)
-		var events := StackResolver.choose_stoneform_destroy(_state, picks, _db)
+		var events := MatchCommands.decide(_state, "choose_stoneform_destroy", picks, _db)
 		EventBus.emit_events(events)
 		_refresh_ui()
 		_schedule_next_turn()
@@ -6346,7 +6344,7 @@ func _handle_stoneform_destroy(payload: Dictionary) -> void:
 func _resolve_stoneform_choice(picks: Array) -> void:
 	_gy_stoneform_mode = false
 	_close_gy_dialog()
-	var events := StackResolver.choose_stoneform_destroy(_state, picks, _db)
+	var events := MatchCommands.decide(_state, "choose_stoneform_destroy", picks, _db)
 	_exit_choice_peek_mode()
 	EventBus.emit_events(events)
 	_set_status("")
@@ -6367,7 +6365,7 @@ func _handle_vestia_return(payload: Dictionary) -> void:
 		var ai_obj: Object = _p1_ai if player == "p1" else _p2_ai
 		if ai_obj is BaseAI:
 			pick = (ai_obj as BaseAI).choose_vestia_return(_state, _db, player)
-		var events := StackResolver.choose_vestia_return(_state, pick, _db)
+		var events := MatchCommands.decide(_state, "choose_vestia_return", pick, _db)
 		EventBus.emit_events(events)
 		_refresh_ui()
 		_schedule_next_turn()
@@ -6393,7 +6391,7 @@ func _handle_vestia_return(payload: Dictionary) -> void:
 func _resolve_vestia_choice(pick: String) -> void:
 	_gy_vestia_mode = false
 	_close_gy_dialog()
-	var events := StackResolver.choose_vestia_return(_state, pick, _db)
+	var events := MatchCommands.decide(_state, "choose_vestia_return", pick, _db)
 	_exit_choice_peek_mode()
 	EventBus.emit_events(events)
 	_set_status("")
@@ -6413,7 +6411,7 @@ func _handle_quest_facedown(payload: Dictionary) -> void:
 			pick_id = (ai_obj as BaseAI).choose_quest_facedown(_state, _db, player)
 		else:
 			pick_id = quest_ids[0] if not quest_ids.is_empty() else ""
-		var events := StackResolver.choose_quest_facedown(_state, pick_id, _db)
+		var events := MatchCommands.decide(_state, "choose_quest_facedown", pick_id, _db)
 		EventBus.emit_events(events)
 		_refresh_ui()
 		_schedule_next_turn()
@@ -6560,7 +6558,7 @@ func _on_targeting_cancelled() -> void:
 	# restart branches below.
 	if _state and _state.pending_trigger_target_player != "" \
 			and _state.pending_trigger_optional:
-		EventBus.emit_events(StackResolver.decline_trigger_target(_state, _db))
+		EventBus.emit_events(MatchCommands.decide(_state, "decline_trigger_target", null, _db))
 		_refresh_ui()
 		_drain_passes()
 		return
@@ -6621,7 +6619,7 @@ func _on_targeting_cancelled() -> void:
 			var eff := _state.pending_enter_play_effect
 			# Optional effect (Ghank "you may ...") — Esc means decline.
 			if eff.get("optional", false):
-				EventBus.emit_events(StackResolver.decline_enter_play_effect(_state))
+				EventBus.emit_events(MatchCommands.decide(_state, "decline_enter_play_effect"))
 				if _enter_play_peek:
 					_enter_play_peek = false
 					_exit_choice_peek_mode()
@@ -7476,7 +7474,7 @@ func _on_gy_confirm_pressed() -> void:
 			"private": _state.pending_reveal_pick_private,
 		}
 		_close_gy_dialog()
-		var events := StackResolver.choose_reveal_pick(_state, pick, _db)
+		var events := MatchCommands.decide(_state, "choose_reveal_pick", pick, _db)
 		# Safety net: the engine refuses an illegal pick and leaves the choice
 		# pending — nothing else can resolve it, so re-open rather than stall
 		# the game with a hidden pending choice (see _gy_filter_active).
@@ -7585,7 +7583,7 @@ func _on_gy_cancel_pressed() -> void:
 # hand input back to the seated player and resume driving.
 func _resolve_recomb_choice(pick: String) -> void:
 	_close_gy_dialog()
-	var events := StackResolver.choose_recombobulation(_state, pick, _db)
+	var events := MatchCommands.decide(_state, "choose_recombobulation", pick, _db)
 	_exit_choice_peek_mode()
 	EventBus.emit_events(events)
 	_set_status("")
@@ -7603,7 +7601,7 @@ func _resolve_jocasta_choice(pick: String) -> void:
 	var picker: String = src.controller if src else _local_player
 	_close_gy_dialog()
 	if pick == "":
-		EventBus.emit_events(StackResolver.decline_enter_play_effect(_state))
+		EventBus.emit_events(MatchCommands.decide(_state, "decline_enter_play_effect"))
 	else:
 		var act := PendingAction.make("choose_enter_play_target", picker,
 			{"source_card_id": source_id, "target_id": pick})
@@ -7619,7 +7617,7 @@ func _resolve_jocasta_choice(pick: String) -> void:
 # input back to the seated player and resume driving.
 func _resolve_circle_choice(pick: String) -> void:
 	_close_gy_dialog()
-	var events := StackResolver.choose_circle_of_life(_state, pick, _db)
+	var events := MatchCommands.decide(_state, "choose_circle_of_life", pick, _db)
 	_exit_choice_peek_mode()
 	EventBus.emit_events(events)
 	_set_status("")
@@ -7631,7 +7629,7 @@ func _resolve_circle_choice(pick: String) -> void:
 # 413.3). One-shot — unlike the Circle/Recomb queues nothing re-opens after.
 func _resolve_deck_search_choice(pick: String) -> void:
 	_close_gy_dialog()
-	var events := StackResolver.choose_deck_search_to_top(_state, pick, _db)
+	var events := MatchCommands.decide(_state, "choose_deck_search_to_top", pick, _db)
 	_exit_choice_peek_mode()
 	EventBus.emit_events(events)
 	_set_status("")
@@ -7737,7 +7735,7 @@ func _handle_protect_point(payload: Dictionary) -> void:
 	if defending_type != "human":
 		# AI decides immediately.
 		var protector_id: String = defending_ai.choose_protector(_state, _db, defending_player)
-		var events := StackResolver.choose_protector(_state, protector_id, _db)
+		var events := MatchCommands.decide(_state, "choose_protector", protector_id, _db)
 		EventBus.emit_events(events)
 		_refresh_ui()
 		_schedule_next_turn()
@@ -7845,7 +7843,7 @@ func _resolve_protection(protector_id: String) -> void:
 	_protect_defender_id = ""
 	_router.refresh_highlights()
 
-	var events := StackResolver.choose_protector(_state, protector_id, _db)
+	var events := MatchCommands.decide(_state, "choose_protector", protector_id, _db)
 	EventBus.emit_events(events)
 	_refresh_ui()
 	# NOTE: do NOT call _drain_passes() here. choose_protector's emitted events
@@ -8251,7 +8249,7 @@ func _handle_strike_point(payload: Dictionary) -> void:
 	if striking_type != "human":
 		# AI decides immediately (BaseAI.choose_strike_weapon).
 		var weapon_id: String = striking_ai.choose_strike_weapon(_state, _db, striking_player)
-		var events := StackResolver.choose_strike(_state, weapon_id, _db)
+		var events := MatchCommands.decide(_state, "choose_strike", weapon_id, _db)
 		EventBus.emit_events(events)
 		_refresh_ui()
 		_schedule_next_turn()
@@ -8260,7 +8258,7 @@ func _handle_strike_point(payload: Dictionary) -> void:
 		# it instead of prompting again (the weapon was already the player's pick).
 		var weapon_id: String = _router.preferred_strike_weapon
 		_router.preferred_strike_weapon = ""
-		var events := StackResolver.choose_strike(_state, weapon_id, _db)
+		var events := MatchCommands.decide(_state, "choose_strike", weapon_id, _db)
 		EventBus.emit_events(events)
 		_refresh_ui()
 		_drain_passes()
@@ -8386,7 +8384,7 @@ func _resolve_strike(weapon_id: String) -> void:
 	# the held window (attack_window_opened / defend_window_opened), whose handler
 	# drains synchronously inside emit_events.
 	_answer_choice("strike",
-		func() -> Array: return StackResolver.choose_strike(_state, weapon_id, _db),
+		func() -> Array: return MatchCommands.decide(_state, "choose_strike", weapon_id, _db),
 		ChoiceTail.COMBAT_WINDOW)
 
 
@@ -8512,7 +8510,7 @@ func _handle_prevention(payload: Dictionary) -> void:
 		# AI decides one armor per call; choose_prevention re-emits
 		# prevention_opened (re-entering this handler) while the point stays open.
 		var armor_id: String = ai.choose_prevention(_state, _db, player)
-		var events := StackResolver.choose_prevention(_state, armor_id, _db)
+		var events := MatchCommands.decide(_state, "choose_prevention", armor_id, _db)
 		EventBus.emit_events(events)
 		if _state.pending_prevention_player == "":
 			_refresh_ui()
@@ -8578,7 +8576,7 @@ func _resolve_prevention(armor_id: String) -> void:
 	_prevention_armor_ids = []
 	_close_choice("prevention")
 
-	var events := StackResolver.choose_prevention(_state, armor_id, _db)
+	var events := MatchCommands.decide(_state, "choose_prevention", armor_id, _db)
 	EventBus.emit_events(events)
 	# Point still open (another armor / the other hero's packet)? The nested
 	# prevention_opened handler already rebuilt the UI inside emit_events.
@@ -8598,7 +8596,7 @@ func _handle_ready_point(payload: Dictionary) -> void:
 	if player_type != "human":
 		# AI decides immediately (BaseAI.choose_ready_on_attack).
 		var pay: bool = ai.choose_ready_on_attack(_state, _db, player)
-		var events := StackResolver.choose_ready_on_attack(_state, pay, _db)
+		var events := MatchCommands.decide(_state, "choose_ready_on_attack", pay, _db)
 		EventBus.emit_events(events)
 		_refresh_ui()
 		_schedule_next_turn()
@@ -8635,7 +8633,7 @@ func _show_ready_inline(payload: Dictionary) -> void:
 func _resolve_ready(pay: bool) -> void:
 	# COMBAT_WINDOW: choose_ready_on_attack opens the held attack window.
 	_answer_choice("ready",
-		func() -> Array: return StackResolver.choose_ready_on_attack(_state, pay, _db),
+		func() -> Array: return MatchCommands.decide(_state, "choose_ready_on_attack", pay, _db),
 		ChoiceTail.COMBAT_WINDOW)
 
 
@@ -8648,7 +8646,7 @@ func _handle_strike_ready_point(payload: Dictionary) -> void:
 	if player_type != "human":
 		# AI decides immediately (BaseAI.choose_ready_on_strike).
 		var pay: bool = ai.choose_ready_on_strike(_state, _db, player)
-		var events := StackResolver.choose_ready_on_strike(_state, pay, _db)
+		var events := MatchCommands.decide(_state, "choose_ready_on_strike", pay, _db)
 		EventBus.emit_events(events)
 		_refresh_ui()
 		_schedule_next_turn()
@@ -8685,7 +8683,7 @@ func _show_strike_ready_inline(payload: Dictionary) -> void:
 func _resolve_strike_ready(pay: bool) -> void:
 	# COMBAT_WINDOW: choose_ready_on_strike opens the held combat window.
 	_answer_choice("strike_ready",
-		func() -> Array: return StackResolver.choose_ready_on_strike(_state, pay, _db),
+		func() -> Array: return MatchCommands.decide(_state, "choose_ready_on_strike", pay, _db),
 		ChoiceTail.COMBAT_WINDOW)
 
 
@@ -8700,7 +8698,7 @@ func _handle_whelp_bounce(payload: Dictionary) -> void:
 	# off-screen hotseat player. Only AI seats auto-resolve; a null AI declines.
 	if player_type != "human":
 		var pay: bool = ai.choose_whelp_bounce(_state, _db, player) if ai else false
-		var events := StackResolver.choose_whelp_bounce(_state, pay, _db)
+		var events := MatchCommands.decide(_state, "choose_whelp_bounce", pay, _db)
 		EventBus.emit_events(events)
 		_refresh_ui()
 		_schedule_next_turn()
@@ -8747,7 +8745,7 @@ func _handle_feral_rage(payload: Dictionary) -> void:
 	var ai: Object = _p1_ai if player == "p1" else _p2_ai
 	if player_type != "human":
 		var pay: bool = ai.choose_feral_rage(_state, _db, player) if ai else false
-		var events := StackResolver.choose_feral_rage(_state, pay, _db)
+		var events := MatchCommands.decide(_state, "choose_feral_rage", pay, _db)
 		EventBus.emit_events(events)
 		_refresh_ui()
 		_schedule_next_turn()
@@ -8788,7 +8786,7 @@ func _handle_upkeep(payload: Dictionary) -> void:
 		var pay: bool = ai.choose_upkeep(_state, _db, player,
 				String(payload.get("card_id", "")),
 				int(payload.get("cost", 0))) if ai else false
-		var events := StackResolver.choose_upkeep(_state, pay, _db)
+		var events := MatchCommands.decide(_state, "choose_upkeep", pay, _db)
 		EventBus.emit_events(events)
 		_refresh_ui()
 		_schedule_next_turn()
@@ -8851,7 +8849,7 @@ func _show_upkeep_inline(payload: Dictionary) -> void:
 
 func _resolve_upkeep(pay: bool) -> void:
 	_answer_choice("upkeep",
-		func() -> Array: return StackResolver.choose_upkeep(_state, pay, _db))
+		func() -> Array: return MatchCommands.decide(_state, "choose_upkeep", pay, _db))
 
 
 # ── Wisp's graveyard return (703.3a / 709.2b) ────────────────────────────────
@@ -8867,7 +8865,7 @@ func _handle_gy_return(payload: Dictionary) -> void:
 		var pay: bool = ai.choose_gy_return(_state, _db, player,
 				String(payload.get("card_id", "")),
 				int(payload.get("cost", 0))) if ai else false
-		var events := StackResolver.choose_gy_return(_state, pay, _db)
+		var events := MatchCommands.decide(_state, "choose_gy_return", pay, _db)
 		EventBus.emit_events(events)
 		_refresh_ui()
 		_schedule_next_turn()
@@ -8910,7 +8908,7 @@ func _show_gy_return_inline(payload: Dictionary) -> void:
 
 func _resolve_gy_return(pay: bool) -> void:
 	_answer_choice("gy_return",
-		func() -> Array: return StackResolver.choose_gy_return(_state, pay, _db))
+		func() -> Array: return MatchCommands.decide(_state, "choose_gy_return", pay, _db))
 
 
 # ── 708.1a trigger ordering ──────────────────────────────────────────────────
@@ -8931,7 +8929,7 @@ func _handle_trigger_order(payload: Dictionary) -> void:
 	if player_type != "human":
 		var pick: String = ai.choose_trigger_order(_state, _db, player, ids) if ai \
 			else (String(ids[0]) if not ids.is_empty() else "")
-		var events := StackResolver.choose_trigger_order(_state, pick, _db)
+		var events := MatchCommands.decide(_state, "choose_trigger_order", pick, _db)
 		EventBus.emit_events(events)
 		_refresh_ui()
 		_schedule_next_turn()
@@ -8959,7 +8957,7 @@ func _show_trigger_order_inline(payload: Dictionary) -> void:
 
 func _resolve_trigger_order(card_id: String) -> void:
 	_answer_choice("trigger_order",
-		func() -> Array: return StackResolver.choose_trigger_order(_state, card_id, _db))
+		func() -> Array: return MatchCommands.decide(_state, "choose_trigger_order", card_id, _db))
 
 
 # ── Helwen's optional ready (501.1a) ──────────────────────────────────────────
@@ -8977,7 +8975,7 @@ func _handle_ready_choice(payload: Dictionary) -> void:
 		# exhausted is the exception the card grants.
 		var do_ready: bool = ai.choose_ready_card(_state, _db, player, card_id) \
 			if ai else true
-		var events := StackResolver.choose_stay_exhausted(_state, do_ready, _db)
+		var events := MatchCommands.decide(_state, "choose_stay_exhausted", do_ready, _db)
 		EventBus.emit_events(events)
 		_refresh_ui()
 		_schedule_next_turn()
@@ -9015,7 +9013,7 @@ func _show_ready_choice_inline(payload: Dictionary) -> void:
 
 func _resolve_ready_choice(do_ready: bool) -> void:
 	_answer_choice("ready_choice",
-		func() -> Array: return StackResolver.choose_stay_exhausted(_state, do_ready, _db))
+		func() -> Array: return MatchCommands.decide(_state, "choose_stay_exhausted", do_ready, _db))
 
 
 # Form pay-return choice (Bear/Cat Form death trigger). Board-public like the
@@ -9027,7 +9025,7 @@ func _handle_form_return(payload: Dictionary) -> void:
 	var ai: Object = _p1_ai if player == "p1" else _p2_ai
 	if player_type != "human":
 		var pay: bool = ai.choose_form_return(_state, _db, player) if ai else false
-		var events := StackResolver.choose_form_return(_state, pay, _db)
+		var events := MatchCommands.decide(_state, "choose_form_return", pay, _db)
 		EventBus.emit_events(events)
 		_refresh_ui()
 		_schedule_next_turn()
@@ -9063,7 +9061,7 @@ func _show_form_return_inline(payload: Dictionary) -> void:
 
 func _resolve_form_return(pay: bool) -> void:
 	_answer_choice("form_return",
-		func() -> Array: return StackResolver.choose_form_return(_state, pay, _db))
+		func() -> Array: return MatchCommands.decide(_state, "choose_form_return", pay, _db))
 
 
 # Track Humanoids' look. Unlike the whelp bounce this choice is made on PRIVATE
@@ -9078,7 +9076,7 @@ func _handle_track_look(payload: Dictionary) -> void:
 	var ai: Object = _p1_ai if player == "p1" else _p2_ai
 	if player_type != "human":
 		var to_bottom: bool = ai.choose_track_placement(_state, _db, player) if ai else false
-		var events := StackResolver.choose_track_placement(_state, to_bottom, _db)
+		var events := MatchCommands.decide(_state, "choose_track_placement", to_bottom, _db)
 		EventBus.emit_events(events)
 		_refresh_ui()
 		_schedule_next_turn()
@@ -9143,19 +9141,19 @@ func _show_track_look_inline(payload: Dictionary) -> void:
 
 func _resolve_track_look(to_bottom: bool) -> void:
 	_answer_choice("track_look",
-		func() -> Array: return StackResolver.choose_track_placement(_state, to_bottom, _db))
+		func() -> Array: return MatchCommands.decide(_state, "choose_track_placement", to_bottom, _db))
 
 
 func _resolve_whelp_bounce(pay: bool) -> void:
 	# Combat already concluded; nothing reopens a window. Resume the normal flow.
 	_answer_choice("whelp_bounce",
-		func() -> Array: return StackResolver.choose_whelp_bounce(_state, pay, _db))
+		func() -> Array: return MatchCommands.decide(_state, "choose_whelp_bounce", pay, _db))
 
 
 func _resolve_feral_rage(pay: bool) -> void:
 	# Combat already concluded; nothing reopens a window. Resume the normal flow.
 	_answer_choice("feral_rage",
-		func() -> Array: return StackResolver.choose_feral_rage(_state, pay, _db))
+		func() -> Array: return MatchCommands.decide(_state, "choose_feral_rage", pay, _db))
 
 
 # ── Game over ──────────────────────────────────────────────────────────────────
@@ -10205,7 +10203,7 @@ func _handle_weapon_break_pay(payload: Dictionary) -> void:
 		var pay: bool = false
 		if ai is BaseAI:
 			pay = (ai as BaseAI).choose_weapon_break_pay(_state, _db, player)
-		var events := StackResolver.choose_weapon_break_pay(_state, pay, _db)
+		var events := MatchCommands.decide(_state, "choose_weapon_break_pay", pay, _db)
 		EventBus.emit_events(events)
 		_refresh_ui()
 		_schedule_next_turn()
@@ -10242,7 +10240,7 @@ func _show_weapon_break_pay_inline(payload: Dictionary) -> void:
 
 func _resolve_weapon_break_pay(pay: bool) -> void:
 	_answer_choice("weapon_break",
-		func() -> Array: return StackResolver.choose_weapon_break_pay(_state, pay, _db))
+		func() -> Array: return MatchCommands.decide(_state, "choose_weapon_break_pay", pay, _db))
 
 
 # 2. THE PICK, handed to the STRIKER. Mandatory — the payment window was the only
@@ -10258,7 +10256,7 @@ func _handle_weapon_break_choice(payload: Dictionary) -> void:
 		var pick := str(ids[0]) if not ids.is_empty() else ""
 		if ai is BaseAI:
 			pick = (ai as BaseAI).choose_weapon_break(_state, _db, player)
-		var events := StackResolver.choose_weapon_break(_state, pick, _db)
+		var events := MatchCommands.decide(_state, "choose_weapon_break", pick, _db)
 		EventBus.emit_events(events)
 		_refresh_ui()
 		_schedule_next_turn()
@@ -10284,7 +10282,7 @@ func _show_weapon_break_choice_inline(payload: Dictionary) -> void:
 
 func _resolve_weapon_break_choice(weapon_id: String) -> void:
 	_answer_choice("weapon_break",
-		func() -> Array: return StackResolver.choose_weapon_break(_state, weapon_id, _db))
+		func() -> Array: return MatchCommands.decide(_state, "choose_weapon_break", weapon_id, _db))
 
 
 

@@ -230,7 +230,7 @@ var _gy_select_cost_id: String = ""
 var _play_cost_gy_source: String = ""
 var _play_cost_gy_ids: Array[String] = []
 # Color used for card highlights; changes per mode (green = play, red = mandatory choice).
-var _highlight_color: Color = Color(0.2, 1.0, 0.3)
+var _highlight_color: Color = Palette.HIGHLIGHT_LEGAL
 # Muted cards (instance_id → true): a human convenience flag toggled via the
 # context menu. A muted card stays fully playable, but is IGNORED by the
 # auto-pass probes (`has_any_legal_play(true)`), so it alone never holds a
@@ -583,7 +583,7 @@ func _begin_play_flow(instance_id: String, action_type: String) -> bool:
 
 func start_discard_mode(count: int) -> void:
 	_in_discard_mode = true
-	_highlight_color = Color(1.0, 0.25, 0.25)  # red — mandatory discard
+	_highlight_color = Palette.HIGHLIGHT_MANDATORY  # red — mandatory discard
 	refresh_highlights()
 	discard_mode_started.emit(count)
 
@@ -602,7 +602,7 @@ func _handle_discard_click(instance_id: String) -> void:
 	# Stay in discard mode if more cards still need to be discarded.
 	if state.pending_discard_count <= 0:
 		_in_discard_mode = false
-		_highlight_color = Color(0.2, 1.0, 0.3)
+		_highlight_color = Palette.HIGHLIGHT_LEGAL
 		discard_mode_ended.emit()
 	refresh_highlights()
 
@@ -611,7 +611,7 @@ func _handle_discard_click(instance_id: String) -> void:
 
 func start_control_discard_mode(source_id: String) -> void:
 	_in_control_discard_mode = true
-	_highlight_color = Color(1.0, 0.25, 0.25)  # red — pending choice blocks all other play
+	_highlight_color = Palette.HIGHLIGHT_MANDATORY  # red — pending choice blocks all other play
 	refresh_highlights()
 	control_discard_mode_started.emit(source_id)
 
@@ -645,7 +645,7 @@ func _end_control_discard_mode_if_done() -> void:
 	# Stay in the mode if another source's choice is still queued.
 	if state.pending_control_discard_player != local_player:
 		_in_control_discard_mode = false
-		_highlight_color = Color(0.2, 1.0, 0.3)
+		_highlight_color = Palette.HIGHLIGHT_LEGAL
 		control_discard_mode_ended.emit()
 	refresh_highlights()
 
@@ -1111,7 +1111,7 @@ func cancel_ally_exhaust_selection() -> void:
 
 func start_pet_sacrifice_mode(candidate_ids: Array) -> void:
 	_in_pet_sacrifice_mode = true
-	_highlight_color = Color(1.0, 0.25, 0.25)  # red — mandatory pet sacrifice
+	_highlight_color = Palette.HIGHLIGHT_MANDATORY  # red — mandatory pet sacrifice
 	_pet_sacrifice_candidates.clear()
 	for cid in candidate_ids:
 		_pet_sacrifice_candidates.append(cid as String)
@@ -1128,7 +1128,7 @@ func _handle_pet_sacrifice_click(instance_id: String) -> void:
 	EventBus.emit_events(events)
 	if state.pending_pet_sacrifice_player == "":
 		_in_pet_sacrifice_mode = false
-		_highlight_color = Color(0.2, 1.0, 0.3)
+		_highlight_color = Palette.HIGHLIGHT_LEGAL
 		_pet_sacrifice_candidates.clear()
 		pet_sacrifice_mode_ended.emit()
 	else:
@@ -1142,7 +1142,7 @@ func _handle_pet_sacrifice_click(instance_id: String) -> void:
 
 func start_equipment_sacrifice_mode(candidate_ids: Array) -> void:
 	_in_equip_sacrifice_mode = true
-	_highlight_color = Color(1.0, 0.25, 0.25)  # red — mandatory equipment sacrifice
+	_highlight_color = Palette.HIGHLIGHT_MANDATORY  # red — mandatory equipment sacrifice
 	_equip_sacrifice_candidates.clear()
 	for cid in candidate_ids:
 		_equip_sacrifice_candidates.append(cid as String)
@@ -1159,7 +1159,7 @@ func _handle_equip_sacrifice_click(instance_id: String) -> void:
 	EventBus.emit_events(events)
 	if state.pending_equip_sacrifice_player == "":
 		_in_equip_sacrifice_mode = false
-		_highlight_color = Color(0.2, 1.0, 0.3)
+		_highlight_color = Palette.HIGHLIGHT_LEGAL
 		_equip_sacrifice_candidates.clear()
 		equipment_sacrifice_mode_ended.emit()
 	else:
@@ -1171,7 +1171,7 @@ func _handle_equip_sacrifice_click(instance_id: String) -> void:
 
 func start_unique_sacrifice_mode(candidate_ids: Array) -> void:
 	_in_unique_sacrifice_mode = true
-	_highlight_color = Color(1.0, 0.25, 0.25)  # red — mandatory Unique-duplicate sacrifice
+	_highlight_color = Palette.HIGHLIGHT_MANDATORY  # red — mandatory Unique-duplicate sacrifice
 	_unique_sacrifice_candidates.clear()
 	for cid in candidate_ids:
 		_unique_sacrifice_candidates.append(cid as String)
@@ -1188,7 +1188,7 @@ func _handle_unique_sacrifice_click(instance_id: String) -> void:
 	EventBus.emit_events(events)
 	if state.pending_unique_sacrifice_player == "":
 		_in_unique_sacrifice_mode = false
-		_highlight_color = Color(0.2, 1.0, 0.3)
+		_highlight_color = Palette.HIGHLIGHT_LEGAL
 		_unique_sacrifice_candidates.clear()
 		unique_sacrifice_mode_ended.emit()
 	else:
@@ -1204,7 +1204,7 @@ func _handle_unique_sacrifice_click(instance_id: String) -> void:
 
 func start_form_sacrifice_mode(candidate_ids: Array) -> void:
 	_in_form_sacrifice_mode = true
-	_highlight_color = Color(1.0, 0.25, 0.25)  # red — mandatory Form sacrifice
+	_highlight_color = Palette.HIGHLIGHT_MANDATORY  # red — mandatory Form sacrifice
 	_form_sacrifice_candidates.clear()
 	for cid in candidate_ids:
 		_form_sacrifice_candidates.append(cid as String)
@@ -1221,7 +1221,7 @@ func _handle_form_sacrifice_click(instance_id: String) -> void:
 	EventBus.emit_events(events)
 	if state.pending_form_sacrifice_player == "":
 		_in_form_sacrifice_mode = false
-		_highlight_color = Color(0.2, 1.0, 0.3)
+		_highlight_color = Palette.HIGHLIGHT_LEGAL
 		_form_sacrifice_candidates.clear()
 		form_sacrifice_mode_ended.emit()
 	else:
@@ -1337,7 +1337,7 @@ func start_weapon_ready_targeting(source_id: String) -> void:
 # like the pet sacrifice).
 func start_plague_destroy_mode(candidate_ids: Array) -> void:
 	_in_plague_destroy_mode = true
-	_highlight_color = Color(1.0, 0.25, 0.25)
+	_highlight_color = Palette.HIGHLIGHT_MANDATORY
 	_plague_destroy_candidates.clear()
 	for cid in candidate_ids:
 		_plague_destroy_candidates.append(cid as String)
@@ -1351,7 +1351,7 @@ func start_plague_destroy_mode(candidate_ids: Array) -> void:
 # mode re-arms itself from the next scream_bounce_required event.
 func start_scream_bounce_mode(candidate_ids: Array) -> void:
 	_in_scream_bounce_mode = true
-	_highlight_color = Color(1.0, 0.25, 0.25)
+	_highlight_color = Palette.HIGHLIGHT_MANDATORY
 	_scream_bounce_candidates.clear()
 	for cid in candidate_ids:
 		_scream_bounce_candidates.append(cid as String)
@@ -1366,7 +1366,7 @@ func _handle_scream_bounce_click(instance_id: String) -> void:
 	if events.is_empty():
 		return
 	_in_scream_bounce_mode = false
-	_highlight_color = Color(0.2, 1.0, 0.3)
+	_highlight_color = Palette.HIGHLIGHT_LEGAL
 	_scream_bounce_candidates.clear()
 	scream_bounce_mode_ended.emit()
 	EventBus.emit_events(events)
@@ -1380,7 +1380,7 @@ func _handle_plague_destroy_click(instance_id: String) -> void:
 	if events.is_empty():
 		return
 	_in_plague_destroy_mode = false
-	_highlight_color = Color(0.2, 1.0, 0.3)
+	_highlight_color = Palette.HIGHLIGHT_LEGAL
 	_plague_destroy_candidates.clear()
 	plague_destroy_mode_ended.emit()
 	EventBus.emit_events(events)
@@ -1392,7 +1392,7 @@ func _handle_plague_destroy_click(instance_id: String) -> void:
 # pick (red highlights over the player's own face-up quests).
 func start_quest_facedown_mode(candidate_ids: Array) -> void:
 	_in_quest_facedown_mode = true
-	_highlight_color = Color(1.0, 0.25, 0.25)
+	_highlight_color = Palette.HIGHLIGHT_MANDATORY
 	_quest_facedown_candidates.clear()
 	for cid in candidate_ids:
 		_quest_facedown_candidates.append(cid as String)
@@ -1407,7 +1407,7 @@ func _handle_quest_facedown_click(instance_id: String) -> void:
 	if events.is_empty():
 		return
 	_in_quest_facedown_mode = false
-	_highlight_color = Color(0.2, 1.0, 0.3)
+	_highlight_color = Palette.HIGHLIGHT_LEGAL
 	_quest_facedown_candidates.clear()
 	quest_facedown_mode_ended.emit()
 	EventBus.emit_events(events)

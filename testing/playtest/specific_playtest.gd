@@ -99,7 +99,7 @@ func _setup_specific_scenario() -> void:
 	for zone_id in ["p1_hero_row", "p1_hand", "p1_ally_row", "p1_resource_row", "p1_graveyard",
 					"p2_hero_row", "p2_hand", "p2_ally_row", "p2_resource_row", "p2_graveyard",
 					"chain"]:
-		var color := Color(0.25, 0.45, 0.75) if zone_id.begins_with("p1") else Color(0.5, 0.25, 0.25)
+		var color := Palette.SEAT_P1 if zone_id.begins_with("p1") else Palette.SEAT_P2
 		if zone_id == "chain":
 			color = Color(1.0, 1.0, 1.0)
 		_spawn_zone_nodes(zone_id, color)

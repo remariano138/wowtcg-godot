@@ -19,6 +19,7 @@ func _ready() -> void:
 	_test_fizzle()
 	_test_wrong_priority_rejected()
 	_test_empty_chain_window_close()
+	_test_three_seat_priority()
 	_test_pending_action_serialization()
 
 	print("\n=== Results: %d passed  %d failed ===" % [_pass, _fail])
@@ -49,6 +50,29 @@ func eq(a, b, name: String) -> void:
 
 
 # ── Shared setup ───────────────────────────────────────────────────────────────
+
+# Rule 410.4: the window closes once EVERY seat has passed in succession —
+# at a three-seat table that is three passes, rotating in seat order.
+func _test_three_seat_priority() -> void:
+	print("\n-- three-seat priority --")
+	var state := GameState.create_new(["p1", "p2", "p3"] as Array[String])
+	state.turn_number     = 1
+	state.turn_player     = "p1"
+	state.priority_player = "p1"
+	state.phase           = "action"
+	var e1 := StackResolver.pass_priority(state)
+	eq(state.priority_player, "p2", "3 seats: p1 pass → p2")
+	ok(not e1.any(func(ev: GameEvent) -> bool: return ev.event_type == "priority_window_closed"),
+		"3 seats: window still open after 1 pass")
+	var e2 := StackResolver.pass_priority(state)
+	eq(state.priority_player, "p3", "3 seats: p2 pass → p3")
+	ok(not e2.any(func(ev: GameEvent) -> bool: return ev.event_type == "priority_window_closed"),
+		"3 seats: window still open after 2 passes")
+	var e3 := StackResolver.pass_priority(state)
+	ok(e3.any(func(ev: GameEvent) -> bool: return ev.event_type == "priority_window_closed"),
+		"3 seats: window closes after 3 passes")
+	eq(state.consecutive_passes, 0, "3 seats: pass counter reset")
+
 
 func _make_state() -> GameState:
 	var state := GameState.create_new(["p1", "p2"])

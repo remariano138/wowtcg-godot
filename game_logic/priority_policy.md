@@ -17,7 +17,7 @@ bottom. Do not make that change without handling it.
   (410.1) — `consecutive_passes = 0`, priority is NOT flipped.
   (`stack_resolver.gd`, "Rule 410.1: proposer keeps priority".)
 - `pass_priority` flips priority to the other player and increments
-  `consecutive_passes`. Two in a row: the top link resolves (410.4a) — exactly
+  `consecutive_passes`. One per seat in a row (two at a two-player table — `state.seats().size()`): the top link resolves (410.4a) — exactly
   one — then `consecutive_passes = 0` and `priority_player = turn_player`.
   A fresh full priority round runs before the next link resolves.
 - With an empty chain, two passes close the window (410.4b) → combat step

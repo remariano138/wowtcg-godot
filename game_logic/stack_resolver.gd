@@ -679,8 +679,9 @@ static func _pass_priority(state: GameState, db = null) -> Array[GameEvent]:
 	state.consecutive_passes += 1
 	var events: Array[GameEvent] = []
 
-	# All players passed in succession.
-	if state.consecutive_passes >= 2:
+	# All players passed in succession (rule 410.4): one pass per seat, so the
+	# count scales with the table instead of assuming two players.
+	if state.consecutive_passes >= state.seats().size():
 		if state.pending_actions.is_empty():
 			# Safety: can't close the window while an enters-play effect needs a target.
 			if not state.pending_enter_play_effect.is_empty():
@@ -774,8 +775,9 @@ static func _pass_priority(state: GameState, db = null) -> Array[GameEvent]:
 			state.priority_player = _pending_effect_controller(state)
 		return events
 
-	# Not yet all passed — pass priority clockwise (2-player: flip).
-	state.priority_player = _other_player(state, state.priority_player)
+	# Not yet all passed — priority moves to the next seat in turn order
+	# (2-player: the other player).
+	state.priority_player = state.next_player(state.priority_player)
 	events.append(GameEvent.make("priority_passed", {
 		"player": state.priority_player,
 	}))

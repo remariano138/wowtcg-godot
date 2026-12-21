@@ -1,0 +1,103 @@
+extends Node
+
+# Headless test for the playtest scene's per-game state reset (issue #9):
+# _reset_game_ui_state restores every plain-data variable to its declared value
+# except KEEP_ACROSS_GAMES, and _close_gy_dialog clears every `_gy_*_mode` flag
+# without a hand-kept list.
+
+var _pass := 0
+var _fail := 0
+
+
+func _ready() -> void:
+	print("=== Playtest UI state reset Tests ===\n")
+	var pt: Node = load("res://playtest.tscn").instantiate()
+	add_child(pt)   # runs its _ready: snapshot, scene, menu
+
+	_test_keep_list_names_real_variables(pt)
+	_test_rematch_reset(pt)
+	_test_defaults_are_copied(pt)
+	_test_gy_mode_flags(pt)
+
+	pt.queue_free()
+	print("\n=== Results: %d passed  %d failed ===" % [_pass, _fail])
+	get_tree().quit(1 if _fail > 0 else 0)
+
+
+func ok(cond: bool, name: String) -> void:
+	if cond:
+		_pass += 1
+		print("  PASS  %s" % name)
+	else:
+		_fail += 1
+		print("  FAIL  %s" % name)
+
+
+func _test_keep_list_names_real_variables(pt: Node) -> void:
+	print("-- KEEP_ACROSS_GAMES only names real plain-data variables")
+	for name in pt.KEEP_ACROSS_GAMES:
+		ok(pt._ui_defaults.has(name), "%s is a snapshotted variable (a rename would silently drop it)" % name)
+
+
+func _test_rematch_reset(pt: Node) -> void:
+	print("-- _reset_game_ui_state: per-game state back to its declared value")
+	# Modes the old hand-kept rematch list never reset.
+	pt._in_upkeep_mode = true
+	pt._upkeep_nodes.append(Node.new())
+	pt._in_trigger_order_mode = true
+	pt._gy_fk_mode = true
+	pt._modal_nodes.append(Node.new())
+	pt._window_generation = 7
+	pt._last_seen_window_gen = 3
+	pt._pending_exhaust = {"p1": 2}
+	# Ones it did reset, still covered.
+	pt._draining = true
+	pt._in_protect_mode = true
+	pt._mulligan_queue.append("p2")
+	# Session choices that must survive.
+	pt._turbo_mode = true
+	pt._hotseat = true
+	pt._p2_type = "recommended"
+	for n in pt._upkeep_nodes + pt._modal_nodes:
+		(n as Node).free()
+
+	pt._reset_game_ui_state()
+
+	ok(not pt._in_upkeep_mode and pt._upkeep_nodes.is_empty(), "upkeep mode and its nodes reset")
+	ok(not pt._in_trigger_order_mode, "trigger-order mode reset")
+	ok(not pt._gy_fk_mode, "browser mode flag reset")
+	ok(pt._modal_nodes.is_empty(), "modal node list reset")
+	ok(pt._window_generation == 0 and pt._last_seen_window_gen == 0, "window counters reset together")
+	ok(pt._pending_exhaust.is_empty(), "pending log state reset")
+	ok(not pt._draining and not pt._in_protect_mode and pt._mulligan_queue.is_empty(),
+		"what the old list reset is still reset")
+	ok(pt._turbo_mode and pt._hotseat and pt._p2_type == "recommended",
+		"session choices (KEEP_ACROSS_GAMES) survive")
+	ok(pt._renderer != null and pt._hud != null, "object references are left alone")
+	pt._turbo_mode = false
+	pt._hotseat = false
+	pt._p2_type = "human"
+
+
+func _test_defaults_are_copied(pt: Node) -> void:
+	print("-- defaults are copies: mutating the live value never edits the default")
+	pt._reset_game_ui_state()
+	pt._mulligan_queue.append("p1")
+	pt._played_this_action_phase["x"] = true
+	pt._reset_game_ui_state()
+	ok(pt._mulligan_queue.is_empty(), "an Array default stays empty")
+	ok(pt._played_this_action_phase.is_empty(), "a Dictionary default stays empty")
+
+
+func _test_gy_mode_flags(pt: Node) -> void:
+	print("-- _close_gy_dialog clears every _gy_*_mode flag")
+	ok(pt._gy_mode_flags.size() >= 10 and "_gy_herod_mode" in pt._gy_mode_flags
+		and "_gy_reveal_mode" in pt._gy_mode_flags, "the flags are found on the script")
+	for flag in pt._gy_mode_flags:
+		pt.set(flag, true)
+	pt._close_gy_dialog()
+	var all_clear := true
+	for flag in pt._gy_mode_flags:
+		if pt.get(flag):
+			all_clear = false
+	ok(all_clear, "all of them are false after closing the browser")

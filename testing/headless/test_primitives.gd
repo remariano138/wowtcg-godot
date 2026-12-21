@@ -15,6 +15,7 @@ func _ready() -> void:
 	print("=== WoW TCG Engine — Phase 1+2 Tests ===\n")
 
 	_test_card_def()
+	_test_seats()
 	_test_card_instance_create()
 	_test_buff()
 	_test_card_instance_buffs()
@@ -108,6 +109,26 @@ func _add_card(state: GameState, instance_id: String, def_id: String,
 
 
 # ── Tests ──────────────────────────────────────────────────────────────────────
+
+func _test_seats() -> void:
+	print("\n-- Seats --")
+	var two := GameState.create_new(["p1", "p2"] as Array[String])
+	eq(two.seats(), ["p1", "p2"] as Array[String], "seats: creation order")
+	eq(two.next_player("p1"), "p2", "seats: next after p1")
+	eq(two.next_player("p2"), "p1", "seats: next wraps")
+	eq(two.opponent_of("p1"), "p2", "seats: opponent of p1")
+	eq(two.opponent_of(""), "p1", "seats: unknown id gets first seat")
+	var three := GameState.create_new(["a", "b", "c"] as Array[String])
+	eq(three.next_player("c"), "a", "seats: 3-seat wrap")
+	eq(three.opponents_of("b"), ["c", "a"] as Array[String], "seats: opponents in turn order")
+	ok(three.zones.has("c_hand"), "seats: zones built per seat")
+	var bare := GameState.new()
+	bare.players["p1"] = PlayerState.make("p1")
+	bare.players["p2"] = PlayerState.make("p2")
+	eq(bare.opponent_of("p2"), "p1", "seats: falls back to players order")
+	var rt := GameState.from_dict(three.to_dict())
+	eq(rt.seat_order, three.seat_order, "seats: survive round-trip")
+
 
 func _test_card_def() -> void:
 	print("\n-- CardDef --")

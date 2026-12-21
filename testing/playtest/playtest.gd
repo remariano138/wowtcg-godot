@@ -444,8 +444,74 @@ var _combat_highlight_ids: Array = []
 
 
 func _ready() -> void:
+	_snapshot_ui_defaults()   # FIRST: every var still holds its declared value
 	_build_scene()
 	_build_menu()
+
+
+# ── Per-game state reset ───────────────────────────────────────────────────────
+# A rematch must start from a clean slate, and the old way — a hand-kept list
+# of ~50 assignments — silently missed every variable nobody remembered to add
+# (twenty-odd modal flags and their node lists, issue #9). Now the slate is the
+# script itself: _ready records the declared value of every plain-data variable
+# (bool, int, String, Array, Dictionary, Vector2, Callable…), and
+# _reset_game_ui_state puts them all back. A NEW variable is reset by default —
+# nothing to register.
+#
+# Not restored:
+#   - Object-typed variables (nodes, GameState, the database, deck
+#     definitions, the AIs): nodes are freed and rebuilt by _build_scene, and
+#     the engine objects are replaced explicitly by the rematch itself;
+#   - KEEP_ACROSS_GAMES: what the player chose for the SESSION in the menu or
+#     with a toggle, which a rematch must not forget.
+const KEEP_ACROSS_GAMES := [
+	"_p1_type", "_p2_type", "_hotseat",
+	"_p1_deck_ids", "_p2_deck_ids", "_p1_ai_types", "_p2_ai_types",
+	"_last_p1_deck_id", "_last_p2_deck_id",
+	"_draw_zones", "_turbo_mode", "_log_visible",
+]
+
+var _ui_defaults: Dictionary = {}   # var name -> declared value (never handed out: copied)
+var _gy_mode_flags: Array[String] = []   # every `_gy_*_mode` flag, for _close_gy_dialog
+
+
+func _snapshot_ui_defaults() -> void:
+	_ui_defaults.clear()
+	_gy_mode_flags.clear()
+	for prop in get_property_list():
+		if not (int(prop["usage"]) & PROPERTY_USAGE_SCRIPT_VARIABLE):
+			continue
+		var t: int = int(prop["type"])
+		if t == TYPE_OBJECT or t == TYPE_NIL:
+			continue
+		var name: String = prop["name"]
+		if name == "_ui_defaults" or name == "_gy_mode_flags":
+			continue
+		_ui_defaults[name] = _copy_default(get(name))
+		if name.begins_with("_gy_") and name.ends_with("_mode") and t == TYPE_BOOL:
+			_gy_mode_flags.append(name)
+
+
+static func _copy_default(v: Variant) -> Variant:
+	if v is Array or v is Dictionary:
+		return v.duplicate(true)
+	return v
+
+
+# Back to the declared value, for the named variables only.
+func _restore_defaults(names: Array) -> void:
+	for name in names:
+		if _ui_defaults.has(name):
+			set(name, _copy_default(_ui_defaults[name]))
+
+
+# Every per-game variable back to its declared value (see the block comment).
+func _reset_game_ui_state() -> void:
+	var names: Array = []
+	for name in _ui_defaults:
+		if not (name in KEEP_ACROSS_GAMES):
+			names.append(name)
+	_restore_defaults(names)
 
 
 # ── Scene construction ─────────────────────────────────────────────────────────
@@ -3882,7 +3948,6 @@ func _log_event(event: GameEvent) -> void:
 			var def: String = _bb_card(event.payload.get("defender_id", ""))
 			_log_entry("[color=#fc8][b]%s ⚔ %s[/b][/color]" % [att, def])
 		"attack_window_opened":
-			_window_generation += 1
 			# The readout lives in the Combat window (_update_combat_window),
 			# not in a prompt window of its own.
 			_set_combat_highlight(event.payload.get("attacker_id", ""), event.payload.get("defender_id", ""))
@@ -3892,7 +3957,6 @@ func _log_event(event: GameEvent) -> void:
 			# the AI — same reason defend_window_opened drains below.
 			_drain_passes()
 		"defend_window_opened":
-			_window_generation += 1
 			# Readout lives in the Combat window — see attack_window_opened.
 			# Defender may now be a protector that swapped in during protection point,
 			# so re-highlight rather than assume the attack-window pair still holds.
@@ -4125,6 +4189,20 @@ const BROWSER_CHOICE_EVENTS := [
 
 var _deferred_choice_events: Array = []
 
+# Events that open a choice window the player must be stopped for. Each one
+# bumps _window_generation, which the auto-pass logic compares with
+# _last_seen_window_gen to notice "a new window opened since I last looked".
+# A new window event belongs in this list — nothing else to touch.
+const WINDOW_EVENTS := [
+	"attack_window_opened", "defend_window_opened",
+	"protect_point_opened", "strike_point_opened",
+	"ready_on_attack_opened", "ready_on_strike_opened",
+	"whelp_bounce_opened", "weapon_break_pay_opened", "weapon_break_choice_opened",
+	"feral_rage_opened", "ready_choice_opened", "upkeep_choice_opened",
+	"gy_return_opened", "trigger_order_required", "track_look_opened",
+	"prevention_opened", "form_return_opened", "forbidden_pick_opened",
+]
+
 
 func _browser_selection_open() -> bool:
 	return _gy_dialog != null and _gy_dialog.visible and not _gy_view_only
@@ -4164,10 +4242,17 @@ func _on_attack_impact(_attacker_id: String, _defender_id: String) -> void:
 
 
 func _on_game_event(event: GameEvent, replay: bool = false) -> void:
+	var deferring: bool = not replay and event.event_type in BROWSER_CHOICE_EVENTS \
+			and _browser_selection_open()
+	# A new choice window: the one place the counter moves (see WINDOW_EVENTS).
+	# Ahead of _log_event, whose attack/defend handlers already drain passes; a
+	# deferred browser choice counts when it is replayed, i.e. when it opens.
+	if event.event_type in WINDOW_EVENTS and not deferring:
+		_window_generation += 1
 	if not replay:
 		_log_event(event)
 		_stats.record_event(event)
-	if not replay and event.event_type in BROWSER_CHOICE_EVENTS and _browser_selection_open():
+	if deferring:
 		_deferred_choice_events.append(event)
 		return
 	# The game is over: no choice point can be answered any more, so no handler
@@ -4404,64 +4489,50 @@ func _on_game_event(event: GameEvent, replay: bool = false) -> void:
 			_refresh_ui()
 			_schedule_next_turn()
 		"protect_point_opened":
-			_window_generation += 1
 			_handle_protect_point(event.payload)
 		"strike_point_opened":
-			_window_generation += 1
 			_handle_strike_point(event.payload)
 		"ready_on_attack_opened":
-			_window_generation += 1
 			_handle_ready_point(event.payload)
 		"ready_on_strike_opened":
-			_window_generation += 1
 			_handle_strike_ready_point(event.payload)
 		"readied_on_strike":
 			_refresh_ui()   # reported by the game log (_log_event)
 		"attack_exhaust_resolved":
 			_refresh_ui()
 		"whelp_bounce_opened":
-			_window_generation += 1
 			_handle_whelp_bounce(event.payload)
 		"weapon_break_pay_opened":
-			_window_generation += 1
 			_handle_weapon_break_pay(event.payload)
 		"weapon_break_choice_opened":
-			_window_generation += 1
 			_handle_weapon_break_choice(event.payload)
 		"weapon_break_paid", "weapon_break_resolved":
 			_refresh_ui()   # reported by the game log (_log_event)
 		"feral_rage_opened":
-			_window_generation += 1
 			_handle_feral_rage(event.payload)
 		"ready_choice_opened":
-			_window_generation += 1
 			_handle_ready_choice(event.payload)
 		"ready_choice_resolved":
 			_refresh_ui()
 		"feral_rage_resolved", "feral_rage_declined":
 			_refresh_ui()
 		"upkeep_choice_opened":
-			_window_generation += 1
 			_handle_upkeep(event.payload)
 		"upkeep_paid", "upkeep_declined":
 			_refresh_ui()
 		"gy_return_opened":
-			_window_generation += 1
 			_handle_gy_return(event.payload)
 		"gy_return_resolved":
 			_refresh_ui()
 		"trigger_order_required":
-			_window_generation += 1
 			_handle_trigger_order(event.payload)
 		"trigger_order_chosen":
 			_refresh_ui()
 		"track_look_opened":
-			_window_generation += 1
 			_handle_track_look(event.payload)
 		"track_look_resolved":
 			_refresh_ui()
 		"prevention_opened":
-			_window_generation += 1
 			_handle_prevention(event.payload)
 		"whelp_bounce_resolved":
 			_refresh_ui()
@@ -4486,7 +4557,6 @@ func _on_game_event(event: GameEvent, replay: bool = false) -> void:
 		"form_sacrifice_required":
 			_handle_form_sacrifice(event.payload)
 		"form_return_opened":
-			_window_generation += 1
 			_handle_form_return(event.payload)
 		"form_return_resolved":
 			_refresh_ui()
@@ -4535,7 +4605,6 @@ func _on_game_event(event: GameEvent, replay: bool = false) -> void:
 		"recomb_choice_opened":
 			_handle_recomb_choice(event.payload)
 		"forbidden_pick_opened":
-			_window_generation += 1
 			_handle_forbidden_pick(event.payload)
 		"forbidden_pick_resolved", "deck_removed_from_game":
 			_refresh_ui()
@@ -7556,17 +7625,10 @@ func _close_gy_dialog() -> void:
 	_dismiss_gy_confirm_popup()
 	_gy_ask_confirm = false
 	_gy_confirm_heal = 0
-	_gy_reveal_mode = false
-	_gy_fk_mode = false
-	_gy_recomb_mode = false
-	_gy_circle_mode = false
-	_gy_herod_mode = false
-	_gy_jocasta_mode = false
-	_gy_dramla_mode = false
+	# Every `_gy_*_mode` flag at once — the list is read off the script at
+	# _ready, so a new browser mode is closed here without being registered.
+	_restore_defaults(_gy_mode_flags)
 	_gy_jocasta_source = ""
-	_gy_quest_shuffle_mode = false
-	_gy_stoneform_mode = false
-	_gy_vestia_mode = false
 	_gy_selectable.clear()
 	_gy_filter_active = false
 	_gy_dialog.visible = false
@@ -9490,59 +9552,25 @@ func _on_rematch(adjust: bool) -> void:
 	for child in get_children():
 		child.queue_free()
 	await get_tree().process_frame
-	_game_over                    = false
-	# _drain_passes is a COROUTINE (it awaits EventBus.emit_events). A rematch
-	# almost always fires from inside one — the game-over came out of a drained
-	# resolution — and the teardown above frees the nodes that await was waiting
-	# on, so it never resumes and never clears _draining. That parks the new
-	# game: _schedule_next_turn returns on the flag, so nothing drives the
-	# off-screen seat's auto-pass and priority sits on them behind an inert
-	# "Priority" button. Same for the two auto-pass one-shots.
-	_draining                     = false
-	_wrap_up_active               = false
-	_auto_pass_combat             = false
-	_played_this_action_phase     = {}
-	_stop_for_end_window          = false
-	_camera_tween                 = null   # camera is rebuilt by _build_scene
-	_in_ambush_mode               = false
-	_ambush_player                = ""
-	_in_choice_peek              = false
-	_choice_peek_player          = ""
-	_choice_peek_hides_hand      = false
-	_enter_play_peek             = false
-	_handoff_pending              = false
-	_endgame_layer                = null   # freed with the other children above
-	_handoff_layer                = null   # freed with the other children above
-	_handoff_next_player          = ""
-	_handoff_on_confirm           = Callable()
-	_mulligan_queue               = []
-	_mulligan_awaiting_ack        = false
-	_local_player                 = "p1" if _p1_type == "human" \
+	# Every per-game variable back to its declared value in one call — modal
+	# flags and their node lists, peek and handoff state, the window counter… —
+	# instead of a hand-kept list that missed whatever nobody remembered to add.
+	# Among them _draining and the two auto-pass one-shots: _drain_passes is a
+	# COROUTINE (it awaits EventBus.emit_events), a rematch almost always fires
+	# from inside one, and the teardown above frees what that await was waiting
+	# on, so it never resumes to clear them itself — left set, they would park
+	# the new game behind an inert "Priority" button.
+	_reset_game_ui_state()
+	# Object references are not part of that reset: these were freed with the
+	# other children above (the camera is rebuilt by _build_scene).
+	_camera_tween       = null
+	_endgame_layer      = null
+	_handoff_layer      = null
+	_first_player_layer = null
+	_local_player       = "p1" if _p1_type == "human" \
 			else ("p2" if _p2_type == "human" else "p1")
-	_mulligan_current             = _local_player
+	_mulligan_current   = _local_player
 	_set_board_block(false)
-	_in_protect_mode              = false
-	_protect_nodes                = []
-	_in_strike_mode               = false
-	_strike_nodes                 = []
-	_in_ready_mode                = false
-	_ready_nodes                  = []
-	_in_strike_ready_mode         = false
-	_strike_ready_nodes           = []
-	_in_prevention_mode           = false
-	_prevention_armor_ids         = []
-	_prevention_nodes             = []
-	_in_ally_exhaust_mode         = false
-	_ally_exhaust_quest_id        = ""
-	_ally_exhaust_candidates      = []
-	_ally_exhaust_selected        = []
-	_ally_exhaust_count           = 0
-	_ally_exhaust_nodes           = []
-	_in_form_return_mode          = false
-	_form_return_nodes            = []
-	_p1_has_mulliganed            = false
-	_prompt_first_player          = true   # Rematch returns to the who-goes-first screen
-	_first_player_layer           = null   # freed with the other children above
 	_p1_ai = _make_ai(_p1_type, _last_p1_deck_id)
 	_p2_ai = _make_ai(_p2_type, _last_p2_deck_id)
 	_build_scene()

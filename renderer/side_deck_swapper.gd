@@ -70,7 +70,7 @@ var _inspector: DeckUiKit.Inspector
 # callback may open another swapper straight away. `on_variations(vars)` is the
 # host's chance to persist a saved or deleted variation (the swapper never
 # writes to disk). Returns the layer, for a host that must close it early.
-const HOST_LAYER := 28
+const HOST_LAYER := Layers.SIDE_DECK_SWAPPER
 
 static func host(parent: Node, deck: DeckDefinition, db: CardDatabase, who: String,
 		allow_saving: bool, on_variations: Callable, on_locked: Callable,
@@ -217,7 +217,7 @@ func _build_ui() -> void:
 	var back := DeckUiKit.add_button(btns, "Back to menu", func(): cancelled.emit())
 	back.custom_minimum_size = Vector2(160, 42)
 
-	_inspector = DeckUiKit.Inspector.new(_db, _hovered_card_id, 30)
+	_inspector = DeckUiKit.Inspector.new(_db, _hovered_card_id, Layers.SWAPPER_INSPECTOR)
 	add_child(_inspector)
 
 

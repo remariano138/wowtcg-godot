@@ -55,7 +55,7 @@ func _ready() -> void:
 	# Its own CanvasLayer: the inspector is a screen-space reading aid, so it
 	# must not rotate with the board camera.
 	var layer := CanvasLayer.new()
-	layer.layer = 15
+	layer.layer = Layers.INSPECTOR
 	add_child(layer)
 	_inspector = TextureRect.new()
 	_inspector.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED

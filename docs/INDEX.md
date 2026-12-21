@@ -4,7 +4,7 @@ Point d'entrée unique. `CLAUDE.md` (13 Ko) ne contient que les **invariants et
 les workflows** — ce qu'il faut savoir sans qu'on vous le dise. Tout le reste est
 ici et se lit **à la demande**, par sujet ou par recherche de clé.
 
-Dernière vérification : 2026-12-20.
+Dernière vérification : 2026-12-21.
 
 ## Documents
 
@@ -29,6 +29,8 @@ Dernière vérification : 2026-12-20.
 | `docs/rules/card-uniqueness.md` | équipement, pets, Unique, formes, wielding | normatif | en entier |
 | `docs/rules/equipment.md` | équipement, prévention de dégâts, frappe d'arme | normatif | en entier |
 | `docs/rules/win-conditions.md` | conditions de victoire | normatif | en entier |
+| `docs/rules/rule-to-code-coverage.md` | audit règle par règle : 441 statuts (OUI/PARTIEL/NON) + preuve de code | normatif | par numéro de règle |
+| `docs/rules/code-to-rule-index.md` | **généré** — index des numéros cités dans `game_logic/` (code → règle) | généré (`tools/check_rule_refs.py index`) | par fichier ou par recherche |
 | `docs/workflow/decks.md` | système de decks, éditeur, side deck, variations | normatif | en entier |
 | `docs/workflow/backlog.md` | chantiers ouverts | informatif | en entier |
 | `docs/ui/input-and-layout.md` | surlignage, graveyard, mute, attachment spread, layout | normatif | par sous-section |
@@ -56,6 +58,9 @@ code se résout ici.
 | Card uniqueness, Wielding | `docs/rules/card-uniqueness.md` |
 | Equipment, Armor damage prevention, Weapons & striking | `docs/rules/equipment.md` |
 | Win conditions | `docs/rules/win-conditions.md` |
+| Traçabilité code → règles (convention de citation, `make check`) | `CLAUDE.md` |
+| Audit règle→code (441 règles, statut + preuve) | `docs/rules/rule-to-code-coverage.md` |
+| Index code→règle (généré) | `docs/rules/code-to-rule-index.md` |
 | Deck system | `docs/workflow/decks.md` |
 | Highlight color conventions, Graveyard browser, Card muting, Auto-mute, Attachment spread, Display / layout | `docs/ui/input-and-layout.md` |
 | Hotseat / Duel Table | `docs/ui/hotseat.md` |

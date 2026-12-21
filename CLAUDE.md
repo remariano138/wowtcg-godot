@@ -25,6 +25,29 @@ début de ligne et se lisent par **recherche**, jamais en entier :
 | `references/wow_rules.txt` | le rulebook complet | le numéro de règle (`602.3`) |
 | `data/rules_deviations.md` | les écarts volontaires au rulebook | le nom de la carte |
 
+## Traçabilité code → règles (`make check`)
+
+Chaque **numéro de règle cité dans le code moteur** doit exister dans le rulebook
+(`references/wow_rules.md`). Le validateur `tools/check_rule_refs.py` vérifie la
+synchronisation entre le rulebook, l'audit `docs/rules/rule-to-code-coverage.md`
+et les citations dans `game_logic/` :
+
+| Commande | Effet |
+|---|---|
+| `make check` | échoue si un numéro cité n'existe pas, si l'audit désynchronise du rulebook, ou s'il reste des règles implémentées non annotées (strict) |
+| `python3 tools/check_rule_refs.py gaps` | liste les règles implémentées (OUI/PARTIEL) sans aucune citation dans `game_logic/` |
+| `python3 tools/check_rule_refs.py index` | régénère `docs/rules/code-to-rule-index.md` (code → règle) |
+| `python3 tools/check_rule_refs.py annotate` | ré-insère les bannières `# RULEREF` des fichiers moteur (idempotent, commentaires seuls) |
+
+**Convention de citation** : toute mécanique d'`game_logic/` porte un commentaire
+`# rule NNN.Nx` (inline à l'ancrage vérifié) ou entre les marqueurs
+`# RULEREF:…` / `# RULEREF:end` en tête de fichier (attribution fichier par
+fichier via l'audit). Les numéros sont ceux du rulebook WoW TCG — pas ceux d'un
+autre jeu de cartes. Une nouvelle mécanique s'ajoute au `gaps` si elle n'est
+jamais citée ; la fermer, c'est la citer. Les bannières étant générées, toute
+modification des attributions se fait dans `tools/check_rule_refs.py`, puis
+`annotate` régénère.
+
 Détail par sous-système — ouvrir le fichier concerné par la tâche en cours :
 
 | Sujet | Fichier |

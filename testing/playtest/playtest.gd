@@ -530,7 +530,7 @@ func _build_scene() -> void:
 
 	# HUD layer — everything UI goes here so the board camera never rotates it.
 	_hud = CanvasLayer.new()
-	_hud.layer = 10
+	_hud.layer = Layers.HUD
 	add_child(_hud)
 
 	# Board camera. Default = P1 view (identical to a camera-less scene);
@@ -774,7 +774,7 @@ func _build_scene() -> void:
 	_mulligan_panel.position = PROMPT_WINDOW_POS
 	_mulligan_panel.size     = Vector2(PROMPT_BODY_W, 112)
 	_mulligan_panel.visible  = false
-	_mulligan_panel.z_index  = 12
+	_mulligan_panel.z_index  = Layers.HUD_TOOL_WINDOW
 	_hud.add_child(_mulligan_panel)
 
 	var mull_box := VBoxContainer.new()
@@ -932,7 +932,7 @@ func _build_scene() -> void:
 
 func _build_menu() -> void:
 	_menu_layer = CanvasLayer.new()
-	_menu_layer.layer = 20
+	_menu_layer.layer = Layers.MENU
 	add_child(_menu_layer)
 
 	var overlay := ColorRect.new()
@@ -1397,7 +1397,7 @@ func _begin_handoff(next_player: String, reason: String, on_confirm: Callable) -
 	_orient_camera(next_player, true)
 
 	_handoff_layer = CanvasLayer.new()
-	_handoff_layer.layer = 25
+	_handoff_layer.layer = Layers.HANDOFF
 	add_child(_handoff_layer)
 
 	var dim := ColorRect.new()
@@ -2218,8 +2218,8 @@ func _make_tool_window(title: String, body_size: Vector2, at: Vector2,
 	win.position = at
 	win.size     = Vector2(body_size.x, body_size.y + TOOL_WINDOW_TITLE_H + foot)
 	win.visible  = false
-	# Above the bar and the chain panel, below the modal dialogs (dimmer z 19+).
-	win.z_index  = 12
+	# Above the bar and the chain panel, below the modal dialogs (see Layers).
+	win.z_index  = Layers.HUD_TOOL_WINDOW
 	_hud.add_child(win)
 
 	var bar := ColorRect.new()
@@ -2351,7 +2351,8 @@ func _on_window_bar_input(win: Panel, ev: InputEvent) -> void:
 		# Dragged window comes to the front of the others.
 		for other in [_turn_info_window, _controls_window, _chain_window]:
 			if other and is_instance_valid(other):
-				other.z_index = 13 if other == win else 12
+				other.z_index = Layers.HUD_TOOL_WINDOW_FRONT if other == win \
+					else Layers.HUD_TOOL_WINDOW
 	else:
 		_dragging_window = null
 
@@ -2474,7 +2475,7 @@ func _choose_first_player() -> void:
 		return
 
 	_first_player_layer = CanvasLayer.new()
-	_first_player_layer.layer = 25
+	_first_player_layer.layer = Layers.FIRST_PLAYER
 	add_child(_first_player_layer)
 
 	var dim := ColorRect.new()
@@ -6655,11 +6656,11 @@ func _build_repeat_dialog() -> void:
 	_repeat_dialog.visible = false
 	_repeat_dialog.custom_minimum_size = Vector2(380, 210)
 	_repeat_dialog.size = Vector2(380, 210)
-	# Above the chain window (z 12), which sits at the board centre and is
+	# Above the chain window (Layers.HUD_TOOL_WINDOW), which sits at the board centre and is
 	# ALWAYS up when this dialog opens — answering incoming damage means there is
 	# a link on the chain. An opaque panel, like the other choice popups: a
 	# see-through one over a card reads as broken.
-	_repeat_dialog.z_index = 30
+	_repeat_dialog.z_index = Layers.HUD_REPEAT_DIALOG
 	_repeat_dialog.add_theme_stylebox_override("panel",
 		_make_stylebox(Color(0.10, 0.11, 0.16, 0.97)))
 	var vbox := VBoxContainer.new()
@@ -6788,7 +6789,7 @@ func _build_x_dialog() -> void:
 	_x_dialog = Panel.new()
 	_x_dialog.visible = false
 	_x_dialog.custom_minimum_size = Vector2(300, 150)
-	_x_dialog.z_index = 20
+	_x_dialog.z_index = Layers.HUD_X_DIALOG
 	var vbox := VBoxContainer.new()
 	vbox.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 12)
 	_x_dialog.add_child(vbox)
@@ -6928,12 +6929,12 @@ func _build_graveyard_dialog() -> void:
 	_gy_dimmer.color = Color(0, 0, 0, 0.6)
 	_gy_dimmer.size = Vector2(1920, 1080)
 	_gy_dimmer.visible = false
-	_gy_dimmer.z_index = 19
+	_gy_dimmer.z_index = Layers.HUD_BROWSER_DIMMER
 	_hud.add_child(_gy_dimmer)
 
 	_gy_dialog = Panel.new()
 	_gy_dialog.visible = false
-	_gy_dialog.z_index = 20
+	_gy_dialog.z_index = Layers.HUD_BROWSER
 	# The art background is a full-rect child and the panel has rounded corners,
 	# so the panel clips it rather than the art squaring off the frame.
 	_gy_dialog.clip_contents = true
@@ -7518,8 +7519,8 @@ func _show_gy_confirm_popup() -> void:
 		{"text": "Confirm", "callback": Callable(self, "_on_gy_confirm_pressed")},
 		{"text": "Cancel",  "callback": Callable(self, "_dismiss_gy_confirm_popup")},
 	])
-	# The browser's dimmer/panel sit at z 19/20 — the popup must clear both.
-	popup.z_index = 25
+	# Above the browser's dimmer and panel (Layers.HUD_OVER_BROWSER).
+	popup.z_index = Layers.HUD_OVER_BROWSER
 	_gy_confirm_nodes.append(popup)
 
 
@@ -7879,10 +7880,10 @@ func _on_card_clicked_scene(instance_id: String) -> void:
 # callers append just the panel to their existing `_*_nodes` array.
 const CHOICE_POPUP_CENTER := Vector2(960, 470)
 # A choice popup is a PROMPT — it must never be painted over by the draggable
-# tool windows (chain / turn info / controls, z 12, or 13 for the one last
-# dragged). Kept below the graveyard browser's dimmer (19) and every dialog
+# tool windows (chain / turn info / controls, or the front one for the last
+# dragged). Kept below the graveyard browser's dimmer and every dialog
 # above it, which are choice UI in their own right and never co-exist with one.
-const CHOICE_POPUP_Z := 15
+const CHOICE_POPUP_Z := Layers.HUD_CHOICE_POPUP
 # Wash applied to a choice popup's art background. Dimmer than the browser's:
 # these panels are small and the text sits directly over the art, with no card
 # grid between the two.
@@ -9220,8 +9221,8 @@ func _end_playing_stage() -> void:
 	_show_endgame_overlay()
 
 
-# The desaturate-and-dim pass over the finished board. Layer 14: above the HUD
-# (10) so the pass bar and the log grey out too, below the handoff layer (25)
+# The desaturate-and-dim pass over the finished board. Layers.ENDGAME: above the HUD
+# so the pass bar and the log grey out too, below the handoff layer
 # and outside the dialog, which is a Window and draws above every CanvasLayer.
 const ENDGAME_FADE_SECONDS := 0.9
 const ENDGAME_DIM          := 0.4    # how far toward black the board settles
@@ -9231,7 +9232,7 @@ func _show_endgame_overlay() -> void:
 	if _endgame_layer != null and is_instance_valid(_endgame_layer):
 		return
 	_endgame_layer = CanvasLayer.new()
-	_endgame_layer.layer = 14
+	_endgame_layer.layer = Layers.ENDGAME
 	add_child(_endgame_layer)
 	var shader := Shader.new()
 	shader.code = """
@@ -10316,7 +10317,7 @@ func _on_inert_play_confirm_requested(card_id: String, message: String) -> void:
 		{"text": "Confirm", "callback": Callable(self, "_on_inert_warn_confirm")},
 		{"text": "Cancel",  "callback": Callable(self, "_on_inert_warn_cancel")},
 	], true)
-	popup.z_index = 25
+	popup.z_index = Layers.HUD_OVER_BROWSER
 	_inert_warn_nodes.append(popup)
 
 
@@ -10353,7 +10354,7 @@ func _on_timing_warning_requested(_source_id: String, text: String) -> void:
 		{"text": "Use it anyway", "callback": Callable(self, "_on_timing_warn_confirm")},
 		{"text": "Cancel",        "callback": Callable(self, "_on_timing_warn_cancel")},
 	])
-	popup.z_index = 25
+	popup.z_index = Layers.HUD_OVER_BROWSER
 	_timing_warn_nodes.append(popup)
 
 

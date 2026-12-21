@@ -21,6 +21,7 @@ func _ready() -> void:
 	_test_choice_modes_table(pt)
 	_test_open_and_answer_choice(pt)
 	_test_tool_window_resize(pt)
+	_test_layer_ladder(pt)
 
 	pt.queue_free()
 	print("\n=== Results: %d passed  %d failed ===" % [_pass, _fail])
@@ -154,3 +155,21 @@ func _test_tool_window_resize(pt: Node) -> void:
 	ok(close_btn.position == Vector2(320, pt.TOOL_WINDOW_TITLE_H + 186),
 		"Close button follows the body, whatever its caption")
 	win.queue_free()
+
+func _test_layer_ladder(pt: Node) -> void:
+	print("-- Layers: the order the overlays rely on")
+	ok(Layers.HUD < Layers.ENDGAME and Layers.ENDGAME < Layers.INSPECTOR
+		and Layers.INSPECTOR < Layers.MENU and Layers.MENU < Layers.HANDOFF
+		and Layers.HANDOFF < Layers.SIDE_DECK_SWAPPER
+		and Layers.SIDE_DECK_SWAPPER < Layers.SWAPPER_INSPECTOR,
+		"screens: HUD < endgame < inspector < menu < handoff < swapper < its inspector")
+	ok(Layers.HUD_TOOL_WINDOW < Layers.HUD_TOOL_WINDOW_FRONT
+		and Layers.HUD_TOOL_WINDOW_FRONT < Layers.HUD_CHOICE_POPUP
+		and Layers.HUD_CHOICE_POPUP < Layers.HUD_BROWSER_DIMMER
+		and Layers.HUD_BROWSER_DIMMER < Layers.HUD_BROWSER
+		and Layers.HUD_BROWSER < Layers.HUD_OVER_BROWSER
+		and Layers.HUD_OVER_BROWSER < Layers.HUD_REPEAT_DIALOG,
+		"HUD: windows < choice popup < browser dimmer < browser < popups over it < repeat dialog")
+	ok(pt._hud.layer == Layers.HUD and pt._menu_layer.layer == Layers.MENU,
+		"the scene builds its layers from the constants")
+	ok(SideDeckSwapper.HOST_LAYER == Layers.SIDE_DECK_SWAPPER, "the swapper hosts on its rung")

@@ -214,7 +214,7 @@ func _build_ui() -> void:
 	_errors_lbl.bbcode_enabled = true
 	root.add_child(_errors_lbl)
 
-	_inspector = DeckUiKit.Inspector.new(_db, _hovered_card_id, 15)
+	_inspector = DeckUiKit.Inspector.new(_db, _hovered_card_id, Layers.INSPECTOR)
 	add_child(_inspector)
 
 

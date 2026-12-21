@@ -1888,7 +1888,7 @@ func _build_combat_window() -> void:
 			_combat_def_art = tr
 
 	# The prompt lives in the title bar, not the body — see _combat_prompt_lbl.
-	var bar := _combat_window.get_node_or_null("TitleBar") as ColorRect
+	var bar := _combat_window.get_meta(WIN_TITLE_BAR) as ColorRect
 	# y 0 + full bar height + centred: anything else leaves the caption sitting
 	# a few pixels below the "Combat" baseline instead of on the same line.
 	_combat_prompt_lbl = _add_label("", Vector2(82, 0), 14,
@@ -2223,7 +2223,7 @@ func _make_tool_window(title: String, body_size: Vector2, at: Vector2,
 	_hud.add_child(win)
 
 	var bar := ColorRect.new()
-	bar.name  = "TitleBar"   # _resize_tool_window looks it up by name
+	win.set_meta(WIN_TITLE_BAR, bar)   # _resize_tool_window stretches it
 	bar.color = Color(0.18, 0.22, 0.28)
 	bar.size  = Vector2(body_size.x, TOOL_WINDOW_TITLE_H)
 	bar.gui_input.connect(func(ev: InputEvent) -> void: _on_window_bar_input(win, ev))
@@ -2244,6 +2244,7 @@ func _make_tool_window(title: String, body_size: Vector2, at: Vector2,
 		x_btn.size     = Vector2(24, 24)
 		x_btn.pressed.connect(func() -> void: _set_window_open(win, false))
 		bar.add_child(x_btn)
+		win.set_meta(WIN_X_BTN, x_btn)
 
 	var body := Control.new()
 	body.position = Vector2(0, TOOL_WINDOW_TITLE_H)
@@ -2259,20 +2260,37 @@ func _make_tool_window(title: String, body_size: Vector2, at: Vector2,
 		close_btn.size     = Vector2(90, 30)
 		close_btn.pressed.connect(func() -> void: _set_window_open(win, false))
 		win.add_child(close_btn)
+		win.set_meta(WIN_CLOSE_BTN, close_btn)
 
 	return body
 
 
+# The parts of a tool window that are placed by hand and must follow a resize,
+# kept on the window itself (metadata) when _make_tool_window builds them —
+# never found again by node name or by button caption.
+const WIN_TITLE_BAR := &"title_bar"
+const WIN_X_BTN     := &"x_btn"
+const WIN_CLOSE_BTN := &"close_btn"
+
+
 # Re-size a window whose body changes shape at runtime (the chain grows a slot
-# per link). The title bar is a plain child sized at build time, so it has to be
-# stretched to match or it leaves a gap on a widened window.
+# per link, the prompt grows a line per wrap). The title bar, its ✕ and the
+# Close button are plain children placed at build time, so they are stretched
+# and moved here to match — every window, not just the one that needed it.
 func _resize_tool_window(win: Panel, body_size: Vector2, foot: float) -> void:
 	if not win:
 		return
 	win.size = Vector2(body_size.x, body_size.y + TOOL_WINDOW_TITLE_H + foot)
-	var bar := win.get_node_or_null("TitleBar") as ColorRect
+	var bar := win.get_meta(WIN_TITLE_BAR, null) as ColorRect
 	if bar:
 		bar.size.x = body_size.x
+	var x_btn := win.get_meta(WIN_X_BTN, null) as Button
+	if x_btn:
+		x_btn.position.x = body_size.x - 28
+	var close_btn := win.get_meta(WIN_CLOSE_BTN, null) as Button
+	if close_btn:
+		close_btn.position = Vector2(body_size.x - 100,
+			TOOL_WINDOW_TITLE_H + body_size.y + 6)
 
 
 func _set_window_open(win: Panel, open: bool) -> void:
@@ -10166,11 +10184,7 @@ func _resize_prompt_window(lines: int) -> void:
 	if _prompt_body:
 		_prompt_body.size = Vector2(PROMPT_BODY_W, body_h)
 	_resize_tool_window(_turn_info_window, Vector2(PROMPT_BODY_W, body_h),
-		TOOL_WINDOW_FOOT_H)
-	for child in _turn_info_window.get_children():
-		if child is Button and (child as Button).text == "Close":
-			(child as Button).position = Vector2(PROMPT_BODY_W - 100,
-				TOOL_WINDOW_TITLE_H + body_h + 6)
+		TOOL_WINDOW_FOOT_H)   # moves the Close button too
 
 
 # ── The Shatterer (azeroth_334) ───────────────────────────────────────────────

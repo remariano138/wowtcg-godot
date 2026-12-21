@@ -20,6 +20,7 @@ func _ready() -> void:
 	_test_gy_mode_flags(pt)
 	_test_choice_modes_table(pt)
 	_test_open_and_answer_choice(pt)
+	_test_tool_window_resize(pt)
 
 	pt.queue_free()
 	print("\n=== Results: %d passed  %d failed ===" % [_pass, _fail])
@@ -136,3 +137,20 @@ func _test_open_and_answer_choice(pt: Node) -> void:
 		return [], pt.ChoiceTail.COMBAT_WINDOW)
 	ok(pt._in_upkeep_mode and pt._upkeep_nodes.size() == 1, "answer: a choice opened by the answer survives")
 	pt._close_choice("upkeep")
+
+
+func _test_tool_window_resize(pt: Node) -> void:
+	print("-- _resize_tool_window moves its parts by reference, not by name or caption")
+	var body: Control = pt._make_tool_window("Test", Vector2(300, 100), Vector2.ZERO)
+	var win := body.get_parent() as Panel
+	var close_btn := win.get_meta(pt.WIN_CLOSE_BTN) as Button
+	close_btn.text = "Fermer"   # a translated caption must not matter any more
+	win.get_meta(pt.WIN_TITLE_BAR).name = "Renamed"   # nor a renamed node
+	pt._resize_tool_window(win, Vector2(420, 180), pt.TOOL_WINDOW_FOOT_H)
+	ok(is_equal_approx((win.get_meta(pt.WIN_TITLE_BAR) as ColorRect).size.x, 420.0),
+		"title bar stretched to the new width")
+	ok(is_equal_approx((win.get_meta(pt.WIN_X_BTN) as Button).position.x, 420.0 - 28.0),
+		"title-bar close cross follows the width")
+	ok(close_btn.position == Vector2(320, pt.TOOL_WINDOW_TITLE_H + 186),
+		"Close button follows the body, whatever its caption")
+	win.queue_free()

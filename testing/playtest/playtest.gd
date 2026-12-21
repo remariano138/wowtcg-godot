@@ -8251,11 +8251,80 @@ func _handle_strike_point(payload: Dictionary) -> void:
 		_show_strike_inline(weapon_ids, side)
 
 
-func _show_strike_inline(weapon_ids: Array, side: String) -> void:
-	_in_strike_mode    = true
-	_strike_weapon_ids = weapon_ids
+# ── Mandatory choice popups (issue #5) ────────────────────────────────────────
+# Every inline engine choice (pay or decline, pick a weapon, order triggers…)
+# is the same three steps: OPEN a popup that freezes the game, COLLECT a button
+# click, ANSWER the engine. Each mode keeps its own `_in_X_mode` flag (the
+# brakes _drain_passes / _schedule_next_turn read) and `_X_nodes` list; this
+# table names them so the helpers below can drive any of them.
+const CHOICE_MODES := {
+	"strike":        ["_in_strike_mode",        "_strike_nodes"],
+	"prevention":    ["_in_prevention_mode",    "_prevention_nodes"],
+	"ready":         ["_in_ready_mode",         "_ready_nodes"],
+	"strike_ready":  ["_in_strike_ready_mode",  "_strike_ready_nodes"],
+	"whelp_bounce":  ["_in_whelp_bounce_mode",  "_whelp_bounce_nodes"],
+	"feral_rage":    ["_in_feral_rage_mode",    "_feral_rage_nodes"],
+	"upkeep":        ["_in_upkeep_mode",        "_upkeep_nodes"],
+	"gy_return":     ["_in_gy_return_mode",     "_gy_return_nodes"],
+	"trigger_order": ["_in_trigger_order_mode", "_trigger_order_nodes"],
+	"ready_choice":  ["_in_ready_choice_mode",  "_ready_choice_nodes"],
+	"form_return":   ["_in_form_return_mode",   "_form_return_nodes"],
+	"track_look":    ["_in_track_look_mode",    "_track_look_nodes"],
+	"weapon_break":  ["_in_weapon_break_mode",  "_weapon_break_nodes"],
+}
+
+# What happens once the engine has the answer.
+#   RESUME        — restart the priority loop (_schedule_next_turn, _drain_passes).
+#   COMBAT_WINDOW — nothing: the answer opens a held combat window whose own
+#                   handler drains inside emit_events; draining again would
+#                   re-read that window as "already seen" and auto-pass it.
+enum ChoiceTail { RESUME, COMBAT_WINDOW }
+
+
+# OPEN: freeze the game and show the popup. `clickable_ids` are board cards
+# that stay clickable as a shortcut for their button.
+func _open_choice(mode: String, header_text: String, color: Color, buttons: Array,
+		clickable_ids: Array = [], texture: Texture2D = null) -> void:
+	set(CHOICE_MODES[mode][0], true)
 	_ai_timer.stop()   # no AI actions while the human is deciding
 	_cancel_btn.visible = false
+	(get(CHOICE_MODES[mode][1]) as Array).append(_build_choice_popup(
+		header_text, color, buttons, true, clickable_ids, texture))
+
+
+# Remove a mode's popup nodes, leaving its flag and the board block alone.
+func _free_choice_nodes(mode: String) -> void:
+	var nodes: Array = get(CHOICE_MODES[mode][1])
+	for n in nodes:
+		if is_instance_valid(n):
+			n.queue_free()
+	nodes.clear()
+
+
+# Tear the popup down. Must run BEFORE the engine answer is emitted: that answer
+# may open the next choice (a second upkeep, the Shatterer's pick after its
+# payment…), and cleaning up after it would close the new popup instead.
+func _close_choice(mode: String) -> void:
+	set(CHOICE_MODES[mode][0], false)
+	_free_choice_nodes(mode)
+	_set_board_block(false)   # release the modal board-block (see _build_choice_popup)
+	_router.refresh_highlights()
+
+
+# ANSWER: close, hand the engine the answer (`resolve` returns its events),
+# then restart the game as `tail` says.
+func _answer_choice(mode: String, resolve: Callable,
+		tail: ChoiceTail = ChoiceTail.RESUME) -> void:
+	_close_choice(mode)
+	EventBus.emit_events(resolve.call())
+	_refresh_ui()
+	if tail == ChoiceTail.RESUME:
+		_schedule_next_turn()
+		_drain_passes()
+
+
+func _show_strike_inline(weapon_ids: Array, side: String) -> void:
+	_strike_weapon_ids = weapon_ids
 
 	var header_text := "Strike with a weapon? (%s)" % \
 		("attacking" if side == "attack" else "defending")
@@ -8280,8 +8349,7 @@ func _show_strike_inline(weapon_ids: Array, side: String) -> void:
 	})
 
 	# Modal except the weapons themselves — clicking one is the same as its button.
-	_strike_nodes.append(_build_choice_popup(
-		header_text, Color(0.9, 0.5, 0.2), buttons, true, weapon_ids))
+	_open_choice("strike", header_text, Color(0.9, 0.5, 0.2), buttons, weapon_ids)
 
 	# Highlight the strikeable weapons (deferred, same reason as protect outlines).
 	var captured_ids: Array = weapon_ids.duplicate()
@@ -8295,22 +8363,13 @@ func _apply_strike_highlights(weapon_ids: Array) -> void:
 
 
 func _resolve_strike(weapon_id: String) -> void:
-	_in_strike_mode    = false
 	_strike_weapon_ids = []
-	_set_board_block(false)   # release the modal board-block (see _build_choice_popup)
-	for n in _strike_nodes:
-		if is_instance_valid(n):
-			n.queue_free()
-	_strike_nodes.clear()
-	_router.refresh_highlights()
-
-	var events := StackResolver.choose_strike(_state, weapon_id, _db)
-	EventBus.emit_events(events)
-	_refresh_ui()
-	# NOTE: no _drain_passes() here — same reasoning as _resolve_protection.
-	# choose_strike opens the held window (attack_window_opened / defend_window_opened),
-	# whose handler drains synchronously inside emit_events above. A second drain
-	# would re-read the just-held window as "already seen" and Layer-2 auto-pass it.
+	# COMBAT_WINDOW — same reasoning as _resolve_protection: choose_strike opens
+	# the held window (attack_window_opened / defend_window_opened), whose handler
+	# drains synchronously inside emit_events.
+	_answer_choice("strike",
+		func() -> Array: return StackResolver.choose_strike(_state, weapon_id, _db),
+		ChoiceTail.COMBAT_WINDOW)
 
 
 # ── Quest "exhaust N allies" cost picker (The Love Potion) ────────────────────
@@ -8447,12 +8506,9 @@ func _handle_prevention(payload: Dictionary) -> void:
 
 func _show_prevention_inline(payload: Dictionary) -> void:
 	# A previous popup may still be up when the point re-opens (second armor).
-	_clear_prevention_nodes()
-	_in_prevention_mode   = true
+	_free_choice_nodes("prevention")
 	_prevention_armor_ids = StackResolver.get_ready_def_armor(
 		_state, payload.get("player", ""), _db)
-	_ai_timer.stop()   # no AI actions while the human is deciding
-	_cancel_btn.visible = false
 
 	var amount: int = payload.get("amount", 0)
 	var src_card := _state.get_card(payload.get("source", ""))
@@ -8482,8 +8538,8 @@ func _show_prevention_inline(payload: Dictionary) -> void:
 	})
 
 	# Modal except the armors themselves — clicking one is the same as its button.
-	_prevention_nodes.append(_build_choice_popup(
-		header_text, Color(0.55, 0.75, 1.0), buttons, true, _prevention_armor_ids))
+	_open_choice("prevention", header_text, Color(0.55, 0.75, 1.0), buttons,
+		_prevention_armor_ids)
 
 	# Highlight the exhaustable armors (deferred, same reason as protect outlines).
 	var captured_ids: Array = _prevention_armor_ids.duplicate()
@@ -8496,21 +8552,13 @@ func _apply_prevention_highlights(armor_ids: Array) -> void:
 	_renderer.highlight_cards(armor_ids)
 
 
-func _clear_prevention_nodes() -> void:
-	for n in _prevention_nodes:
-		if is_instance_valid(n):
-			n.queue_free()
-	_prevention_nodes.clear()
-
-
+# The one mandatory choice that does not fit _answer_choice: the point can
+# RE-OPEN inside its own answer (a second armor, the other hero's packet), and
+# then the game must not resume at all. Same OPEN / close-before-emit steps,
+# its own ending.
 func _resolve_prevention(armor_id: String) -> void:
-	_in_prevention_mode   = false
 	_prevention_armor_ids = []
-	_clear_prevention_nodes()
-	# Released here, not in _clear_prevention_nodes — that also runs when the point
-	# re-opens for a second armor, which immediately re-blocks with the new list.
-	_set_board_block(false)   # release the modal board-block (see _build_choice_popup)
-	_router.refresh_highlights()
+	_close_choice("prevention")
 
 	var events := StackResolver.choose_prevention(_state, armor_id, _db)
 	EventBus.emit_events(events)
@@ -8541,10 +8589,6 @@ func _handle_ready_point(payload: Dictionary) -> void:
 
 
 func _show_ready_inline(payload: Dictionary) -> void:
-	_in_ready_mode = true
-	_ai_timer.stop()   # no AI actions while the human is deciding
-	_cancel_btn.visible = false
-
 	var card_id: String = payload.get("card_id", "")
 	var cost: int       = payload.get("cost", 0)
 	var card := _state.get_card(card_id)
@@ -8567,24 +8611,14 @@ func _show_ready_inline(payload: Dictionary) -> void:
 	]
 
 	# Yes/no choice — nothing on the board is an option, so block all of it.
-	_ready_nodes.append(_build_choice_popup(header_text, Color(0.5, 0.8, 0.9), buttons, true))
+	_open_choice("ready", header_text, Color(0.5, 0.8, 0.9), buttons)
 
 
 func _resolve_ready(pay: bool) -> void:
-	_in_ready_mode = false
-	_set_board_block(false)   # release the modal board-block (see _build_choice_popup)
-	for n in _ready_nodes:
-		if is_instance_valid(n):
-			n.queue_free()
-	_ready_nodes.clear()
-	_router.refresh_highlights()
-
-	var events := StackResolver.choose_ready_on_attack(_state, pay, _db)
-	EventBus.emit_events(events)
-	_refresh_ui()
-	# NOTE: no _drain_passes() here — same reasoning as _resolve_strike.
-	# choose_ready_on_attack opens the held attack window, whose handler drains
-	# synchronously inside emit_events above.
+	# COMBAT_WINDOW: choose_ready_on_attack opens the held attack window.
+	_answer_choice("ready",
+		func() -> Array: return StackResolver.choose_ready_on_attack(_state, pay, _db),
+		ChoiceTail.COMBAT_WINDOW)
 
 
 # ── Ready-on-strike point (Windfury Weapon) ───────────────────────────────────
@@ -8605,10 +8639,6 @@ func _handle_strike_ready_point(payload: Dictionary) -> void:
 
 
 func _show_strike_ready_inline(payload: Dictionary) -> void:
-	_in_strike_ready_mode = true
-	_ai_timer.stop()
-	_cancel_btn.visible = false
-
 	var weapon_id: String = payload.get("weapon_id", "")
 	var cost: int         = payload.get("cost", 0)
 	var card := _state.get_card(weapon_id)
@@ -8631,24 +8661,14 @@ func _show_strike_ready_inline(payload: Dictionary) -> void:
 	]
 
 	# Yes/no choice — nothing on the board is an option, so block all of it.
-	_strike_ready_nodes.append(_build_choice_popup(
-		header_text, Color(0.5, 0.8, 0.9), buttons, true))
+	_open_choice("strike_ready", header_text, Color(0.5, 0.8, 0.9), buttons)
 
 
 func _resolve_strike_ready(pay: bool) -> void:
-	_in_strike_ready_mode = false
-	_set_board_block(false)   # release the modal board-block (see _build_choice_popup)
-	for n in _strike_ready_nodes:
-		if is_instance_valid(n):
-			n.queue_free()
-	_strike_ready_nodes.clear()
-	_router.refresh_highlights()
-
-	var events := StackResolver.choose_ready_on_strike(_state, pay, _db)
-	EventBus.emit_events(events)
-	_refresh_ui()
-	# NOTE: no _drain_passes() here — choose_ready_on_strike opens the held combat
-	# window, whose handler drains synchronously inside emit_events above.
+	# COMBAT_WINDOW: choose_ready_on_strike opens the held combat window.
+	_answer_choice("strike_ready",
+		func() -> Array: return StackResolver.choose_ready_on_strike(_state, pay, _db),
+		ChoiceTail.COMBAT_WINDOW)
 
 
 # ── Green Whelp Armor bounce point ─────────────────────────────────────────────
@@ -8671,10 +8691,6 @@ func _handle_whelp_bounce(payload: Dictionary) -> void:
 
 
 func _show_whelp_bounce_inline(payload: Dictionary) -> void:
-	_in_whelp_bounce_mode = true
-	_ai_timer.stop()   # no AI actions while the human is deciding
-	_cancel_btn.visible = false
-
 	var ally_id: String = payload.get("ally_id", "")
 	var cost: int       = payload.get("cost", 0)
 	var card := _state.get_card(ally_id)
@@ -8698,7 +8714,7 @@ func _show_whelp_bounce_inline(payload: Dictionary) -> void:
 		},
 	]
 
-	_whelp_bounce_nodes.append(_build_choice_popup(header_text, Color(0.5, 0.9, 0.6), buttons, true))
+	_open_choice("whelp_bounce", header_text, Color(0.5, 0.9, 0.6), buttons)
 
 
 # ── Feral Rage draw point ──────────────────────────────────────────────────────
@@ -8722,10 +8738,6 @@ func _handle_feral_rage(payload: Dictionary) -> void:
 
 
 func _show_feral_rage_inline(payload: Dictionary) -> void:
-	_in_feral_rage_mode = true
-	_ai_timer.stop()   # no AI actions while the human is deciding
-	_cancel_btn.visible = false
-
 	var cost: int   = payload.get("cost", 0)
 	var who: String = payload.get("player", "")
 	var prefix := "%s: " % who.to_upper() if _hotseat and who != "" else ""
@@ -8741,7 +8753,7 @@ func _show_feral_rage_inline(payload: Dictionary) -> void:
 		},
 	]
 
-	_feral_rage_nodes.append(_build_choice_popup(header_text, Color(0.5, 0.9, 0.6), buttons, true))
+	_open_choice("feral_rage", header_text, Color(0.5, 0.9, 0.6), buttons)
 
 
 # ── Upkeep (Rain of Fire) ─────────────────────────────────────────────────────
@@ -8768,10 +8780,6 @@ func _handle_upkeep(payload: Dictionary) -> void:
 
 
 func _show_upkeep_inline(payload: Dictionary) -> void:
-	_in_upkeep_mode = true
-	_ai_timer.stop()   # no AI actions while the human is deciding
-	_cancel_btn.visible = false
-
 	var cost: int    = payload.get("cost", 0)
 	var who: String  = payload.get("player", "")
 	var card_id: String = payload.get("card_id", "")
@@ -8820,23 +8828,12 @@ func _show_upkeep_inline(payload: Dictionary) -> void:
 		},
 	]
 
-	_upkeep_nodes.append(_build_choice_popup(header_text, Color(0.95, 0.6, 0.35), buttons, true))
+	_open_choice("upkeep", header_text, Color(0.95, 0.6, 0.35), buttons)
 
 
 func _resolve_upkeep(pay: bool) -> void:
-	_in_upkeep_mode = false
-	for n in _upkeep_nodes:
-		if is_instance_valid(n):
-			n.queue_free()
-	_upkeep_nodes.clear()
-	_set_board_block(false)   # release the modal board-block (see _build_choice_popup)
-	_router.refresh_highlights()
-
-	var events := StackResolver.choose_upkeep(_state, pay, _db)
-	EventBus.emit_events(events)
-	_refresh_ui()
-	_schedule_next_turn()
-	_drain_passes()
+	_answer_choice("upkeep",
+		func() -> Array: return StackResolver.choose_upkeep(_state, pay, _db))
 
 
 # ── Wisp's graveyard return (703.3a / 709.2b) ────────────────────────────────
@@ -8862,10 +8859,6 @@ func _handle_gy_return(payload: Dictionary) -> void:
 
 
 func _show_gy_return_inline(payload: Dictionary) -> void:
-	_in_gy_return_mode = true
-	_ai_timer.stop()   # no AI actions while the human is deciding
-	_cancel_btn.visible = false
-
 	var cost: int    = payload.get("cost", 0)
 	var who: String  = payload.get("player", "")
 	var card_id: String = payload.get("card_id", "")
@@ -8894,24 +8887,12 @@ func _show_gy_return_inline(payload: Dictionary) -> void:
 			"callback": func() -> void: _resolve_gy_return(false),
 		},
 	]
-	_gy_return_nodes.append(_build_choice_popup(
-		header, Color(0.55, 0.85, 0.95), buttons, true))
+	_open_choice("gy_return", header, Color(0.55, 0.85, 0.95), buttons)
 
 
 func _resolve_gy_return(pay: bool) -> void:
-	_in_gy_return_mode = false
-	for n in _gy_return_nodes:
-		if is_instance_valid(n):
-			n.queue_free()
-	_gy_return_nodes.clear()
-	_set_board_block(false)
-	_router.refresh_highlights()
-
-	var events := StackResolver.choose_gy_return(_state, pay, _db)
-	EventBus.emit_events(events)
-	_refresh_ui()
-	_schedule_next_turn()
-	_drain_passes()
+	_answer_choice("gy_return",
+		func() -> Array: return StackResolver.choose_gy_return(_state, pay, _db))
 
 
 # ── 708.1a trigger ordering ──────────────────────────────────────────────────
@@ -8942,10 +8923,6 @@ func _handle_trigger_order(payload: Dictionary) -> void:
 
 
 func _show_trigger_order_inline(payload: Dictionary) -> void:
-	_in_trigger_order_mode = true
-	_ai_timer.stop()
-	_cancel_btn.visible = false
-
 	var who: String = payload.get("player", "")
 	var ids: Array  = payload.get("card_ids", [])
 	var prefix := "%s: " % who.to_upper() if _hotseat and who != "" else ""
@@ -8958,25 +8935,13 @@ func _show_trigger_order_inline(payload: Dictionary) -> void:
 			"text": nm,
 			"callback": func() -> void: _resolve_trigger_order(String(cid)),
 		})
-	_trigger_order_nodes.append(_build_choice_popup(
-		"%sWhich trigger goes on the chain next? (it will resolve LAST)" % prefix,
-		Color(0.8, 0.75, 0.95), buttons, true))
+	_open_choice("trigger_order", "%sWhich trigger goes on the chain next? (it will resolve LAST)" % prefix,
+		Color(0.8, 0.75, 0.95), buttons)
 
 
 func _resolve_trigger_order(card_id: String) -> void:
-	_in_trigger_order_mode = false
-	for n in _trigger_order_nodes:
-		if is_instance_valid(n):
-			n.queue_free()
-	_trigger_order_nodes.clear()
-	_set_board_block(false)
-	_router.refresh_highlights()
-
-	var events := StackResolver.choose_trigger_order(_state, card_id, _db)
-	EventBus.emit_events(events)
-	_refresh_ui()
-	_schedule_next_turn()
-	_drain_passes()
+	_answer_choice("trigger_order",
+		func() -> Array: return StackResolver.choose_trigger_order(_state, card_id, _db))
 
 
 # ── Helwen's optional ready (501.1a) ──────────────────────────────────────────
@@ -9003,10 +8968,6 @@ func _handle_ready_choice(payload: Dictionary) -> void:
 
 
 func _show_ready_choice_inline(payload: Dictionary) -> void:
-	_in_ready_choice_mode = true
-	_ai_timer.stop()   # no AI actions while the human is deciding
-	_cancel_btn.visible = false
-
 	var card_id: String = payload.get("card", "")
 	var card := _state.get_card(card_id)
 	var card_name := "it"
@@ -9031,24 +8992,12 @@ func _show_ready_choice_inline(payload: Dictionary) -> void:
 			"callback": func() -> void: _resolve_ready_choice(true),
 		},
 	]
-	_ready_choice_nodes.append(
-		_build_choice_popup(header_text, Color(0.5, 0.9, 0.6), buttons, true))
+	_open_choice("ready_choice", header_text, Color(0.5, 0.9, 0.6), buttons)
 
 
 func _resolve_ready_choice(do_ready: bool) -> void:
-	_in_ready_choice_mode = false
-	for n in _ready_choice_nodes:
-		if is_instance_valid(n):
-			n.queue_free()
-	_ready_choice_nodes.clear()
-	_set_board_block(false)   # release the modal board-block (see _build_choice_popup)
-	_router.refresh_highlights()
-
-	var events := StackResolver.choose_stay_exhausted(_state, do_ready, _db)
-	EventBus.emit_events(events)
-	_refresh_ui()
-	_schedule_next_turn()
-	_drain_passes()
+	_answer_choice("ready_choice",
+		func() -> Array: return StackResolver.choose_stay_exhausted(_state, do_ready, _db))
 
 
 # Form pay-return choice (Bear/Cat Form death trigger). Board-public like the
@@ -9069,10 +9018,6 @@ func _handle_form_return(payload: Dictionary) -> void:
 
 
 func _show_form_return_inline(payload: Dictionary) -> void:
-	_in_form_return_mode = true
-	_ai_timer.stop()
-	_cancel_btn.visible = false
-
 	var card_id: String = payload.get("card_id", "")
 	var cost: int       = payload.get("cost", 0)
 	var card := _state.get_card(card_id)
@@ -9095,23 +9040,12 @@ func _show_form_return_inline(payload: Dictionary) -> void:
 			"callback": func() -> void: _resolve_form_return(false),
 		},
 	]
-	_form_return_nodes.append(_build_choice_popup(header_text, Color(0.7, 0.55, 0.35), buttons, true))
+	_open_choice("form_return", header_text, Color(0.7, 0.55, 0.35), buttons)
 
 
 func _resolve_form_return(pay: bool) -> void:
-	_in_form_return_mode = false
-	for n in _form_return_nodes:
-		if is_instance_valid(n):
-			n.queue_free()
-	_form_return_nodes.clear()
-	_set_board_block(false)   # release the modal board-block (see _build_choice_popup)
-	_router.refresh_highlights()
-
-	var events := StackResolver.choose_form_return(_state, pay, _db)
-	EventBus.emit_events(events)
-	_refresh_ui()
-	_schedule_next_turn()
-	_drain_passes()
+	_answer_choice("form_return",
+		func() -> Array: return StackResolver.choose_form_return(_state, pay, _db))
 
 
 # Track Humanoids' look. Unlike the whelp bounce this choice is made on PRIVATE
@@ -9136,10 +9070,6 @@ func _handle_track_look(payload: Dictionary) -> void:
 
 
 func _show_track_look_inline(payload: Dictionary) -> void:
-	_in_track_look_mode = true
-	_ai_timer.stop()   # no AI actions while the human is deciding
-	_cancel_btn.visible = false
-
 	var card_id: String = payload.get("card", "")
 	var card := _state.get_card(card_id)
 	var card_name := "the top card"
@@ -9190,58 +9120,24 @@ func _show_track_look_inline(payload: Dictionary) -> void:
 		})
 	elif dest == "hand":
 		header_text += " Not an ability card — nothing to take."
-	_track_look_nodes.append(_build_choice_popup(
-			header_text, Color(0.6, 0.8, 0.45), buttons, true, [], card_tex))
+	_open_choice("track_look", header_text, Color(0.6, 0.8, 0.45), buttons, [], card_tex)
 
 
 func _resolve_track_look(to_bottom: bool) -> void:
-	_in_track_look_mode = false
-	for n in _track_look_nodes:
-		if is_instance_valid(n):
-			n.queue_free()
-	_track_look_nodes.clear()
-	_set_board_block(false)   # release the modal board-block (see _build_choice_popup)
-	_router.refresh_highlights()
-
-	var events := StackResolver.choose_track_placement(_state, to_bottom, _db)
-	EventBus.emit_events(events)
-	_refresh_ui()
-	_schedule_next_turn()
-	_drain_passes()
+	_answer_choice("track_look",
+		func() -> Array: return StackResolver.choose_track_placement(_state, to_bottom, _db))
 
 
 func _resolve_whelp_bounce(pay: bool) -> void:
-	_in_whelp_bounce_mode = false
-	for n in _whelp_bounce_nodes:
-		if is_instance_valid(n):
-			n.queue_free()
-	_whelp_bounce_nodes.clear()
-	_set_board_block(false)   # release the modal board-block (see _build_choice_popup)
-	_router.refresh_highlights()
-
-	var events := StackResolver.choose_whelp_bounce(_state, pay, _db)
-	EventBus.emit_events(events)
-	_refresh_ui()
 	# Combat already concluded; nothing reopens a window. Resume the normal flow.
-	_schedule_next_turn()
-	_drain_passes()
+	_answer_choice("whelp_bounce",
+		func() -> Array: return StackResolver.choose_whelp_bounce(_state, pay, _db))
 
 
 func _resolve_feral_rage(pay: bool) -> void:
-	_in_feral_rage_mode = false
-	for n in _feral_rage_nodes:
-		if is_instance_valid(n):
-			n.queue_free()
-	_feral_rage_nodes.clear()
-	_set_board_block(false)   # release the modal board-block (see _build_choice_popup)
-	_router.refresh_highlights()
-
-	var events := StackResolver.choose_feral_rage(_state, pay, _db)
-	EventBus.emit_events(events)
-	_refresh_ui()
 	# Combat already concluded; nothing reopens a window. Resume the normal flow.
-	_schedule_next_turn()
-	_drain_passes()
+	_answer_choice("feral_rage",
+		func() -> Array: return StackResolver.choose_feral_rage(_state, pay, _db))
 
 
 # ── Game over ──────────────────────────────────────────────────────────────────
@@ -9285,34 +9181,18 @@ func _end_playing_stage() -> void:
 	_clear_quest_choice_nodes()
 	_clear_modal_buttons()
 	_clear_ally_exhaust_nodes()
-	_clear_prevention_nodes()
-	_clear_weapon_break_popup()
 	_clear_pass_hint()
 	_clear_combat_highlight()
-	for arr: Array in [
-			_protect_nodes, _strike_nodes, _ready_nodes, _strike_ready_nodes,
-			_whelp_bounce_nodes, _feral_rage_nodes, _upkeep_nodes,
-			_gy_return_nodes, _trigger_order_nodes, _ready_choice_nodes,
-			_track_look_nodes, _form_return_nodes]:
-		for n in arr:
-			if is_instance_valid(n):
-				n.queue_free()
-		arr.clear()
+	# Every mandatory-choice popup (prevention included), flag and nodes.
+	for mode in CHOICE_MODES:
+		_free_choice_nodes(mode)
+		set(CHOICE_MODES[mode][0], false)
+	for n in _protect_nodes:
+		if is_instance_valid(n):
+			n.queue_free()
+	_protect_nodes.clear()
 	_in_protect_mode       = false
-	_in_strike_mode        = false
-	_in_ready_mode         = false
-	_in_strike_ready_mode  = false
-	_in_whelp_bounce_mode  = false
-	_in_weapon_break_mode  = false
-	_in_feral_rage_mode    = false
-	_in_upkeep_mode        = false
-	_in_gy_return_mode     = false
-	_in_trigger_order_mode = false
-	_in_ready_choice_mode  = false
-	_in_track_look_mode    = false
-	_in_form_return_mode   = false
 	_in_quest_choice_mode  = false
-	_in_prevention_mode    = false
 	_in_ally_exhaust_mode  = false
 	if _combat_window:
 		_combat_window.visible = false
@@ -10321,10 +10201,6 @@ func _handle_weapon_break_pay(payload: Dictionary) -> void:
 
 
 func _show_weapon_break_pay_inline(payload: Dictionary) -> void:
-	_in_weapon_break_mode = true
-	_ai_timer.stop()   # no AI actions while the human is deciding
-	_cancel_btn.visible = false
-
 	var cost: int = payload.get("cost", 0)
 	var ids: Array = payload.get("candidate_ids", [])
 	var stake := "a weapon"
@@ -10347,17 +10223,12 @@ func _show_weapon_break_pay_inline(payload: Dictionary) -> void:
 			"callback": func() -> void: _resolve_weapon_break_pay(false),
 		},
 	]
-	_weapon_break_nodes.append(
-		_build_choice_popup(header_text, Color(0.9, 0.6, 0.4), buttons, true))
+	_open_choice("weapon_break", header_text, Color(0.9, 0.6, 0.4), buttons)
 
 
 func _resolve_weapon_break_pay(pay: bool) -> void:
-	_clear_weapon_break_popup()
-	var events := StackResolver.choose_weapon_break_pay(_state, pay, _db)
-	EventBus.emit_events(events)
-	_refresh_ui()
-	_schedule_next_turn()
-	_drain_passes()
+	_answer_choice("weapon_break",
+		func() -> Array: return StackResolver.choose_weapon_break_pay(_state, pay, _db))
 
 
 # 2. THE PICK, handed to the STRIKER. Mandatory — the payment window was the only
@@ -10383,10 +10254,6 @@ func _handle_weapon_break_choice(payload: Dictionary) -> void:
 
 
 func _show_weapon_break_choice_inline(payload: Dictionary) -> void:
-	_in_weapon_break_mode = true
-	_ai_timer.stop()
-	_cancel_btn.visible = false
-
 	var ids: Array = payload.get("candidate_ids", [])
 	var who: String = payload.get("player", "")
 	var prefix := "%s: " % who.to_upper() if _hotseat and who != "" else ""
@@ -10397,28 +10264,14 @@ func _show_weapon_break_choice_inline(payload: Dictionary) -> void:
 			"text": "Destroy %s" % _card_display_name(weapon_id),
 			"callback": func() -> void: _resolve_weapon_break_choice(weapon_id),
 		})
-	_weapon_break_nodes.append(_build_choice_popup(
-		"%sThe Shatterer — choose a weapon to destroy" % prefix,
-		Color(0.9, 0.6, 0.4), buttons, true))
+	_open_choice("weapon_break", "%sThe Shatterer — choose a weapon to destroy" % prefix,
+		Color(0.9, 0.6, 0.4), buttons)
 
 
 func _resolve_weapon_break_choice(weapon_id: String) -> void:
-	_clear_weapon_break_popup()
-	var events := StackResolver.choose_weapon_break(_state, weapon_id, _db)
-	EventBus.emit_events(events)
-	_refresh_ui()
-	_schedule_next_turn()
-	_drain_passes()
+	_answer_choice("weapon_break",
+		func() -> Array: return StackResolver.choose_weapon_break(_state, weapon_id, _db))
 
-
-func _clear_weapon_break_popup() -> void:
-	_in_weapon_break_mode = false
-	for n in _weapon_break_nodes:
-		if is_instance_valid(n):
-			n.queue_free()
-	_weapon_break_nodes.clear()
-	_set_board_block(false)   # release the modal board-block (see _build_choice_popup)
-	_router.refresh_highlights()
 
 
 # The printed name of an in-play card, for popup labels.

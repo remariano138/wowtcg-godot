@@ -18,6 +18,8 @@ func _ready() -> void:
 	_test_rematch_reset(pt)
 	_test_defaults_are_copied(pt)
 	_test_gy_mode_flags(pt)
+	_test_choice_modes_table(pt)
+	_test_open_and_answer_choice(pt)
 
 	pt.queue_free()
 	print("\n=== Results: %d passed  %d failed ===" % [_pass, _fail])
@@ -101,3 +103,36 @@ func _test_gy_mode_flags(pt: Node) -> void:
 		if pt.get(flag):
 			all_clear = false
 	ok(all_clear, "all of them are false after closing the browser")
+
+
+func _test_choice_modes_table(pt: Node) -> void:
+	print("-- CHOICE_MODES names a real flag and node list for every mode")
+	for mode in pt.CHOICE_MODES:
+		var flag: String = pt.CHOICE_MODES[mode][0]
+		var nodes: String = pt.CHOICE_MODES[mode][1]
+		ok(typeof(pt.get(flag)) == TYPE_BOOL and pt.get(nodes) is Array,
+			"%s -> %s / %s" % [mode, flag, nodes])
+
+
+func _test_open_and_answer_choice(pt: Node) -> void:
+	print("-- _open_choice / _answer_choice")
+	pt._reset_game_ui_state()
+	pt._state = GameState.new()   # still on the menu: _refresh_ui needs a state to read
+	pt._open_choice("upkeep", "header", Color.WHITE, [{"text": "ok", "callback": func() -> void: pass}])
+	ok(pt._in_upkeep_mode and pt._upkeep_nodes.size() == 1, "open: flag up and the popup recorded")
+	ok(not pt._cancel_btn.visible, "open: Cancel hidden")
+	# The popup must be gone and the flag down BEFORE the engine answer is
+	# computed — that answer may open the next choice of the same kind.
+	var seen := {}
+	pt._answer_choice("upkeep", func() -> Array:
+		seen["flag"] = pt._in_upkeep_mode
+		seen["nodes"] = pt._upkeep_nodes.size()
+		return [], pt.ChoiceTail.COMBAT_WINDOW)
+	ok(seen.get("flag") == false and seen.get("nodes") == 0, "answer: closed before the engine call")
+	ok(not pt._in_upkeep_mode and pt._upkeep_nodes.is_empty(), "answer: stays closed")
+	# A choice that re-opens inside its own answer keeps the new popup.
+	pt._answer_choice("upkeep", func() -> Array:
+		pt._open_choice("upkeep", "again", Color.WHITE, [])
+		return [], pt.ChoiceTail.COMBAT_WINDOW)
+	ok(pt._in_upkeep_mode and pt._upkeep_nodes.size() == 1, "answer: a choice opened by the answer survives")
+	pt._close_choice("upkeep")

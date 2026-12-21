@@ -22,6 +22,7 @@ func _ready() -> void:
 	_test_open_and_answer_choice(pt)
 	_test_tool_window_resize(pt)
 	_test_layer_ladder(pt)
+	_test_ui_theme(pt)
 
 	pt.queue_free()
 	print("\n=== Results: %d passed  %d failed ===" % [_pass, _fail])
@@ -173,3 +174,28 @@ func _test_layer_ladder(pt: Node) -> void:
 	ok(pt._hud.layer == Layers.HUD and pt._menu_layer.layer == Layers.MENU,
 		"the scene builds its layers from the constants")
 	ok(SideDeckSwapper.HOST_LAYER == Layers.SIDE_DECK_SWAPPER, "the swapper hosts on its rung")
+
+func _test_ui_theme(pt: Node) -> void:
+	print("-- ui_theme.tres: type variations only, applied project-wide")
+	ok(ProjectSettings.get_setting("gui/theme/custom", "") == "res://renderer/ui_theme.tres",
+		"the project uses the UI theme")
+	var choice := Panel.new()
+	choice.theme_type_variation = &"ChoicePanel"
+	var badge := Panel.new()
+	badge.theme_type_variation = &"CountBadge"
+	var plain := Panel.new()
+	for p in [choice, badge, plain]:
+		pt._hud.add_child(p)
+	var cs := choice.get_theme_stylebox("panel") as StyleBoxFlat
+	ok(cs != null and cs.bg_color.is_equal_approx(Color(0.10, 0.11, 0.16, 0.97))
+		and cs.corner_radius_top_left == 4, "ChoicePanel: the popup background it replaced")
+	var bs := badge.get_theme_stylebox("panel") as StyleBoxFlat
+	ok(bs != null and bs.bg_color.is_equal_approx(Color(0.2, 0.22, 0.28, 0.95))
+		and bs.border_width_left == 1 and bs.border_color.is_equal_approx(Color(0.8, 0.8, 0.85)),
+		"CountBadge: the deck / pile badge it replaced")
+	ok(plain.get_theme_stylebox("panel") != cs and plain.get_theme_stylebox("panel") != bs,
+		"a plain Panel keeps Godot's default look (the theme only adds variations)")
+	for p in [choice, badge, plain]:
+		p.free()
+	ok(Palette.HIGHLIGHT_LEGAL == Color(0.2, 1.0, 0.3) and Palette.SEAT_P1 == Color(0.25, 0.45, 0.75),
+		"the palette keeps the values it replaced")

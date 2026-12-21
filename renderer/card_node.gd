@@ -46,7 +46,7 @@ var fan_degrees: float = 0.0
 # consume mouse clicks.
 var is_attachment: bool = false
 var _is_highlighted: bool = false
-var _base_color: Color = Color(0.25, 0.45, 0.75)
+var _base_color: Color = Palette.SEAT_P1
 var _mouse_inside: bool = false
 var _damage_badge: Label = null
 var _power_used_badge: Label = null
@@ -99,7 +99,7 @@ var _pulse_base: Vector2 = Vector2.ONE
 
 
 static func create(inst_id: String, card_name: String,
-		stats: String, color: Color = Color(0.25, 0.45, 0.75),
+		stats: String, color: Color = Palette.SEAT_P1,
 		image_path: String = "") -> CardNode:
 	var node := CardNode.new()
 	node.instance_id = inst_id
@@ -107,7 +107,7 @@ static func create(inst_id: String, card_name: String,
 	# Outline — drawn first (behind everything), only visible when highlighted.
 	const OUTLINE := 3.0
 	var outline := ColorRect.new()
-	outline.color    = Color(0.2, 1.0, 0.3)
+	outline.color    = Palette.HIGHLIGHT_LEGAL
 	outline.size     = Vector2(W + OUTLINE * 2, H + OUTLINE * 2)
 	outline.position = Vector2(-W * 0.5 - OUTLINE, -H * 0.5 - OUTLINE)
 	outline.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -225,7 +225,7 @@ static func create(inst_id: String, card_name: String,
 	shd_bg.add_theme_font_size_override("font_size", 26)
 	shd_bg.add_theme_color_override("font_color", Color(0.55, 0.78, 1.0))
 	shd_bg.add_theme_constant_override("outline_size", 5)
-	shd_bg.add_theme_color_override("font_outline_color", Color(0, 0, 0, 1.0))
+	shd_bg.add_theme_color_override("font_outline_color", Palette.TEXT_OUTLINE)
 	shd_bg.size     = Vector2(SMALL_BADGE_D + 8, SMALL_BADGE_D + 8)
 	shd_bg.position = Vector2(W * 0.5 - SMALL_BADGE_D - 8, -H * 0.5 + 1)
 	shd_bg.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -241,7 +241,7 @@ static func create(inst_id: String, card_name: String,
 	shd_lbl.add_theme_font_size_override("font_size", 13)
 	shd_lbl.add_theme_color_override("font_color", Color.WHITE)
 	shd_lbl.add_theme_constant_override("outline_size", 5)
-	shd_lbl.add_theme_color_override("font_outline_color", Color(0, 0, 0, 1.0))
+	shd_lbl.add_theme_color_override("font_outline_color", Palette.TEXT_OUTLINE)
 	shd_lbl.size     = shd_bg.size
 	shd_lbl.position = shd_bg.position + Vector2(0, 1)
 	shd_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -290,12 +290,8 @@ static func create(inst_id: String, card_name: String,
 	# never look like the same thing.
 	var stk_d := STACK_BADGE_D
 	var stk_bg := Panel.new()
-	var stk_style := StyleBoxFlat.new()
-	stk_style.bg_color = Color(0.2, 0.22, 0.28, 0.95)
-	stk_style.set_corner_radius_all(int(stk_d * 0.5))
-	stk_style.set_border_width_all(1)
-	stk_style.border_color = Color(0.8, 0.8, 0.85)
-	stk_bg.add_theme_stylebox_override("panel", stk_style)
+	# Same round badge as the deck count — renderer/ui_theme.tres (only the size differs).
+	stk_bg.theme_type_variation = &"CountBadge"
 	stk_bg.size     = Vector2(stk_d, stk_d)
 	stk_bg.position = Vector2(W * 0.5 - stk_d - 2, -H * 0.5 + 2)
 	stk_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -320,7 +316,7 @@ static func create(inst_id: String, card_name: String,
 	badge.add_theme_font_size_override("font_size", 48)
 	badge.add_theme_color_override("font_color", Color(1.0, 0.15, 0.15))
 	badge.add_theme_constant_override("outline_size", 6)
-	badge.add_theme_color_override("font_outline_color", Color(0, 0, 0, 1.0))
+	badge.add_theme_color_override("font_outline_color", Palette.TEXT_OUTLINE)
 	badge.size     = Vector2(W, 60)
 	badge.position = Vector2(-W * 0.5, -30)
 	badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -335,7 +331,7 @@ static func create(inst_id: String, card_name: String,
 	used_lbl.add_theme_font_size_override("font_size", 20)
 	used_lbl.add_theme_color_override("font_color", Color(1.0, 0.8, 0.0))
 	used_lbl.add_theme_constant_override("outline_size", 4)
-	used_lbl.add_theme_color_override("font_outline_color", Color(0, 0, 0, 1.0))
+	used_lbl.add_theme_color_override("font_outline_color", Palette.TEXT_OUTLINE)
 	used_lbl.size     = Vector2(W, 30)
 	used_lbl.position = Vector2(-W * 0.5, H * 0.5 - 34)
 	used_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -348,7 +344,7 @@ static func create(inst_id: String, card_name: String,
 	var sick_lbl := Label.new()
 	sick_lbl.add_theme_font_size_override("font_size", 15)
 	sick_lbl.add_theme_constant_override("outline_size", 3)
-	sick_lbl.add_theme_color_override("font_outline_color", Color(0, 0, 0, 1.0))
+	sick_lbl.add_theme_color_override("font_outline_color", Palette.TEXT_OUTLINE)
 	sick_lbl.size                 = Vector2(W, 22)
 	sick_lbl.position             = Vector2(-W * 0.5, -H * 0.5 - 22)
 	sick_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -363,7 +359,7 @@ static func create(inst_id: String, card_name: String,
 	mute_lbl.text = "🔇"
 	mute_lbl.add_theme_font_size_override("font_size", 22)
 	mute_lbl.add_theme_constant_override("outline_size", 4)
-	mute_lbl.add_theme_color_override("font_outline_color", Color(0, 0, 0, 1.0))
+	mute_lbl.add_theme_color_override("font_outline_color", Palette.TEXT_OUTLINE)
 	mute_lbl.size         = Vector2(30, 26)
 	mute_lbl.position     = Vector2(-W * 0.5 + 4, -H * 0.5 + 4)
 	mute_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -378,7 +374,7 @@ static func create(inst_id: String, card_name: String,
 	lock_lbl.add_theme_font_size_override("font_size", 22)
 	lock_lbl.add_theme_color_override("font_color", Color(0.8, 0.85, 1.0))
 	lock_lbl.add_theme_constant_override("outline_size", 4)
-	lock_lbl.add_theme_color_override("font_outline_color", Color(0, 0, 0, 1.0))
+	lock_lbl.add_theme_color_override("font_outline_color", Palette.TEXT_OUTLINE)
 	lock_lbl.size         = Vector2(30, 26)
 	# Left of the shield badge's corner, so the two can show at once (a hero can
 	# be both ready-locked by Gouge and carrying a Soul Link shield).
@@ -567,7 +563,7 @@ func set_power_used(used: bool) -> void:
 		_power_used_badge.visible = used
 
 
-func set_highlighted(highlighted: bool, color: Color = Color(0.2, 1.0, 0.3)) -> void:
+func set_highlighted(highlighted: bool, color: Color = Palette.HIGHLIGHT_LEGAL) -> void:
 	_is_highlighted = highlighted
 	if _outline:
 		_outline.color   = color

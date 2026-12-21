@@ -1,0 +1,26 @@
+[gd_resource type="Theme" load_steps=3 format=3]
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_choice_panel"]
+bg_color = Color(0.1, 0.11, 0.16, 0.97)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_count_badge"]
+bg_color = Color(0.2, 0.22, 0.28, 0.95)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.8, 0.8, 0.85, 1)
+corner_radius_top_left = 999
+corner_radius_top_right = 999
+corner_radius_bottom_right = 999
+corner_radius_bottom_left = 999
+
+[resource]
+ChoicePanel/base_type = &"Panel"
+ChoicePanel/styles/panel = SubResource("StyleBoxFlat_choice_panel")
+CountBadge/base_type = &"Panel"
+CountBadge/styles/panel = SubResource("StyleBoxFlat_count_badge")

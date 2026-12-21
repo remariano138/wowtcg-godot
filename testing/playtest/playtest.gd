@@ -436,8 +436,8 @@ var _ally_exhaust_candidates: Array = []
 var _ally_exhaust_selected: Array = []
 var _ally_exhaust_count: int = 0
 var _ally_exhaust_nodes: Array[Node] = []
-const ALLY_EXHAUST_SELECTED_COLOR := Color(0.35, 0.6, 1.0)   # blue — selected
-const ALLY_EXHAUST_LEGAL_COLOR    := Color(0.2, 1.0, 0.3)    # green — selectable
+const ALLY_EXHAUST_SELECTED_COLOR := Palette.HIGHLIGHT_SELECTED   # blue — selected
+const ALLY_EXHAUST_LEGAL_COLOR    := Palette.HIGHLIGHT_LEGAL    # green — selectable
 
 # ── Combat window highlight (attacker/defender in red during attack/defend windows) ──
 var _combat_highlight_ids: Array = []
@@ -816,7 +816,7 @@ func _build_scene() -> void:
 
 	# Turn/phase/priority readouts and the log hint moved here from the old turn
 	# info panel — reference material, not something to watch, so behind Esc.
-	_phase_label    = _add_label("", Vector2(10, 152), 15, Color(0.9, 0.85, 0.45), true, ctl_body)
+	_phase_label    = _add_label("", Vector2(10, 152), 15, Palette.TITLE, true, ctl_body)
 	_priority_label = _add_label("", Vector2(10, 172), 13, Color(0.9, 0.85, 0.3), true, ctl_body)
 	_add_label("Game log  [L]", Vector2(370, 152), 12, Color(0.55, 0.55, 0.6), true, ctl_body)
 
@@ -1416,7 +1416,7 @@ func _begin_handoff(next_player: String, reason: String, on_confirm: Callable) -
 	title.text = "%s — %s" % [next_player.to_upper(), reason]
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.add_theme_font_size_override("font_size", 28)
-	title.add_theme_color_override("font_color", Color(0.9, 0.85, 0.45))
+	title.add_theme_color_override("font_color", Palette.TITLE)
 	box.add_child(title)
 
 	var hint := Label.new()
@@ -1601,7 +1601,7 @@ func _exit_ambush_mode() -> void:
 	_in_ambush_mode = false
 	_ambush_player = ""
 	_update_opponent_pass_btn("p2" if _local_player == "p1" else "p1")
-	_router.set_highlight_color(Color(0.2, 1.0, 0.3))
+	_router.set_highlight_color(Palette.HIGHLIGHT_LEGAL)
 	_router.setup(_state, _db, _local_player)
 	_renderer.hover.reapply()             # undo the peek on the hovered card
 	_renderer.refresh_hand_visibility()   # re-hide any hover-peeked card
@@ -1892,7 +1892,7 @@ func _build_combat_window() -> void:
 	# y 0 + full bar height + centred: anything else leaves the caption sitting
 	# a few pixels below the "Combat" baseline instead of on the same line.
 	_combat_prompt_lbl = _add_label("", Vector2(82, 0), 14,
-		Color(0.9, 0.5, 0.2), true, bar)
+		Palette.COMBAT_ACCENT, true, bar)
 	_combat_prompt_lbl.size = Vector2(COMBAT_BODY_SIZE.x - 92, TOOL_WINDOW_TITLE_H)
 	_combat_prompt_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 
@@ -2412,7 +2412,7 @@ func _setup_game_state(deck_p1: Deck, deck_p2: Deck) -> void:
 	for zone_id in ["p1_hero_row", "p1_hand", "p1_ally_row", "p1_resource_row", "p1_graveyard",
 					"p2_hero_row", "p2_hand", "p2_ally_row", "p2_resource_row", "p2_graveyard",
 					"chain"]:
-		var color := Color(0.25, 0.45, 0.75) if zone_id.begins_with("p1") else Color(0.5, 0.25, 0.25)
+		var color := Palette.SEAT_P1 if zone_id.begins_with("p1") else Palette.SEAT_P2
 		if zone_id == "chain":
 			color = Color(1.0, 1.0, 1.0)
 		_spawn_zone_nodes(zone_id, color)
@@ -2494,7 +2494,7 @@ func _choose_first_player() -> void:
 	title.text = "Who goes first?"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.add_theme_font_size_override("font_size", 28)
-	title.add_theme_color_override("font_color", Color(0.9, 0.85, 0.45))
+	title.add_theme_color_override("font_color", Palette.TITLE)
 	box.add_child(title)
 
 	var options := [
@@ -2577,7 +2577,7 @@ func _fly_card_from_deck(inst_id: String, deck_zone: String, to_zone: String) ->
 	var deck_anchor := _renderer.zone_anchors.get(deck_zone) as Node2D
 	var spawn_pos := deck_anchor.global_position if deck_anchor else Vector2.ZERO
 	var is_p1 := card.owner == "p1"
-	var color := Color(0.25, 0.45, 0.75) if is_p1 else Color(0.5, 0.25, 0.25)
+	var color := Palette.SEAT_P1 if is_p1 else Palette.SEAT_P2
 	_spawn_card_node(inst_id, spawn_pos, color)
 	# A spread destination (Anger Management's resource row) is flown into
 	# its slot by the relayout; a non-spread one (a mill into the graveyard)
@@ -2862,8 +2862,8 @@ func _make_chain_entry(action: PendingAction, pos: Vector2, is_top: bool) -> Con
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.12, 0.13, 0.16, 0.92)
 	sb.set_border_width_all(2)
-	sb.border_color = Color(0.2, 1.0, 0.3) if interruptable \
-		else (Color(1.0, 0.9, 0.3) if is_top else Color(0.45, 0.48, 0.55))
+	sb.border_color = Palette.HIGHLIGHT_LEGAL if interruptable \
+		else (Palette.CHAIN_TOP if is_top else Color(0.45, 0.48, 0.55))
 	frame.add_theme_stylebox_override("panel", sb)
 	entry.add_child(frame)
 
@@ -2982,7 +2982,7 @@ func _make_chain_entry(action: PendingAction, pos: Vector2, is_top: bool) -> Con
 		cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		cap.add_theme_font_size_override("font_size", 12)
 		cap.add_theme_color_override("font_color",
-				Color(1.0, 0.9, 0.3) if is_top else Color(0.7, 0.72, 0.78))
+				Palette.CHAIN_TOP if is_top else Color(0.7, 0.72, 0.78))
 		cap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		entry.add_child(cap)
 
@@ -3337,18 +3337,18 @@ func _update_opponent_pass_btn(opp: String) -> void:
 		# it is answered, so both buttons name who is choosing, not who has it.
 		_opp_pass_btn.text     = "Choose" if chooser == opp else "Waiting"
 		_opp_pass_btn.modulate = Color(1.0, 0.62, 0.2) if chooser == opp \
-			else Color(0.42, 0.42, 0.48)
+			else Palette.BUTTON_IDLE
 		return
 	var theirs := _state.priority_player == opp
 	_opp_pass_btn.text     = "Priority" if theirs else "Waiting"
 	_opp_pass_btn.modulate = Color(1.0, 0.78, 0.3) if theirs \
-		else Color(0.42, 0.42, 0.48)
+		else Palette.BUTTON_IDLE
 
 
 # While the mulligan panel owns the screen neither seat holds priority, so both
 # pass buttons are inert status text rather than controls.
 const MULLIGAN_BTN_TEXT  := "Mulligan phase"
-const MULLIGAN_BTN_COLOR := Color(0.42, 0.42, 0.48)
+const MULLIGAN_BTN_COLOR := Palette.BUTTON_IDLE
 
 func _in_mulligan_ui() -> bool:
 	return _mulligan_panel != null and _mulligan_panel.visible
@@ -3395,7 +3395,7 @@ func _update_pass_btn() -> void:
 		_pass_btn.disabled = true
 		_pass_btn.text     = "Choose" if choice_owed == _local_player else "Waiting"
 		_pass_btn.modulate = Color(1.0, 0.62, 0.2) if choice_owed == _local_player \
-			else Color(0.42, 0.42, 0.48)
+			else Palette.BUTTON_IDLE
 		return
 	var my_turn    := _state.priority_player == _local_player
 	var has_plays  := _router.has_any_legal_play()
@@ -3426,33 +3426,33 @@ func _update_pass_btn() -> void:
 				if bool(_state.pending_enter_play_effect.get("optional", false)) \
 				else "Choose a target") if owed == _local_player \
 			else "Waiting for %s to choose a target" % _player_name(owed)
-		_pass_btn.modulate = Color(1.0, 0.6, 0.0)
+		_pass_btn.modulate = Palette.ATTENTION
 	elif _state.pending_resource_place_player == _local_player:
 		# Nightbloom: the pass button is the DECLINE option. Plain Space is fine
 		# here — unlike Infernal's give-up-control, declining costs nothing.
 		_pass_btn.disabled = false
 		_pass_btn.text     = "Don't place a resource  [Space]"
-		_pass_btn.modulate = Color(1.0, 0.6, 0.0)
+		_pass_btn.modulate = Palette.ATTENTION
 	elif _state.pending_control_discard_player == _local_player:
 		# Infernal choice: the pass button is the DECLINE option (give control).
 		_pass_btn.disabled = false
 		_pass_btn.text     = "Give up control  [Ctrl+Space]"
-		_pass_btn.modulate = Color(1.0, 0.6, 0.0)
+		_pass_btn.modulate = Palette.ATTENTION
 	elif _state.pending_pet_sacrifice_player == _local_player:
 		_pass_btn.text     = "Sacrifice a pet  [Space]"
-		_pass_btn.modulate = Color(0.5, 0.5, 0.5)
+		_pass_btn.modulate = Palette.PASS_INERT
 	elif _state.pending_equip_sacrifice_player == _local_player:
 		_pass_btn.text     = "Destroy equipment  [Space]"
-		_pass_btn.modulate = Color(0.5, 0.5, 0.5)
+		_pass_btn.modulate = Palette.PASS_INERT
 	elif _state.pending_unique_sacrifice_player == _local_player:
 		_pass_btn.text     = "Destroy a duplicate  [Space]"
-		_pass_btn.modulate = Color(0.5, 0.5, 0.5)
+		_pass_btn.modulate = Palette.PASS_INERT
 	elif _state.pending_form_sacrifice_player == _local_player:
 		_pass_btn.text     = "Destroy a Form  [Space]"
-		_pass_btn.modulate = Color(0.5, 0.5, 0.5)
+		_pass_btn.modulate = Palette.PASS_INERT
 	elif _router.is_awaiting_chain_lightning_optional_target():
 		_pass_btn.text     = "Skip target  [Space]"
-		_pass_btn.modulate = Color(0.5, 0.5, 0.5)
+		_pass_btn.modulate = Palette.PASS_INERT
 	elif my_turn and StackResolver.must_attack_blocks_pass(_state, _local_player, _db):
 		# Rule 600.2 (Lynda Steele / Mocking Blow): the engine will refuse this
 		# pass while one of our characters must attack and is able to. Say so
@@ -3460,14 +3460,14 @@ func _update_pass_btn() -> void:
 		# legal, so the button is the only thing that changes.
 		_pass_btn.disabled = true
 		_pass_btn.text     = "Must attack first  [rule 600.2]"
-		_pass_btn.modulate = Color(1.0, 0.35, 0.35)
+		_pass_btn.modulate = Palette.WARNING
 	elif not my_turn:
 		# The button is disabled anyway, so say WHY rather than showing a dead
 		# copy of the action: priority is with the other player. Together with
 		# their button lighting up (yellow "Skip window" during an ambush stop)
 		# this is the whole "they may respond" indication — no prompt needed.
 		_pass_btn.text     = "Waiting for %s" % _player_name(_state.priority_player)
-		_pass_btn.modulate = Color(0.5, 0.5, 0.5)
+		_pass_btn.modulate = Palette.PASS_INERT
 	elif not has_plays:
 		# Wrap-up / end-turn passes require Ctrl+Space (plain Space can't end your
 		# turn — prevents accidental skips); other passes stay on Space.
@@ -3482,7 +3482,7 @@ func _update_pass_btn() -> void:
 					% ("End Turn" if is_p1_turn else "Take Turn")
 		else:
 			_pass_btn.text = "No legal play — Pass  [Space]"
-		_pass_btn.modulate = Color(1.0, 0.35, 0.35)
+		_pass_btn.modulate = Palette.WARNING
 	elif chain_busy:
 		# A combat proposal is the one link whose resolution is a step rather than
 		# an effect — name the destination like the combat windows below do.
@@ -3491,20 +3491,20 @@ func _update_pass_btn() -> void:
 		_pass_btn.modulate = Color(1.0, 1.0, 1.0)
 	elif in_attack:
 		_pass_btn.text     = "Attack window : fight on!  [Space] · auto-pass [F]"
-		_pass_btn.modulate = Color(1.0, 0.6, 0.0)
+		_pass_btn.modulate = Palette.ATTENTION
 	elif in_defend:
 		_pass_btn.text     = "Defense window : fight on!  [Space] · auto-pass [F]"
-		_pass_btn.modulate = Color(1.0, 0.6, 0.0)
+		_pass_btn.modulate = Palette.ATTENTION
 	elif in_action:
 		_pass_btn.text     = "Wrap Up  [Ctrl+Space]"
-		_pass_btn.modulate = Color(0.65, 0.65, 0.65)
+		_pass_btn.modulate = Palette.PASS_QUIET
 	elif _state.phase == "end":
 		_pass_btn.text     = ("End Turn  [Ctrl+Space]" if is_p1_turn else "Take Turn  [Ctrl+Space]")
-		_pass_btn.modulate = Color(0.65, 0.65, 0.65)
+		_pass_btn.modulate = Palette.PASS_QUIET
 	else:
 		# Ready/draw phase, chain empty — passing closes a short mandatory window
 		_pass_btn.text     = "Pass  [Space]"
-		_pass_btn.modulate = Color(0.65, 0.65, 0.65)
+		_pass_btn.modulate = Palette.PASS_QUIET
 
 	_centre_in_pass_block(_pass_btn)
 	_centre_in_pass_block(_opp_pass_btn)
@@ -3723,7 +3723,7 @@ func _try_pass(skip_confirm: bool = false) -> void:
 	# An optional effect is declined with Esc out of the targeting flow.
 	if not _state.pending_enter_play_effect.is_empty():
 		_show_transient_notice("Choose a target for the entering ally first.",
-			Color(1.0, 0.6, 0.0))
+			Palette.ATTENTION)
 		return
 	# Nightbloom's optional placement: Space/pass declines it. No Ctrl gate —
 	# declining gives nothing away, unlike Infernal's give-up-control below.
@@ -3757,7 +3757,7 @@ func _try_pass(skip_confirm: bool = false) -> void:
 		var still_parked := _state.priority_player != _local_player
 		if still_parked and not _in_ambush_mode and not _handoff_pending:
 			_show_transient_notice("Wait - not your window to pass",
-				Color(1.0, 0.6, 0.0))
+				Palette.ATTENTION)
 		return
 	# Rule 600.2 (Lynda Steele / Mocking Blow): the engine refuses this pass while
 	# one of our characters must attack and is able to. The pass button says so;
@@ -3765,7 +3765,7 @@ func _try_pass(skip_confirm: bool = false) -> void:
 	# nothing.
 	if StackResolver.must_attack_blocks_pass(_state, _local_player, _db):
 		_show_transient_notice("A character of yours must attack this turn if able.",
-			Color(1.0, 0.35, 0.35))
+			Palette.WARNING)
 		return
 	var needs_confirm: bool = (
 		_state.turn_player == _local_player
@@ -4395,7 +4395,7 @@ func _on_game_event(event: GameEvent, replay: bool = false) -> void:
 					var tok_p1 := tok.controller == "p1"
 					var tok_anchor := _renderer.zone_anchors.get(to_zone) as Node2D
 					var tok_pos := tok_anchor.global_position if tok_anchor else Vector2.ZERO
-					var tok_color := Color(0.25, 0.45, 0.75) if tok_p1 else Color(0.5, 0.25, 0.25)
+					var tok_color := Palette.SEAT_P1 if tok_p1 else Palette.SEAT_P2
 					_spawn_card_node(moved_id, tok_pos, tok_color)
 					_renderer.relayout_zone(to_zone)
 			if to_zone.ends_with("_hand") and not _renderer.has_card_node(moved_id):
@@ -4405,7 +4405,7 @@ func _on_game_event(event: GameEvent, replay: bool = false) -> void:
 					var hand_zone := "p1_hand" if is_p1 else "p2_hand"
 					var hand_anchor := _renderer.zone_anchors.get(hand_zone) as Node2D
 					var spawn_pos := hand_anchor.global_position if hand_anchor else (Vector2(1000, 875) if is_p1 else Vector2(1000, 35))
-					var color := Color(0.25, 0.45, 0.75) if is_p1 else Color(0.5, 0.25, 0.25)
+					var color := Palette.SEAT_P1 if is_p1 else Palette.SEAT_P2
 					_spawn_card_node(moved_id, spawn_pos, color)
 					# Renderer's _animate_move already ran before this node existed,
 					# so trigger the layout manually now that the node is registered.
@@ -6217,7 +6217,7 @@ func _handle_shield_interrupt(payload: Dictionary) -> void:
 			_schedule_next_turn(),
 	})
 	_modal_nodes.append(_build_choice_popup(
-			"Shield Bash — interrupt an ability?", Color(0.9, 0.5, 0.2),
+			"Shield Bash — interrupt an ability?", Palette.COMBAT_ACCENT,
 			buttons, false))
 	_set_status("Shield Bash: you may interrupt an ability card")
 	_refresh_ui()
@@ -6661,8 +6661,7 @@ func _build_repeat_dialog() -> void:
 	# a link on the chain. An opaque panel, like the other choice popups: a
 	# see-through one over a card reads as broken.
 	_repeat_dialog.z_index = Layers.HUD_REPEAT_DIALOG
-	_repeat_dialog.add_theme_stylebox_override("panel",
-		_make_stylebox(Color(0.10, 0.11, 0.16, 0.97)))
+	_repeat_dialog.theme_type_variation = &"ChoicePanel"   # renderer/ui_theme.tres
 	var vbox := VBoxContainer.new()
 	vbox.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 12)
 	vbox.add_theme_constant_override("separation", 8)
@@ -6909,7 +6908,7 @@ const GY_CARD_SIZE := Vector2(150, 210)
 # as a blue frame ON TOP of the art instead. Same blue as the board's ally-exhaust
 # picker (ALLY_EXHAUST_SELECTED_COLOR), so "blue = I picked this" reads the same
 # in both flows.
-const GY_SELECTED_COLOR := Color(0.35, 0.6, 1.0)
+const GY_SELECTED_COLOR := Palette.HIGHLIGHT_SELECTED
 const GY_SELECTED_BORDER := 5
 # Wash applied to the source card's art behind the browser. Tune freely: the
 # only requirement is that the card grid and the title stay readable on top.
@@ -7682,10 +7681,10 @@ func _apply_combat_highlight(attacker_id: String, defender_id: String) -> void:
 		return   # window already closed before this frame fired
 	_clear_combat_highlight()
 	if attacker_id != "":
-		_renderer.set_card_outline(attacker_id, true, Color(1.0, 0.2, 0.2))
+		_renderer.set_card_outline(attacker_id, true, Palette.COMBAT_OUTLINE)
 		_combat_highlight_ids.append(attacker_id)
 	if defender_id != "" and defender_id != attacker_id:
-		_renderer.set_card_outline(defender_id, true, Color(1.0, 0.2, 0.2))
+		_renderer.set_card_outline(defender_id, true, Palette.COMBAT_OUTLINE)
 		_combat_highlight_ids.append(defender_id)
 
 
@@ -7715,10 +7714,10 @@ func _apply_proposed_combat_highlight(attacker_id: String, defender_id: String) 
 		return
 	_clear_combat_highlight()
 	if attacker_id != "":
-		_renderer.set_card_outline(attacker_id, true, Color(1.0, 0.2, 0.2))
+		_renderer.set_card_outline(attacker_id, true, Palette.COMBAT_OUTLINE)
 		_combat_highlight_ids.append(attacker_id)
 	if defender_id != "" and defender_id != attacker_id:
-		_renderer.set_card_outline(defender_id, true, Color(1.0, 0.2, 0.2))
+		_renderer.set_card_outline(defender_id, true, Palette.COMBAT_OUTLINE)
 		_combat_highlight_ids.append(defender_id)
 
 
@@ -7827,8 +7826,8 @@ func _apply_protect_outlines(atk_id: String, def_id: String, prot_ids: Array) ->
 	if not _in_protect_mode:
 		return   # protection point was already resolved before this frame fired
 	_renderer.highlight_cards(prot_ids)
-	_renderer.set_card_outline(atk_id, true, Color(1.0, 0.2, 0.2))
-	_renderer.set_card_outline(def_id, true, Color(1.0, 0.2, 0.2))
+	_renderer.set_card_outline(atk_id, true, Palette.COMBAT_OUTLINE)
+	_renderer.set_card_outline(def_id, true, Palette.COMBAT_OUTLINE)
 
 
 func _resolve_protection(protector_id: String) -> void:
@@ -7990,7 +7989,7 @@ func _build_choice_popup(header_text: String, header_color: Color, buttons: Arra
 	panel.size     = Vector2(panel_w, panel_h)
 	panel.position = CHOICE_POPUP_CENTER - Vector2(panel_w, panel_h) * 0.5
 	panel.z_index  = CHOICE_POPUP_Z
-	panel.add_theme_stylebox_override("panel", _make_stylebox(Color(0.10, 0.11, 0.16, 0.97)))
+	panel.theme_type_variation = &"ChoicePanel"   # renderer/ui_theme.tres
 	panel.clip_contents = true   # so the art respects the panel's rounded corners
 	_hud.add_child(panel)
 	# Added before the header and buttons, so it draws behind them.
@@ -8097,7 +8096,7 @@ func _show_transient_notice(text: String, color: Color, hold: float = 1.6) -> vo
 	var panel := Panel.new()
 	panel.size     = Vector2(panel_w, panel_h)
 	panel.position = CHOICE_POPUP_CENTER - Vector2(panel_w, panel_h) * 0.5
-	panel.add_theme_stylebox_override("panel", _make_stylebox(Color(0.10, 0.11, 0.16, 0.97)))
+	panel.theme_type_variation = &"ChoicePanel"   # renderer/ui_theme.tres
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hud.add_child(panel)
 
@@ -8161,7 +8160,7 @@ func _on_modal_choice_opened(card_id: String, mode_labels: Array) -> void:
 	# image slot — so a prompt that is otherwise four words of rules text is
 	# anchored to the card it came from. Null for a card with no usable art,
 	# which collapses the slot and leaves the popup as it was.
-	_modal_nodes.append(_build_choice_popup(header_text, Color(0.9, 0.5, 0.2),
+	_modal_nodes.append(_build_choice_popup(header_text, Palette.COMBAT_ACCENT,
 		buttons, true, [], CardArt.tall(def)))
 
 
@@ -8199,7 +8198,7 @@ func _on_alt_cost_choice_opened(card_id: String, shield_ids: Array,
 	# image slot — so a prompt that is otherwise four words of rules text is
 	# anchored to the card it came from. Null for a card with no usable art,
 	# which collapses the slot and leaves the popup as it was.
-	_modal_nodes.append(_build_choice_popup(header_text, Color(0.9, 0.5, 0.2),
+	_modal_nodes.append(_build_choice_popup(header_text, Palette.COMBAT_ACCENT,
 			buttons, true, [], CardArt.tall(def)))
 
 
@@ -8223,7 +8222,7 @@ func _on_multi_modal_prompt(card_id: String, _mode_index: int, label: String) ->
 	# image slot — so a prompt that is otherwise four words of rules text is
 	# anchored to the card it came from. Null for a card with no usable art,
 	# which collapses the slot and leaves the popup as it was.
-	_modal_nodes.append(_build_choice_popup(header_text, Color(0.9, 0.5, 0.2),
+	_modal_nodes.append(_build_choice_popup(header_text, Palette.COMBAT_ACCENT,
 		buttons, true, [], CardArt.tall(def)))
 
 
@@ -8368,7 +8367,7 @@ func _show_strike_inline(weapon_ids: Array, side: String) -> void:
 	})
 
 	# Modal except the weapons themselves — clicking one is the same as its button.
-	_open_choice("strike", header_text, Color(0.9, 0.5, 0.2), buttons, weapon_ids)
+	_open_choice("strike", header_text, Palette.COMBAT_ACCENT, buttons, weapon_ids)
 
 	# Highlight the strikeable weapons (deferred, same reason as protect outlines).
 	var captured_ids: Array = weapon_ids.duplicate()
@@ -8733,7 +8732,7 @@ func _show_whelp_bounce_inline(payload: Dictionary) -> void:
 		},
 	]
 
-	_open_choice("whelp_bounce", header_text, Color(0.5, 0.9, 0.6), buttons)
+	_open_choice("whelp_bounce", header_text, Palette.CHOICE_OFFER, buttons)
 
 
 # ── Feral Rage draw point ──────────────────────────────────────────────────────
@@ -8772,7 +8771,7 @@ func _show_feral_rage_inline(payload: Dictionary) -> void:
 		},
 	]
 
-	_open_choice("feral_rage", header_text, Color(0.5, 0.9, 0.6), buttons)
+	_open_choice("feral_rage", header_text, Palette.CHOICE_OFFER, buttons)
 
 
 # ── Upkeep (Rain of Fire) ─────────────────────────────────────────────────────
@@ -9011,7 +9010,7 @@ func _show_ready_choice_inline(payload: Dictionary) -> void:
 			"callback": func() -> void: _resolve_ready_choice(true),
 		},
 	]
-	_open_choice("ready_choice", header_text, Color(0.5, 0.9, 0.6), buttons)
+	_open_choice("ready_choice", header_text, Palette.CHOICE_OFFER, buttons)
 
 
 func _resolve_ready_choice(do_ready: bool) -> void:

@@ -2752,7 +2752,7 @@ func _power_x_for(db, state: GameState, ap: Dictionary, target_id: String) -> in
 # `min_cost` filters out targets not worth the source's life (0 = no floor).
 func _best_power_destroy_target(state: GameState, db, player_id: String,
 		ap: Dictionary, kinds: Array, min_cost: int) -> String:
-	var opp := "p2" if player_id == "p1" else "p1"
+	var opp := state.opponent_of(player_id)
 	var avail := state.get_available_resources(player_id)
 	var best := ""
 	var best_cost := min_cost - 1
@@ -3067,7 +3067,7 @@ func get_reasonable_actions(state: GameState, db, player_id: String) -> Array[Pe
 			# strip, only how much it is forcing them to unwind.
 			var scream_n := StackResolver.scream_bounce_count(def) if def else 0
 			if scream_n > 0:
-				var scr_opp := "p2" if player_id == "p1" else "p1"
+				var scr_opp := state.opponent_of(player_id)
 				if state.cards_in_zone(scr_opp + "_ally_row").size() < SCREAM_MIN_ALLIES:
 					continue
 			# Prayer of Healing (`heal_party:N`): a non-targeted friendly party
@@ -3122,7 +3122,7 @@ func get_reasonable_actions(state: GameState, db, player_id: String) -> Array[Pe
 			if db:
 				var gate_def := db.get_def(card.card_def_id) as CardDef
 				if gate_def and "qmode:each_player_destroys_ally" in gate_def.effects:
-					var qc_opp := "p2" if player_id == "p1" else "p1"
+					var qc_opp := state.opponent_of(player_id)
 					if state.cards_in_zone(qc_opp + "_ally_row").is_empty():
 						continue
 			# "Destroy this quest to complete it" (Into the Maw of Madness): the
@@ -3519,7 +3519,7 @@ static func free_block_worth_spending(state: GameState, db, player_id: String,
 
 	# (a) + (b) — hold the block only for a strictly bigger ready ALLY attacker.
 	# The current attacker exhausted when combat started, so it can't appear here.
-	var opp := "p2" if player_id == "p1" else "p1"
+	var opp := state.opponent_of(player_id)
 	for aid in StackResolver.get_legal_attackers(state, opp, db):
 		if aid == attacker_id or not StackResolver._is_ally(state, aid):
 			continue
@@ -3838,7 +3838,7 @@ func choose_attack_exhaust(state: GameState, db, player_id: String) -> String:
 # one is the highest DEF (that is exactly what it denies). Exhausted armor is
 # already spent and our own armor is ours to keep, so decline otherwise.
 func _best_attack_exhaust_armor(state: GameState, db, player_id: String) -> String:
-	var opp := "p2" if player_id == "p1" else "p1"
+	var opp := state.opponent_of(player_id)
 	var legal := StackResolver.get_active_trigger_targets(state, db)
 	var best := ""
 	var best_def := 0
@@ -3908,7 +3908,7 @@ func choose_death_target(state: GameState, db, player_id: String) -> String:
 	var legal := StackResolver.get_active_death_target_targets(state, db)
 	if legal.is_empty():
 		return ""
-	var opp := "p2" if player_id == "p1" else "p1"
+	var opp := state.opponent_of(player_id)
 	# Vexra Darkfall's pool is HEROES, not allies: "she deals 1 arcane damage to
 	# target hero for each card in its controller's hand." Always the opposing
 	# hero — the damage scales with the TARGET's own hand, so pointing it at
@@ -4110,7 +4110,7 @@ func _quest_mode_useful(state: GameState, db, player_id: String,
 		"each_player_destroys_ally":
 			# Availability already requires an ally of ours; useful only when the
 			# opponent loses one too (never plain self-harm — AI convention).
-			var opp := "p2" if player_id == "p1" else "p1"
+			var opp := state.opponent_of(player_id)
 			return not state.cards_in_zone(opp + "_ally_row").is_empty()
 		"opponent_quest_face_down":
 			return true   # available implies an opposing quest to deny
@@ -5306,7 +5306,7 @@ func _get_ally_power_actions(state: GameState, db, player_id: String) -> Array[P
 			# herself — she's the engine) to destroy the enemy's HIGHEST-value
 			# ally, and only when the kill is worth more than what we give up
 			# (don't trade a body for a token). Random tiebreak on equal value.
-			var opp_g := "p2" if player_id == "p1" else "p1"
+			var opp_g := state.opponent_of(player_id)
 			var kill_id := ""
 			var kill_val := -1.0
 			var g_def := _card_def(state, db, card.instance_id)
@@ -5333,7 +5333,7 @@ func _get_ally_power_actions(state: GameState, db, player_id: String) -> Array[P
 			# Augustus Corpsemonger: "Destroy target ally" (cost: exile 3 ally
 			# cards from your graveyard). Enemy allies only, and only when the
 			# kill is worth it (target cost >= 3, no friendly solo-kill available).
-			var opp_d := "p2" if player_id == "p1" else "p1"
+			var opp_d := state.opponent_of(player_id)
 			var best_kill := ""
 			var best_kill_cost := -1
 			for enemy in state.cards_in_zone(opp_d + "_ally_row"):
@@ -5383,7 +5383,7 @@ func _get_ally_power_actions(state: GameState, db, player_id: String) -> Array[P
 			# A sacrifice_self version (Confessor Mildred) is excluded above: it costs
 			# the ally itself, so it goes through doomed_sacrifice_action instead and
 			# is only cashed in when she is dying anyway.
-			var opp_ab := "p2" if player_id == "p1" else "p1"
+			var opp_ab := state.opponent_of(player_id)
 			var best_ab := ""
 			var best_ab_cost := -1
 			for cid in StackResolver.get_destroy_kind_candidates(state, db, "ability"):
@@ -5420,7 +5420,7 @@ func _get_ally_power_actions(state: GameState, db, player_id: String) -> Array[P
 			var gy_req := StackResolver.get_graveyard_search_requirement(def)
 			var gy_cands := StackResolver.get_graveyard_search_candidates(
 				state, player_id, gy_req, db)
-			var opp_gy := ("p2" if player_id == "p1" else "p1") + "_graveyard"
+			var opp_gy := state.opponent_of(player_id) + "_graveyard"
 			var best_gy := ""
 			var best_gy_cost := -1
 			for tid in gy_cands:
@@ -5473,7 +5473,7 @@ func _get_ally_power_actions(state: GameState, db, player_id: String) -> Array[P
 		elif ap.get("effect", "") == "discard_opponent":
 			# Hypnotic Blade: force the opponent to discard. Only worth the cost
 			# while they actually hold cards.
-			var opp_disc := "p2" if player_id == "p1" else "p1"
+			var opp_disc := state.opponent_of(player_id)
 			if not state.cards_in_zone(opp_disc + "_hand").is_empty():
 				var disc_act := PendingAction.make("use_ally_power", player_id,
 					{"card_id": card.instance_id, "target_id": ""})
@@ -5630,7 +5630,7 @@ func _get_ally_power_actions(state: GameState, db, player_id: String) -> Array[P
 			var rs_amount := StackResolver.preview_hero_damage_amount(
 				state, db, player_id, int(ap.get("amount", 0)),
 				str(ap.get("dmg_type", "")), rs_from_ability)
-			var rs_opp := "p2" if player_id == "p1" else "p1"
+			var rs_opp := state.opponent_of(player_id)
 			var rs_targets: Array[String] = []
 			for foe in state.cards_in_zone(rs_opp + "_ally_row"):
 				rs_targets.append(foe.instance_id)
@@ -5667,7 +5667,7 @@ func _get_ally_power_actions(state: GameState, db, player_id: String) -> Array[P
 			# the ally they would miss least, this wants a HIGH-ATK one — so
 			# the pick is made target-first, per candidate sacrifice, and the
 			# power is only fired when the trade actually pays.
-			var mez_opp := "p2" if player_id == "p1" else "p1"
+			var mez_opp := state.opponent_of(player_id)
 			var mez_hero_id := ""
 			var mez_opp_ps := state.players.get(mez_opp) as PlayerState
 			if mez_opp_ps:
@@ -5733,7 +5733,7 @@ func _get_ally_power_actions(state: GameState, db, player_id: String) -> Array[P
 					continue   # nothing worth healing — don't waste the power
 			else:
 				# Damage: only consider enemy characters (never self-target friendlies).
-				var opp := "p2" if player_id == "p1" else "p1"
+				var opp := state.opponent_of(player_id)
 				for ally in state.cards_in_zone(opp + "_ally_row"):
 					candidates.append(ally.instance_id)
 				var ps_opp := state.players.get(opp) as PlayerState
@@ -6629,7 +6629,7 @@ static func find_lethal(state: GameState, db, player_id: String,
 	var result: Array[String] = []
 	if damage <= 0:
 		return result
-	var opp := "p2" if player_id == "p1" else "p1"
+	var opp := state.opponent_of(player_id)
 	var ps_opp := state.players.get(opp) as PlayerState
 	if ps_opp and ps_opp.hero_instance_id != "" \
 			and state.is_in_play(ps_opp.hero_instance_id) \
@@ -6911,10 +6911,7 @@ func _hero_power_needs_target(state: GameState, db, hero_id: String) -> bool:
 
 
 func _other_player_id(state: GameState, player_id: String) -> String:
-	for pid in state.players:
-		if pid != player_id:
-			return pid
-	return player_id
+	return state.opponent_of(player_id)
 
 
 # An X-cost hand card with no target whose X is simply "how much do I want to
@@ -7536,7 +7533,7 @@ func _graveyard_exile_action(state: GameState, db, player_id: String,
 	var cands := StackResolver.get_graveyard_search_candidates(state, player_id, req, db)
 	if cands.is_empty():
 		return null
-	var opp := "p2" if player_id == "p1" else "p1"
+	var opp := state.opponent_of(player_id)
 	var picks: Array = []
 	var healed := 0
 	for cid in cands:
@@ -7566,7 +7563,7 @@ func _targeted_instant_actions(state: GameState, db, player_id: String,
 	var spell_card := state.get_card(card_id)
 	var spell_def  := db.get_def(spell_card.card_def_id) as CardDef if spell_card else null
 
-	var opp := "p2" if player_id == "p1" else "p1"
+	var opp := state.opponent_of(player_id)
 
 	# Shock and Soothe (deal_damage_and_heal from hand): two distinct targets —
 	# damage an enemy, heal a friendly. Same shape as the hero-power version.
@@ -7935,7 +7932,7 @@ func get_modal_actions(state: GameState, db, player_id: String,
 	if not spell_def:
 		return result
 	var modes := StackResolver.modal_modes(spell_def)
-	var opp := "p2" if player_id == "p1" else "p1"
+	var opp := state.opponent_of(player_id)
 	for i in modes.size():
 		var mode_effect: String = modes[i]
 		var candidates: Array[String] = []
@@ -8124,7 +8121,7 @@ func _attach_actions(state: GameState, db, player_id: String,
 	# turn to keep it": whether a stolen ally beats a turn of development is a
 	# tempo judgement this heuristic has no model for.
 	if StackResolver._has_effect_flag(def, "attached_control_host"):
-		var mc_opp := "p2" if player_id == "p1" else "p1"
+		var mc_opp := state.opponent_of(player_id)
 		var mc_best: PendingAction = null
 		var mc_best_score := -1.0
 		for card in state.cards_in_zone(mc_opp + "_ally_row"):
@@ -8177,7 +8174,7 @@ func _attach_actions(state: GameState, db, player_id: String,
 	if StackResolver._has_effect_flag_prefix(def, "party_atk_vs_attached"):
 		if state.cards_in_zone(player_id + "_ally_row").is_empty():
 			return result
-		var m_opp := "p2" if player_id == "p1" else "p1"
+		var m_opp := state.opponent_of(player_id)
 		var m_hero := state.get_hero(m_opp)
 		if m_hero:
 			var m_act := PendingAction.make(action_type, player_id,
@@ -8213,7 +8210,7 @@ func _attach_actions(state: GameState, db, player_id: String,
 			or StackResolver._has_effect_flag_prefix(def, "attached_damage_turn_start") \
 			or StackResolver._has_effect_flag_prefix(def,
 				"attached_exhaust_each_turn_unless_pay"):
-		var f_opp := "p2" if player_id == "p1" else "p1"
+		var f_opp := state.opponent_of(player_id)
 		var f_hero := state.get_hero(f_opp)
 		if f_hero:
 			var f_act := PendingAction.make(action_type, player_id,
@@ -8235,7 +8232,7 @@ func _attach_actions(state: GameState, db, player_id: String,
 	var is_grant := StackResolver._has_effect_flag_prefix(def, "attached_keyword")
 	var is_might := StackResolver._has_effect_flag_prefix(def, "attached_atk_while_attacking")
 	var is_buff := StackResolver._has_effect_flag_prefix(def, "attached_buff") or is_heal or is_grant or is_might
-	var side := player_id if is_buff else ("p2" if player_id == "p1" else "p1")
+	var side := player_id if is_buff else state.opponent_of(player_id)
 	var best: PendingAction = null
 	var best_score := -1
 	for ally in state.cards_in_zone(side + "_ally_row"):

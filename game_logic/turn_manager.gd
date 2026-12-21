@@ -312,10 +312,7 @@ static func _next_turn(state: GameState, db) -> Array[GameEvent]:
 			card.decrement_turn_buffs()
 
 	state.turn_number += 1
-	for pid in state.players:
-		if pid != state.turn_player:
-			state.turn_player = pid
-			break
+	state.turn_player = state.next_player(state.turn_player)
 	return _enter_ready(state, db)
 
 

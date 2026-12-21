@@ -261,7 +261,7 @@ func decide_action(state: GameState, db, player_id: String) -> PendingAction:
 func _trade_action(state: GameState, db, player_id: String) -> PendingAction:
 	if not db:
 		return null
-	var opp := "p2" if player_id == "p1" else "p1"
+	var opp := state.opponent_of(player_id)
 	var best: PendingAction = null
 	var best_key: Array = []
 	for aid in BaseAI.productive_attackers(state, player_id, db):
@@ -324,7 +324,7 @@ func _develop_action(state: GameState, db, player_id: String) -> PendingAction:
 func _hero_chip_action(state: GameState, db, player_id: String) -> PendingAction:
 	if not db:
 		return null
-	var opp := "p2" if player_id == "p1" else "p1"
+	var opp := state.opponent_of(player_id)
 	var ps_opp := state.players.get(opp) as PlayerState
 	if not ps_opp or ps_opp.hero_instance_id == "" \
 			or not state.is_in_play(ps_opp.hero_instance_id):
@@ -506,7 +506,7 @@ func _hero_lethal_action(state: GameState, db, player_id: String) -> PendingActi
 	if state.combat_attack_window or state.combat_defend_window:
 		return null
 
-	var opp := "p2" if player_id == "p1" else "p1"
+	var opp := state.opponent_of(player_id)
 	var ps_opp := state.players.get(opp) as PlayerState
 	if not ps_opp or ps_opp.hero_instance_id == "" \
 			or not state.is_in_play(ps_opp.hero_instance_id):
@@ -643,7 +643,7 @@ func _all_out_hero_lethal_action(state: GameState, db, player_id: String) -> Pen
 	if state.combat_attack_window or state.combat_defend_window:
 		return null
 
-	var opp := "p2" if player_id == "p1" else "p1"
+	var opp := state.opponent_of(player_id)
 	var ps_opp := state.players.get(opp) as PlayerState
 	if not ps_opp or ps_opp.hero_instance_id == "" \
 			or not state.is_in_play(ps_opp.hero_instance_id):
@@ -716,7 +716,7 @@ func _all_out_with_spell_hero_lethal_action(state: GameState, db, player_id: Str
 	if state.combat_attack_window or state.combat_defend_window:
 		return null
 
-	var opp := "p2" if player_id == "p1" else "p1"
+	var opp := state.opponent_of(player_id)
 	var ps_opp := state.players.get(opp) as PlayerState
 	if not ps_opp or ps_opp.hero_instance_id == "" \
 			or not state.is_in_play(ps_opp.hero_instance_id):
@@ -816,7 +816,7 @@ func _safe_lethal_action(state: GameState, db, player_id: String) -> PendingActi
 		return null
 
 	# List 2: enemy allies on board.
-	var opp := "p2" if player_id == "p1" else "p1"
+	var opp := state.opponent_of(player_id)
 	var defenders: Array[String] = []
 	for card in state.cards_in_zone(opp + "_ally_row"):
 		defenders.append(card.instance_id)

@@ -1618,7 +1618,7 @@ static func _targeted_play_has_legal_target(state: GameState, def: CardDef, db,
 	# Cleave: lit while at least one legal ally target exists (a weapon is not
 	# required to ANNOUNCE it — with no Melee weapon it just deals its flat 1).
 	if is_cleave_def(def):
-		for cl_pid in ["p1", "p2"]:
+		for cl_pid in state.seats():
 			var cl_zone := state.zones.get(cl_pid + "_ally_row") as Zone
 			if not cl_zone:
 				continue
@@ -1659,7 +1659,7 @@ static func _targeted_play_has_legal_target(state: GameState, def: CardDef, db,
 		return false
 	if _instant_targets_ally_only(def):
 		# Fall Back (friendly-only) with a known caster: only their party counts.
-		var scan := ["p1", "p2"]
+		var scan: Array = state.seats()
 		if _instant_targets_friendly_ally_only(def) and player_id != "":
 			scan = [player_id]
 		# Fear (opposing-only): the mirror — everyone EXCEPT the caster. So the
@@ -1696,7 +1696,7 @@ static func _targeted_play_has_legal_target(state: GameState, def: CardDef, db,
 		return false
 	# Windfury Weapon: at least one Melee weapon the caster controls must exist.
 	if _attach_targets_weapon_only(def):
-		var wscan := ["p1", "p2"] if player_id == "" else [player_id]
+		var wscan: Array = state.seats() if player_id == "" else [player_id]
 		for pid in wscan:
 			for card in state.cards_in_zone(pid + "_hero_row"):
 				if _is_melee_weapon(state, card.instance_id, db):
@@ -2719,7 +2719,7 @@ static func _can_play_divided_damage(state: GameState, action: PendingAction, db
 # in play, so this only goes dark in exotic Untargetable states.
 static func _has_two_legal_hero_or_ally_targets(state: GameState, db) -> bool:
 	var seen := 0
-	for pid in ["p1", "p2"]:
+	for pid in state.seats():
 		for card: CardInstance in state.cards_in_play(pid):
 			if _is_hero_or_ally(state, card.instance_id, db) \
 					and _is_legal_target(state, card.instance_id, db):
@@ -13445,7 +13445,7 @@ static func _apply_quest_reward(state: GameState, player_id: String,
 				for i in range(3, parts.size()):
 					match parts[i].strip_edges():
 						"opponent":
-							chooser = "p2" if player_id == "p1" else "p1"
+							chooser = state.opponent_of(player_id)
 						"to_top":
 							to_top = true
 						"private":
@@ -15027,7 +15027,7 @@ static func _can_activate_power(state: GameState, action: PendingAction,
 	if _power_effect_is(def, "destroy_exhausted_ally"):
 		if target_id == "":
 			# Pre-targeting probe: pass if any exhausted enemy ally exists.
-			var opp3 := "p2" if action.source_player == "p1" else "p1"
+			var opp3 := state.opponent_of(action.source_player)
 			var has_exhausted_ally := false
 			for tc: CardInstance in state.cards_in_play(opp3):
 				var tz := state.zones.get(tc.zone_id) as Zone
@@ -15047,7 +15047,7 @@ static func _can_activate_power(state: GameState, action: PendingAction,
 	if _power_effect_is(def, "deal_7_minus_hand_to_hero"):
 		if target_id == "":
 			# Pre-targeting probe: pass if there's at least one enemy hero alive.
-			var opp2 := "p2" if action.source_player == "p1" else "p1"
+			var opp2 := state.opponent_of(action.source_player)
 			var ps2 := state.players.get(opp2) as PlayerState
 			if not ps2 or ps2.hero_instance_id == "" or not state.is_in_play(ps2.hero_instance_id):
 				return false
@@ -15064,7 +15064,7 @@ static func _can_activate_power(state: GameState, action: PendingAction,
 			# Pre-targeting probe (context menu): check hero can survive x=1 and a valid target exists.
 			if state.get_current_hp(hero_id, db) <= 1:
 				return false
-			var opp := "p2" if action.source_player == "p1" else "p1"
+			var opp := state.opponent_of(action.source_player)
 			var has_target := false
 			for tc: CardInstance in state.cards_in_play(opp):
 				var tz := state.zones.get(tc.zone_id) as Zone
@@ -17822,10 +17822,7 @@ static func _attacking_ally_ids(state: GameState) -> Array[String]:
 # ── Helpers ────────────────────────────────────────────────────────────────────
 
 static func _other_player(state: GameState, player_id: String) -> String:
-	for pid in state.players:
-		if pid != player_id:
-			return pid
-	return player_id
+	return state.opponent_of(player_id)
 
 
 # Controller of the source card of the pending enters-play effect.
@@ -18223,7 +18220,9 @@ static func _destroy_card_trigger(state: GameState, card_id: String,
 		var cdef := db.get_def(card.card_def_id) as CardDef
 		if cdef and cdef.card_type == "Hero":
 			var loser := card.controller
-			var winner := "p2" if loser == "p1" else "p1"
+			# Two-player rule: a fallen hero ends the game for the other seat. With
+			# 3+ seats this becomes an elimination (rulebook to consult first).
+			var winner := state.opponent_of(loser)
 			return [GameEvent.game_over(winner, loser)]
 	var controller := card.controller if card else ""
 	var blanked2 := state.has_lost_powers(card_id, db)

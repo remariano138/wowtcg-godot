@@ -37,9 +37,9 @@ static func make(p_zone_id: String, p_zone_type: String, p_owner: String) -> Zon
 
 
 # Build all standard zones for a two-player game.
-static func create_standard_zones() -> Dictionary:
+static func create_standard_zones(player_ids: Array[String] = ["p1", "p2"]) -> Dictionary:
 	var zones: Dictionary = {}
-	for pid in ["p1", "p2"]:
+	for pid in player_ids:
 		for ztype in ["deck", "hand", "resource_row", "ally_row", "hero_row", "graveyard", "rfg"]:
 			var zid: String = pid + "_" + ztype
 			zones[zid] = Zone.make(zid, ztype, pid)

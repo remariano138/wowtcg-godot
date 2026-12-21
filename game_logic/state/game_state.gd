@@ -14,6 +14,10 @@ extends Resource
 
 # ── Core data ──────────────────────────────────────────────────────────────────
 var players: Dictionary = {}   # player_id (String) -> PlayerState
+# Seating order, in turn order. The engine never assumes exactly two players:
+# "who plays next" and "who are my opponents" are read through seats(),
+# next_player() and opponents_of(). Empty means players' insertion order.
+var seat_order: Array[String] = []
 var zones: Dictionary = {}     # zone_id (String)   -> Zone
 var cards: Dictionary = {}     # instance_id (String) -> CardInstance
 # Monotonic counter behind token instance ids (GameLogic.create_token). Tokens
@@ -673,10 +677,52 @@ var mulligan_wants:   Dictionary = {}
 # ── Factory ────────────────────────────────────────────────────────────────────
 static func create_new(player_ids: Array[String]) -> GameState:
 	var gs := GameState.new()
-	gs.zones = Zone.create_standard_zones()
+	gs.zones = Zone.create_standard_zones(player_ids)
+	gs.seat_order = player_ids.duplicate()
 	for pid in player_ids:
 		gs.players[pid] = PlayerState.make(pid)
 	return gs
+
+
+# ── Seats ──────────────────────────────────────────────────────────────────────
+# Every player in seating (turn) order.
+func seats() -> Array[String]:
+	if not seat_order.is_empty():
+		return seat_order
+	var out: Array[String] = []
+	for pid in players:
+		out.append(pid)
+	return out
+
+
+# The seat after player_id, wrapping around. An unknown id (e.g. "") gets the
+# first seat.
+func next_player(player_id: String) -> String:
+	var order := seats()
+	if order.is_empty():
+		return player_id
+	var i := order.find(player_id)
+	return order[(i + 1) % order.size()] if i >= 0 else order[0]
+
+
+# Every other seat, starting with the one after player_id.
+func opponents_of(player_id: String) -> Array[String]:
+	var out: Array[String] = []
+	var pid := next_player(player_id)
+	for _i in seats().size():
+		if pid != player_id and pid not in out:
+			out.append(pid)
+		pid = next_player(pid)
+	return out
+
+
+# THE opponent, for two-player rules and AI reads. Every "the other player"
+# site funnels here, so the day a game seats 3+ players these call sites are
+# the ones that need an explicit "which opponent" choice. Falls back to
+# player_id when alone, like the old helpers did.
+func opponent_of(player_id: String) -> String:
+	var opps := opponents_of(player_id)
+	return opps[0] if not opps.is_empty() else player_id
 
 
 # ── Card accessors ─────────────────────────────────────────────────────────────
@@ -1974,6 +2020,7 @@ func to_dict() -> Dictionary:
 		"token_counter":     token_counter,
 		"turn_number":       turn_number,
 		"turn_player":       turn_player,
+		"seat_order":        seat_order.duplicate(),
 		"phase":             phase,
 		"priority_player":   priority_player,
 		"turn_events":       turn_events.duplicate(true),
@@ -1998,6 +2045,8 @@ static func from_dict(d: Dictionary) -> GameState:
 	gs.token_counter      = d.get("token_counter", 0)
 	gs.turn_number        = d.get("turn_number", 0)
 	gs.turn_player        = d.get("turn_player", "")
+	for pid in d.get("seat_order", []):
+		gs.seat_order.append(str(pid))
 	gs.phase              = d.get("phase", "setup")
 	gs.priority_player    = d.get("priority_player", "")
 	gs.turn_events        = (d.get("turn_events", []) as Array).duplicate(true)

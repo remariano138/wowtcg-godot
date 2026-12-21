@@ -1,28 +1,42 @@
-# Plan — jeu en réseau (hôte autoritaire, Steam)
+# Plan — jeu en réseau (hôte autoritaire, ENet puis Steam)
 
-Proposition d'évolution du code pour permettre le jeu en réseau à deux joueurs.
-Décisions retenues : **hôte autoritaire avec vues masquées**, transport
-**Steamworks** (lobby Steam + P2P), périmètre de livraison **en ligne complet**
-(lobby, sideboard, revanche, reconnexion, spectateurs, contrôle d'empreinte du
-contenu).
+Proposition d'évolution du code pour permettre le jeu en réseau.
+Décisions retenues : **hôte autoritaire synchrone avec vues masquées**,
+transport **ENet d'abord** (intégré à Godot, connexion par IP — LAN ou VPN pair
+à pair type Tailscale), **Steamworks ensuite** derrière la même interface.
+Objectif final : un exécutable Windows à partager entre amis. Les parties se
+jouent à **deux joueurs**, mais la structure doit **accepter N sièges**.
+
+> **Révision 2026-12-21.** Environnement réel : Windows, Godot **4.7.1**
+> (`D:\Godot\Godot_v4.7.1-stable_win64.exe`), runner `testing/run_tests.ps1`.
+> Ordre de travail : actions **A1–A11** (§ 4.1). Les questions d'images et de
+> VPN sont reportées à A11.
 
 ## 1. Décisions retenues
 
 - **Autorité hôte** : seul l'hôte exécute les règles ; les clients envoient
   leurs commandes et reçoivent une vue filtrée de l'état + les indices de
   légalité nécessaires à l'interface.
-- **Transport Steam** : lobbies Steamworks (`GodotSteam`) + connexion P2P via
+- **Transport ENet en premier** : `ENetMultiplayerPeer` (`create_server` /
+  `create_client(ip, port)`), sans dépendance externe. Steam vient ensuite.
+- **Transport Steam (plus tard)** : lobbies Steamworks (`GodotSteam`) + connexion P2P via
   l'addon **`SteamMultiplayerPeer`** (GDExtension **distincte** de GodotSteam —
   ce type n'est pas fourni par GodotSteam). Utilisation type ENet :
   `SteamMultiplayerPeer.new()` puis `create_host()` /
   `create_client(steam_id)`, affecté à `multiplayer.multiplayer_peer`, derrière
   une interface de transport pour garder un transport de test sans Steam
   (fallback ENet possible).
+- **Sièges génériques** : le moteur ne suppose jamais qu'il y a exactement deux
+  joueurs. Il passe par `GameState.seat_order`, `next_player(pid)` et
+  `opponents_of(pid)` ; la priorité se résout quand **tous** les sièges ont
+  passé. Les règles à 3 joueurs ou plus (choix du joueur ciblé, élimination)
+  ne sont **pas** implémentées : seule la structure les rend possibles, après
+  consultation du rulebook.
 - **Périmètre** : deux joueurs humains, sideboard, revanche, reconnexion,
   spectateurs, contrôle d'empreinte des données.
-- **Hors périmètre explicite** : parties à plus de 2 joueurs (le moteur code
-  `p1`/`p2` en dur dans `Zone.create_standard_zones()` et les variantes
-  multijoueurs de `data/rules_deviations.md` ne sont pas modélisées), migration
+- **Hors périmètre explicite** : *règles* des parties à plus de 2 joueurs (les
+  variantes multijoueurs de `data/rules_deviations.md` ne sont pas modélisées
+  — la *structure* N sièges, elle, est dans le périmètre), migration
   d'hôte (une perte de l'hôte met fin au match), anti-triche au-delà de
   l'autorité hôte, matchmaking classé.
 
@@ -56,7 +70,10 @@ contenu).
 | **Pacing couplé au bus** | `game_logic/events/event_bus.gd` contient `await get_tree().create_timer(pause).timeout` dans `emit_events` : un hôte headless serait ralenti par les animations ; le rythme doit passer côté vue. |
 | **Information cachée purement visuelle** | L'état unique contient les deux mains et les pioches ; `BaseAI` lit tout l'état. La confidentialité est gérée au cas par cas dans `playtest.gd` (log, peek hotseat) et par le rendu. Les événements privés portent parfois des ids de cartes (`reveal_pick_opened`, `circle_choice_opened`, `deck_search_opened`) sans champ d'audience structuré. |
 | **Dépendances de contenu** | Les deux pairs doivent disposer des mêmes `data/cards.csv`, `data/tokens.csv` et des mêmes assets (`assets/cards/`, > 3,5 Go, absents du dépôt). |
-| **Deux joueurs en dur** | `Zone.create_standard_zones()` code `["p1", "p2"]` ; les conventions `player_id + "_hand"` et les conditions de victoire supposent deux joueurs. |
+| **Deux joueurs en dur** | `Zone.create_standard_zones()` code `["p1", "p2"]` ; 58 littéraux `"p1"`/`"p2"` dans `game_logic/`, dont ~35 calculs « l'adversaire, c'est l'autre » (`"p2" if pid == "p1" else "p1"`, surtout `ai/base_ai.gd` et `stack_resolver.gd`) ; les conditions de victoire supposent deux joueurs. |
+| **Priorité à deux** | « Les deux joueurs ont passé de suite » doit devenir « tous les sièges ont passé, dans l'ordre ». |
+| **« L'adversaire » ambigu à N** | Combat (qui défend ?), effets ciblant « l'adversaire », fin de partie : à 3+ il faudra un choix explicite du joueur ciblé (porté par `DecisionRequest`). |
+| **UI centrée sur deux camps** | `_local_player`, hotseat, plateau haut/bas : le client devra afficher « moi » et « les autres » selon son siège. |
 
 La spécification d'architecture anticipait déjà une exportation de l'état
 (`References/Spec/wowtcg_architecture_spec_1.md:44,62` : « exportable to a plain
@@ -207,12 +224,30 @@ Le périmètre livré est « en ligne complet » ; les jalons ci-dessous sont le
 
 | Jalon | Contenu | Critère de sortie |
 |---|---|---|
-| **M0 — Remise en état** | ✅ **Dépassé** : Godot **4.7.2 stable** installé (flatpak) et `project.godot` en `features 4.7` committé ; runner `testing/run_tests.sh` opérationnel (4 suites revalidées le 2026-12-20) ; scène principale `playtest.tscn` fonctionnelle. Reste : **accords** sur l'installation de GodotSteam + SteamMultiplayerPeer puis CI (**R1/R2**) | Une suite headless tourne en CI et échoue sur régression |
+| **M0 — Remise en état** | ✅ Godot **4.7.1** (Windows) et runner `testing/run_tests.ps1` opérationnels ; scène principale `playtest.tscn` fonctionnelle. Ajouté : sièges génériques (A2, A3). Steam reporté après ENet | Une suite headless tourne en CI et échoue sur régression |
 | **M1 — État sérialisable** | Sérialisation exhaustive de l'état et des événements + `schema_version` ; RNG dans l'état ; tests de round-trip | Round-trip champ par champ, échec si un champ n'est pas couvert |
 | **M2 — `MatchSession` headless** | `MatchSession`, `MatchCommand`, `MatchEvent` (audience), `DecisionRequest`, `MatchView` + redactor, `get_pending_decision`, extraction de la boucle de `playtest.gd`, IA côté hôte, `EventBus` sans pacing, `playtest.gd` branché sur la session en local | Parité locale hotseat/IA ; tests de redaction ; rejeu IA-vs-IA à graine fixe identique |
 | **M3 — Transport et protocole** | `MatchTransport`, `LoopbackTransport`, `SteamTransport`, `NetworkMatch`, messages et validation hôte, empreinte de contenu, hash d'état | Tests loopback : siège erroné, doublon, hors séquence et empreinte divergente refusés |
 | **M4 — Vue client mince et lobby** | `InputRouter` piloté par les indices de l'hôte ; vue plateau réutilisable ; lobby Steam, sideboard réseau, revanche, attente, déconnexion/reconnexion, badge spectateur | Parcours complet 2 humains sur loopback, puis sur Steam |
 | **M5 — Recette en ligne complète** | Sideboard, revanche, reconnexion par snapshot + décision en cours, spectateurs, contrôle de contenu, fin de partie si l'hôte se déconnecte | Partie Steam réelle : 2 joueurs + 1 spectateur + coupure/reprise + sideboard + revanche + refus d'empreinte divergente |
+
+### 4.1 Ordre d'exécution retenu (révision 2026-12-21)
+
+Chaque action est une PR testable ; le jeu solo fonctionne à chaque étape.
+
+| # | Action | Jalon |
+|---|---|---|
+| A1 | Mise à jour de ce plan | M0 |
+| A2 | Sièges génériques : `seat_order`, `next_player`, `opponents_of` ; remplacement des calculs d'adversaire | M0 |
+| A3 | Priorité à N joueurs (« tous ont passé ») | M0 |
+| A4 | Toutes les décisions deviennent des `MatchCommand` | M2 |
+| A5 | `DecisionRequest` (dont choix du joueur ciblé) | M2 |
+| A6 | `MatchSession` headless, RNG à graine, issue #8 | M1/M2 |
+| A7 | Sérialisation complète + round-trip | M1 |
+| A8 | `MatchView` + redacteur | M2 |
+| A9 | Le client lit une vue ; solo via `LoopbackTransport` | M2/M4 |
+| A10 | Transport ENet + protocole + lobby « héberger / rejoindre par IP » | M3/M4 |
+| A11 | Export Windows, images, VPN | M5 |
 
 ## 5. Fichiers concernés
 
@@ -260,10 +295,9 @@ Le périmètre livré est « en ligne complet » ; les jalons ci-dessous sont le
 
 ## 7. Prérequis et dépendances externes
 
-- **Godot installé** ✅ (modifié depuis la rédaction initiale) : **4.7.2 stable**
-  via flatpak `org.godotengine.Godot`, `project.godot` committé en `features
-  4.7`, runner headless `testing/run_tests.sh` opérationnel. Plus rien à
-  trancher côté moteur.
+- **Godot installé** ✅ : **4.7.1 stable** sous Windows, runner headless
+  `testing/run_tests.ps1`. ENet est intégré au moteur : aucun prérequis pour
+  le premier transport.
 - **GodotSteam et SteamMultiplayerPeer non installés** : l'installation de ces
   **deux** extensions (distinctes — `SteamMultiplayerPeer` est un addon tiers,
   pas une classe de GodotSteam) demande un accord préalable ; il faut aussi un

@@ -107,8 +107,10 @@ Détail par sous-système — ouvrir le fichier concerné par la tâche en cours
 | `game_logic/priority_policy.md` | Why the engine must NOT auto-pass after each announcement. Holding priority is normally weakly dominated (the opponent gets a window after every resolution, so stacking shields nothing and only leaks information) — **except** that a non-empty chain locks the turn player out of sorcery speed, which is a real reason the non-turn player stacks during the opponent's action phase. **Read before simplifying the priority loop.** |
 | `game_logic/ai/base_ai.gd` | AI action selection — `get_reasonable_actions` → scored → best chosen. |
 | `renderer/board_renderer.gd` | Visual layer: card nodes, highlights, animations. No rules logic. |
+| `game_logic/session/match_session.gd` | Runs the match: validates and logs every `MatchCommand`, advances phases, plays the AI seats. **The scene and the router never call `StackResolver.submit_action` / `pass_priority`, `TurnManager` or `MatchCommands.decide` themselves** — a change made behind the session's back breaks replays (`test_playtest_robot` checks). |
+| `game_logic/ai/ai_seat.gd` | How an AI answers each kind of decision: `BaseAI` hooks, or a pick made here. A new `choose_*` needs a line in it, not a branch in the scene. |
 | `testing/playtest/playtest.gd` | The running playtest scene. Wires everything together. AI + human. |
-| `input/input_router.gd` | Human input → PendingAction. The only place that calls `submit_action` for humans. |
+| `input/input_router.gd` | Human input → `MatchCommand`s applied by the session. |
 
 
 ---

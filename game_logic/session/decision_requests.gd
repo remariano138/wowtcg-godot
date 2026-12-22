@@ -153,8 +153,18 @@ static func owes_answer(state: GameState) -> bool:
 # trigger whose last legal target has just left play is asked with no options.
 static func current(state: GameState, db) -> DecisionRequest:
 	var kind := open_kind(state)
-	if kind == "":
-		return null
+	return _build(state, kind, db) if kind != "" else null
+
+
+# The open question `kind` answers (a choose_*, or the decline_* that refuses
+# it), null when it is not open. Several can be open at once.
+static func answered_by(state: GameState, kind: String, db) -> DecisionRequest:
+	var question: Variant = DECLINE_KINDS.find_key(kind)
+	var asked: String = question if question != null else kind
+	return _build(state, asked, db) if MatchCommands.owner_of(state, asked) != "" else null
+
+
+static func _build(state: GameState, kind: String, db) -> DecisionRequest:
 	var r := DecisionRequest.new()
 	r.kind = kind
 	r.player_id = MatchCommands.owner_of(state, kind)

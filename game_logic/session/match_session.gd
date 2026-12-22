@@ -27,7 +27,7 @@ const RECORD_VERSION := 1
 const MAX_AI_COMMANDS := 20000   # a real game is around a thousand
 
 var state: GameState
-var db: CardDatabase
+var db   # CardDatabase, or a test double
 # "setup" → "mulligan" → "playing" → "game_over"
 var phase := "setup"
 # The game_over event's payload (winner, losers, reason, draw).
@@ -53,13 +53,32 @@ static func create(p_db: CardDatabase, seats: Array, game_seed: int = 0) -> Matc
 		var pid: String = seat["id"]
 		var deck: Deck = seat["deck"]
 		var ai: BaseAI = seat.get("ai")
-		if ai:
-			s._ais[pid] = ai
+		s.set_ai(pid, ai)
 		gm.add_player(pid, GameManager.AI if ai else GameManager.HUMAN, deck)
 		s._seats_record.append({"id": pid, "hero": deck.hero_def_id,
 				"cards": deck.card_def_ids.duplicate()})
 	s.state = gm.build_state(game_seed)
 	return s
+
+
+# Take over a match already under way (a scripted scene, a test). It can't be
+# replayed: nobody saw how it got there.
+static func adopt(p_state: GameState, p_db, ais: Dictionary = {}) -> MatchSession:
+	var s := MatchSession.new()
+	s.db = p_db
+	s.state = p_state
+	s.phase = "mulligan" if p_state.phase == "mulligan" else "playing"
+	for pid: String in ais:
+		s.set_ai(pid, ais[pid])
+	return s
+
+
+# Seat an AI, or null for a human.
+func set_ai(player_id: String, ai: BaseAI) -> void:
+	if ai:
+		_ais[player_id] = ai
+	else:
+		_ais.erase(player_id)
 
 
 # "" draws the first player from the match's own generator.
@@ -106,16 +125,20 @@ func validate(cmd: MatchCommand) -> String:
 		return "the match is not running"
 	if cmd.seq >= 0 and cmd.seq != command_log.size():
 		return "out of date: written for move %d, now at %d" % [cmd.seq, command_log.size()]
-	var seat := waiting_for()
+	# With several questions open at once, each owner may answer any of theirs.
+	var asked := DecisionRequests.answered_by(state, cmd.kind, db) if phase == "playing" else null
+	var seat := asked.player_id if asked else waiting_for()
 	if cmd.player_id != seat:
 		return "waiting for %s, not %s" % [seat, cmd.player_id]
+	if asked:
+		return _validate_answer(asked, cmd)
 	if phase == "mulligan" or cmd.kind == "mulligan":
 		if phase != "mulligan" or cmd.kind != "mulligan":
 			return "'%s' has no place in the %s phase" % [cmd.kind, phase]
 		return "" if typeof(cmd.value) == TYPE_BOOL else "'mulligan' expects a bool value"
 	var r := request()
 	if r:
-		return _validate_answer(r, cmd)
+		return "'%s' must be answered first" % r.kind
 	match cmd.kind:
 		"submit_action":
 			return _validate_action(cmd)
@@ -134,9 +157,8 @@ func _validate_answer(r: DecisionRequest, cmd: MatchCommand) -> String:
 		if r.decline_kind == r.kind and cmd.value is String and cmd.value == "":
 			return ""
 		return "%s: '%s' is not on offer" % [r.kind, cmd.value]
-	if r.can_decline() and cmd.kind == r.decline_kind:
-		return ""
-	return "'%s' must be answered first" % r.kind
+	return "" if r.can_decline() and cmd.kind == r.decline_kind \
+			else "'%s' can't be declined" % r.kind
 
 
 func _validate_action(cmd: MatchCommand) -> String:

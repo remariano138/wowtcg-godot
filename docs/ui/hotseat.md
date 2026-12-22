@@ -46,7 +46,7 @@ human can also sit in the p2 seat vs an AI).
   `_do_ai_turn`, `_do_turbo_pass`, all key input; `CardNode.input_blocked` blocks clicks)
   and shows a fullscreen confirm overlay. Confirming runs `_set_local_player` then resumes.
 - **Mulligan:** humans decide sequentially, each behind their own handoff
-  (`_mulligan_queue` / `_advance_mulligan_queue`; `_mulligan_current` owns the panel).
+  (`_next_mulligan` asks the session whose turn it is; `_mulligan_current` owns the panel).
 - **Ambush (always on — there is no stance selector):** a priority window STOPS
   when the off-screen player has a legal instant
   response (`_offscreen_has_play` probes the router with `local_player` swapped);

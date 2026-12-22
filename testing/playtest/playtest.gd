@@ -38,7 +38,9 @@ const CATEGORY_LABELS := ["All decks", "Battle Ready"]
 
 var _state:  GameState
 var _db:     CardDatabase
-var _gm:     GameManager
+# The match itself: every move goes through it, it advances the phases and plays
+# the AI seats. _state is its state, read here for display only.
+var _session: MatchSession
 var _renderer: BoardRenderer
 var _router: InputRouter
 var _ai_timer:   Timer
@@ -67,7 +69,6 @@ var _handoff_layer: CanvasLayer = null
 # keyboard (Space / Enter) can confirm it exactly like the button does.
 var _handoff_next_player: String = ""
 var _handoff_on_confirm: Callable = Callable()
-var _mulligan_queue: Array[String] = []   # human players still to decide (hotseat)
 var _mulligan_current: String = "p1"      # player the mulligan panel belongs to
 var _mulligan_first: String = ""          # first_player, for the order label
 
@@ -193,7 +194,6 @@ var _mulligan_order_label: Label
 var _mulligan_ready_btn:   Button
 var _mulligan_btn:         Button
 var _mulligan_hint_label:  Label
-var _p1_has_mulliganed:    bool = false
 # True while the panel is showing the "you drew a new hand — Ready to continue"
 # acknowledgement, after this player has already committed a mulligan.
 var _mulligan_awaiting_ack: bool = false
@@ -293,7 +293,6 @@ var _gy_circle_mode:   bool = false    # true = Circle of Life deck search (choo
 var _gy_herod_mode:    bool = false    # true = Herod's Shoulder enter-play deck search (choose_deck_search_to_top; Cancel/Esc = decline — "may", and 413.3 lets a search of a non-public zone fail to find)
 var _gy_dramla_mode:   bool = false    # true = Dramla Lifebender graveyard play (router.play_from_graveyard; Cancel/Esc = don't play)
 var _gy_jocasta_mode:  bool = false    # true = Dark Cleric Jocasta's enter-play fetch (a choose_enter_play_target chain link; Cancel/Esc = decline — "you may")
-var _gy_jocasta_source: String = ""    # the Jocasta instance whose trigger is pending (source_card_id of that link)
 var _gy_selectable:    Dictionary = {}  # reveal-pick: instance_id -> true for cards that pass the filter (others shown red, not pickable). See _gy_filter_active.
 var _gy_reveal_card_type: String = ""   # reveal-pick: required card type, kept so the choice can be re-opened if a pick is refused
 var _gy_filter_active: bool = false   # true = _gy_selectable is authoritative, INCLUDING when empty (reveal-pick with no matching card ⇒ nothing is pickable). Without this an empty dict read as "all selectable" and let the player submit an illegal pick, which the engine refuses — leaving the choice pending forever and hard-locking the turn.
@@ -1644,8 +1643,8 @@ func _combat_point_ui_open() -> bool:
 
 
 # Re-open the discard UI if the engine is waiting on one and nothing is
-# collecting it. Guarded against re-entry: the AI branch of
-# _handle_discard_choice emits events, which comes back through _refresh_ui.
+# collecting it. Guarded against re-entry: opening
+# the picker comes back through _refresh_ui.
 var _ensuring_discard: bool = false
 
 func _ensure_discard_ui() -> void:
@@ -1661,7 +1660,6 @@ func _ensure_discard_ui() -> void:
 	_handle_discard_choice({
 		"player": _state.pending_discard_player,
 		"count":  _state.pending_discard_count,
-		"reason": _discard_reason,
 	})
 	_ensuring_discard = false
 
@@ -1671,7 +1669,7 @@ func _ensure_discard_ui() -> void:
 # each pending choice to a specific player (pending_*_player / _chooser), so the
 # scene's only job is turning "who decides" into "how do I collect it here":
 #
-#   "ai"     — the decider is an AI: the caller auto-resolves via the AI hook.
+#   "ai"     — the decider is an AI: the session answers, nothing to open.
 #   "local"  — the decider is the human in this seat: render the choice inline.
 #   "peek"   — the decider is a human who is NOT in this seat (hotseat): the
 #              router is re-pointed at them so their clicks resolve the choice.
@@ -1681,7 +1679,7 @@ func _ensure_discard_ui() -> void:
 # A network build replaces the "peek" branch alone (serialize the choice, await
 # the remote player's answer) — no card-level code changes.
 func _route_choice(decider: String, visibility: String = "private") -> String:
-	if _type_of(decider) != "human":
+	if _ai_decides(decider):
 		return "ai"
 	if decider == _local_player:
 		# A chained choice can hand the decision back to the seated player while
@@ -1727,8 +1725,9 @@ func _exit_choice_peek_mode() -> void:
 func _on_skip_pressed() -> void:
 	if not _in_ambush_mode or _state.priority_player != _ambush_player:
 		return
+	var skipper := _ambush_player
 	_exit_ambush_mode()
-	var events := StackResolver.pass_priority(_state, _db)
+	var events := _pass_for(skipper)
 	EventBus.emit_events(events)
 	_refresh_ui()
 	_drain_passes()
@@ -2409,13 +2408,14 @@ func _setup_game_state(deck_p1: Deck, deck_p2: Deck) -> void:
 		_db = CardDatabase.new()
 		_db.load_all()
 
-	# GameManager builds the full state: creates zones, places heroes, shuffles
+	# The session builds the full state: creates zones, places heroes, shuffles
 	# decks, draws 7-card starting hands.
-	_gm = GameManager.new()
-	_gm.setup(_db)
-	_gm.add_player("p1", GameManager.HUMAN if _p1_type == "human" else GameManager.AI, deck_p1)
-	_gm.add_player("p2", GameManager.HUMAN if _p2_type == "human" else GameManager.AI, deck_p2)
-	_state = _gm.build_state()
+	_session = MatchSession.create(_db, [
+		{"id": "p1", "deck": deck_p1, "ai": _p1_ai},
+		{"id": "p2", "deck": deck_p2, "ai": _p2_ai},
+	])
+	_state = _session.state
+	_router.session = _session
 	# Resource stacking reads pose/name straight from the state (pure rendering).
 	_renderer.set_state_context(_state, _db)
 
@@ -2489,7 +2489,7 @@ func _short_hero_name(pid: String) -> String:
 # and picks random; a normal start or rematch shows a selection screen.
 func _choose_first_player() -> void:
 	if not _prompt_first_player:
-		_begin_game(_state.random_seat())
+		_begin_game("")
 		return
 
 	_first_player_layer = CanvasLayer.new()
@@ -2535,15 +2535,12 @@ func _on_first_player_chosen(choice: String) -> void:
 	if _first_player_layer:
 		_first_player_layer.queue_free()
 		_first_player_layer = null
-	var first_player: String = choice
-	if first_player == "":
-		first_player = _state.random_seat()
-	_begin_game(first_player)
+	_begin_game(choice)   # "" draws it at random
 
 
 # Start the game — fires phase_changed (ready) which sets up the first window.
 func _begin_game(first_player: String) -> void:
-	var events := TurnManager.start_game(_state, first_player, _db)
+	var events := _session.start(first_player)
 	EventBus.emit_events(events)
 	_refresh_ui()
 	_schedule_next_turn()
@@ -4175,34 +4172,66 @@ func _log_event(event: GameEvent) -> void:
 
 # ── AI ─────────────────────────────────────────────────────────────────────────
 
+# ── Moves ─────────────────────────────────────────────────────────────────────
+# Everything below only builds commands; MatchSession decides what they do. A
+# refused command returns no events.
+
+# The answer to an open decision, from whoever owes it.
+func _decide(kind: String, value: Variant = null) -> Array[GameEvent]:
+	return _session.apply(MatchCommand.make(
+			kind, MatchCommands.owner_of(_state, kind), value))
+
+
+func _pass_for(pid: String) -> Array[GameEvent]:
+	return _session.apply(MatchCommand.make("pass_priority", pid))
+
+
+# Is the match waiting on an AI's answer to a question (not on its next play)?
+func _ai_owes_answer() -> bool:
+	return _session != null and DecisionRequests.is_blocked(_state) \
+			and _session.is_ai(_session.waiting_for())
+
+
+# For the handlers of a decision event: true when `player` is an AI, which the
+# session answers for once the event batch is over. Nothing to open then.
+func _ai_decides(player: String) -> bool:
+	if _type_of(player) == "human":
+		return false
+	_schedule_next_turn.call_deferred()
+	return true
+
+
+# The game must not move: a hand-off is up, or the last redrawn hand is still
+# being looked at (see _start_play).
+func _on_hold() -> bool:
+	return _handoff_pending or not _game_start_events.is_empty()
+
+
 func _do_ai_turn() -> void:
-	if _game_over or _handoff_pending:
+	if _game_over or _on_hold() or _choice_ui_open():
 		return
-	if _state.in_protect_point or _in_protect_mode:
-		return
-	var pid := _state.priority_player
-	var ai: Object = _p1_ai if pid == "p1" else _p2_ai
+	var answering := DecisionRequests.open_kind(_state)
+	var pid := _session.waiting_for()
 	var events: Array[GameEvent]
-	if ai == null:
+	if _session.is_ai(pid):
+		events = _session.step()
+	else:
 		# Hotseat: the OFF-SCREEN human's priority windows auto-pass (their hand
 		# is hidden; protect/strike points are handled separately and still stop)
 		# — unless they have a legal instant response, in which case the window
 		# stops for them (yellow highlights + their own pass button as the skip).
-		if not (_hotseat and pid != _local_player):
+		if answering != "" or not (_hotseat and pid != _local_player):
 			return   # local human's turn — wait for input
 		if _offscreen_has_play(pid) and not _wrap_up_skippable_window(pid):
 			_enter_ambush_mode(pid)
 			return
-		events = StackResolver.pass_priority(_state, _db)
-	else:
-		var action: PendingAction = ai.decide_action(_state, _db, pid)
-		if action != null:
-			events = StackResolver.submit_action(_state, action, _db)
-		else:
-			events = StackResolver.pass_priority(_state, _db)
+		events = _pass_for(pid)
 	await EventBus.emit_events(events)
 	_refresh_ui()
 	_schedule_next_turn()
+	# A combat point's answer opens a window whose own event drains it.
+	if answering != "" and answering not in COMBAT_POINTS:
+		_drain_passes()
 
 
 # ── Event reactions ────────────────────────────────────────────────────────────
@@ -4478,8 +4507,8 @@ func _on_game_event(event: GameEvent, replay: bool = false) -> void:
 			_refresh_ui()
 			_maybe_turbo_pass()
 		"priority_window_closed":
-			# Defer so this event finishes dispatching before TurnManager fires new ones.
-			call_deferred("_on_window_closed")
+			# The session has already advanced the phase; carry on after the batch.
+			_schedule_next_turn.call_deferred()
 		"combat_cancelled":
 			_show_combat_cancelled_notice(event.payload)
 		"combat_concluded":
@@ -4733,58 +4762,39 @@ func _refresh_atk_badges() -> void:
 			att_cn.update_counter(card.real_counter_total())
 
 
-func _on_window_closed() -> void:
-	var events := TurnManager.advance_phase(_state, _db)
+func _handle_mulligan_started(payload: Dictionary) -> void:
+	_mulligan_first = payload.get("first_player", "")
+	_next_mulligan()
+
+
+# Seats decide in turn order: AIs at once, a human through the panel (behind a
+# hand-off in hotseat). Once everybody has, the first turn begins.
+func _next_mulligan() -> void:
+	while _session.phase == "mulligan" and not _session.stalled:
+		var pid := _session.waiting_for()
+		if _session.is_ai(pid):
+			_emit_mulligan_events(_session.step())
+			continue
+		_mulligan_current = pid
+		if _hotseat:
+			_begin_handoff(pid, "mulligan decision", _show_mulligan_panel)
+		else:
+			_show_mulligan_panel()
+		return
+	_start_play()
+
+
+# The first turn's events come with the last mulligan command; they are held
+# until the player who redrew has seen their new hand.
+var _game_start_events: Array[GameEvent] = []
+
+func _start_play() -> void:
+	var events := _game_start_events.duplicate()
+	_game_start_events.clear()
 	EventBus.emit_events(events)
 	_refresh_ui()
 	_schedule_next_turn()
-
-
-func _handle_mulligan_started(payload: Dictionary) -> void:
-	var first: String = payload.get("first_player", "")
-	_p1_has_mulliganed = false
-	_mulligan_first    = first
-
-	var player_order: Array = payload.get("player_order", [])
-	if player_order.is_empty():
-		for pid in _state.players:
-			player_order.append(pid)
-
-	# Queue every undecided human (turn order); AI players commit immediately.
-	_mulligan_queue.clear()
-	for pid in player_order:
-		if _state.mulligan_decided.get(pid, false):
-			continue   # already committed (e.g. chain reaction)
-		if _type_of(pid) == "human":
-			_mulligan_queue.append(pid)
-		else:
-			var pid_ai: Object = _p1_ai if pid == "p1" else _p2_ai
-			var wants: bool = pid_ai.wants_mulligan(_state, _db, pid) if pid_ai else false
-			var events := TurnManager.commit_mulligan(_state, pid, wants, _db)
-			_emit_mulligan_events(events)
-
-	if _mulligan_queue.is_empty():
-		# All-AI table: nobody left to decide, start the game.
-		var start_events := TurnManager.finish_mulligan_if_ready(_state, _db)
-		if not start_events.is_empty():
-			EventBus.emit_events(start_events)
-			_refresh_ui()
-			_schedule_next_turn()
-			_maybe_turbo_pass()
-	elif _hotseat:
-		_advance_mulligan_queue()
-	else:
-		# Single human: show the panel directly, no handoff needed.
-		_mulligan_current = _mulligan_queue.pop_front()
-		_show_mulligan_panel()
-
-
-# Hotseat: hand the screen to the next undecided human, then show their panel.
-func _advance_mulligan_queue() -> void:
-	if _mulligan_queue.is_empty():
-		return
-	_mulligan_current = _mulligan_queue.pop_front()
-	_begin_handoff(_mulligan_current, "mulligan decision", _show_mulligan_panel)
+	_maybe_turbo_pass()
 
 
 func _show_mulligan_panel() -> void:
@@ -4805,14 +4815,13 @@ func _show_mulligan_panel() -> void:
 
 
 func _commit_mulligan(wants: bool) -> void:
-	var events := TurnManager.commit_mulligan(_state, _mulligan_current, wants, _db)
-	_emit_mulligan_events(events)
+	_emit_mulligan_events(_session.apply(
+			MatchCommand.make("mulligan", _mulligan_current, wants)))
 	_refresh_ui()
 	if wants:
 		# The redraw is already on its way (the deck→hand half fires after a short
 		# delay). Keep the panel up with a single "Ready" so this player actually
 		# sees — and hears — their new hand before the seat changes hands.
-		_p1_has_mulliganed       = true
 		_mulligan_awaiting_ack   = true
 		_mulligan_btn.visible    = false
 		_mulligan_ready_btn.text = "Ready  (continue)"
@@ -4820,35 +4829,25 @@ func _commit_mulligan(wants: bool) -> void:
 	_finish_mulligan_decision()
 
 
-# This player is done: hand over to the next undecided human, or — if everyone
-# has decided — end the mulligan phase and start turn 1.
+# This player is done: on to the next one, or to turn 1. The panel is hidden
+# first so it isn't visible behind a hand-off.
 func _finish_mulligan_decision() -> void:
 	_mulligan_awaiting_ack  = false
 	_mulligan_panel.visible = false
-	if _hotseat and not _mulligan_queue.is_empty():
-		# The next human's decision needs its own handoff. The panel is already
-		# hidden so it isn't visible behind the overlay.
-		_advance_mulligan_queue()
-		return
-	if not _mulligan_queue.is_empty():
-		_mulligan_current = _mulligan_queue.pop_front()
-		_show_mulligan_panel()
-		return
-	var events := TurnManager.finish_mulligan_if_ready(_state, _db)
-	if events.is_empty():
-		_mulligan_panel.visible = true   # still waiting on someone else
-		return
-	EventBus.emit_events(events)
-	_refresh_ui()
-	_schedule_next_turn()
-	_maybe_turbo_pass()
+	_next_mulligan()
 
 
 # Emit mulligan events in two phases separated by mulligan_shuffle_done.
 # Phase 1 (hand→deck + shuffle marker) fires immediately.
-# Phase 2 (deck→hand + game start) fires after a short delay so the renderer
+# Phase 2 (deck→hand) fires after a short delay so the renderer
 # has time to finish the hand→deck animations before redraw nodes arrive.
+# The start of turn 1, if it came along, waits for _start_play.
 func _emit_mulligan_events(events: Array[GameEvent]) -> void:
+	for i in events.size():
+		if events[i].event_type == "mulligan_phase_ended":
+			_game_start_events = events.slice(i)
+			events = events.slice(0, i)
+			break
 	var split := -1
 	for i in events.size():
 		if events[i].event_type == "mulligan_shuffle_done":
@@ -4860,8 +4859,6 @@ func _emit_mulligan_events(events: Array[GameEvent]) -> void:
 	EventBus.emit_events(events.slice(0, split + 1))
 	_refresh_ui()
 	var phase2: Array[GameEvent] = events.slice(split + 1)
-	# Turn 1 is started separately (finish_mulligan_if_ready), so this only has to
-	# land the redrawn hand.
 	get_tree().create_timer(0.45).timeout.connect(func() -> void:
 		EventBus.emit_events(phase2)
 		_refresh_ui())
@@ -4936,15 +4933,8 @@ func _on_discard_mode_ended() -> void:
 	_exit_choice_peek_mode()
 	_set_status("")
 	_refresh_ui()
-	if _discard_reason == "wrap_up":
-		_discard_reason = "card_effect"
-		call_deferred("_on_window_closed")
-	else:
-		_schedule_next_turn()
-		_maybe_turbo_pass()
-
-
-var _discard_reason: String = "card_effect"
+	_schedule_next_turn()
+	_maybe_turbo_pass()
 
 
 func _on_control_discard_mode_ended() -> void:
@@ -4990,30 +4980,17 @@ func _on_form_sacrifice_mode_ended() -> void:
 func _handle_form_sacrifice(payload: Dictionary) -> void:
 	var player: String = payload.get("player", "")
 	var candidates: Array = payload.get("candidates", [])
-	var new_id: String = payload.get("new_card_id", "")
 	# The decider is not always the seated player: an Instant Ability carrying a
 	# Form/ongoing segment can be flashed in on the OPPONENT's turn, and control
 	# changes hand a violation to the new controller. Route it. "public" —
 	# every candidate is a card in play, so nothing is hidden and the off-seat
 	# player just clicks.
 	if _route_choice(player, "public") == "ai":
-		# AI: playing a new Form IS the shapeshift — keep the newly played one,
-		# destroy the older Form(s).
-		var keep_id: String = new_id if new_id != "" else \
-				(candidates[0] if not candidates.is_empty() else "")
-		for cid: String in candidates:
-			if cid == keep_id:
-				continue
-			var events := MatchCommands.decide(_state, "choose_form_sacrifice", cid, _db)
-			if not events.is_empty():
-				EventBus.emit_events(events)
-		_refresh_ui()
-		_schedule_next_turn()
-	else:
-		# Human: highlight the in-play Forms; click one to destroy it.
-		_router.start_form_sacrifice_mode(candidates)
-		_set_status("Form (1) — click a highlighted Form to destroy it")
-		_refresh_ui()
+		return
+	# Human: highlight the in-play Forms; click one to destroy it.
+	_router.start_form_sacrifice_mode(candidates)
+	_set_status("Form (1) — click a highlighted Form to destroy it")
+	_refresh_ui()
 
 
 func _handle_unique_sacrifice(payload: Dictionary) -> void:
@@ -5025,22 +5002,11 @@ func _handle_unique_sacrifice(payload: Dictionary) -> void:
 	# every candidate is a card in play, so nothing is hidden and the off-seat
 	# player just clicks.
 	if _route_choice(player, "public") == "ai":
-		# AI: the duplicates are the same card by name — keep the first, destroy
-		# the rest until only one same-named Unique copy remains.
-		var keep_id: String = candidates[0] if not candidates.is_empty() else ""
-		for cid: String in candidates:
-			if cid == keep_id:
-				continue
-			var events := MatchCommands.decide(_state, "choose_unique_sacrifice", cid, _db)
-			if not events.is_empty():
-				EventBus.emit_events(events)
-		_refresh_ui()
-		_schedule_next_turn()
-	else:
-		# Human: highlight the same-named Unique duplicates; click one to destroy it.
-		_router.start_unique_sacrifice_mode(candidates)
-		_set_status("Unique — click a highlighted duplicate to destroy it")
-		_refresh_ui()
+		return
+	# Human: highlight the same-named Unique duplicates; click one to destroy it.
+	_router.start_unique_sacrifice_mode(candidates)
+	_set_status("Unique — click a highlighted duplicate to destroy it")
+	_refresh_ui()
 
 
 func _handle_equipment_sacrifice(payload: Dictionary) -> void:
@@ -5052,92 +5018,23 @@ func _handle_equipment_sacrifice(payload: Dictionary) -> void:
 	# every candidate is a card in play, so nothing is hidden and the off-seat
 	# player just clicks.
 	if _route_choice(player, "public") == "ai":
-		# AI: keep the highest-cost equipment, destroy the rest.
-		var keep_id := _pick_ai_equipment_keep(player, candidates)
-		for cid: String in candidates:
-			if cid == keep_id:
-				continue
-			var events := MatchCommands.decide(_state, "choose_equipment_sacrifice", cid, _db)
-			if not events.is_empty():
-				EventBus.emit_events(events)
-		_refresh_ui()
-		_schedule_next_turn()
-	else:
-		# Human: highlight all same-slot equipment; click one to destroy it.
-		_router.start_equipment_sacrifice_mode(candidates)
-		_set_status("Slot limit exceeded — click a highlighted equipment to destroy it")
-		_refresh_ui()
-
-
-# Returns the instance_id the AI wants to KEEP (the others get destroyed).
-# Strategy: keep highest-cost equipment; tie-break by first in list.
-func _pick_ai_equipment_keep(_player_id: String, candidates: Array) -> String:
-	var best_id: String = candidates[0] if not candidates.is_empty() else ""
-	var best_cost := -1
-	for cid: String in candidates:
-		var c := _state.get_card(cid)
-		var def := _db.get_def(c.card_def_id) as CardDef if c and _db else null
-		var cost := def.cost if def else 0
-		if cost > best_cost:
-			best_cost = cost
-			best_id = cid
-	return best_id
+		return
+	# Human: highlight all same-slot equipment; click one to destroy it.
+	_router.start_equipment_sacrifice_mode(candidates)
+	_set_status("Slot limit exceeded — click a highlighted equipment to destroy it")
+	_refresh_ui()
 
 
 func _handle_discard_choice(payload: Dictionary) -> void:
 	var player: String = payload.get("player", "")
 	var count: int     = payload.get("count", 1)
-	_discard_reason    = payload.get("reason", "card_effect")
 	# A discard is PRIVATE — an off-screen human's hand must stay hidden while
 	# they pick (the "peek" branch of _route_choice does that re-pointing).
 	if _route_choice(player, "private") == "ai":
-		# AI: the AI instance picks each discard (BaseAI: lowest-cost non-quest;
-		# GenericAI: least valuable via sort_valuable_cards).
-		var ai: Object = _p1_ai if player == "p1" else _p2_ai
-		for _i in count:
-			var pick_id := ""
-			if ai is BaseAI:
-				pick_id = (ai as BaseAI).choose_discard_card(_state, _db, player)
-			else:
-				var pick := _pick_ai_discard(player)
-				pick_id = pick.instance_id if pick else ""
-			if pick_id == "":
-				break
-			var events := MatchCommands.decide(_state, "choose_discard", pick_id, _db)
-			EventBus.emit_events(events)
-		_refresh_ui()
-		if _discard_reason == "wrap_up":
-			# Wrap-up done — advance to next player's turn.
-			call_deferred("_on_window_closed")
-		else:
-			_schedule_next_turn()
-	else:
-		# Human (seated, or off-screen with the router already re-pointed at them
-		# by _route_choice): discard mode — red highlights + click to resolve.
-		_router.start_discard_mode(count)
-
-
-# Returns the CardInstance the AI should discard from player_id's hand.
-# Priority: lowest-cost non-quest/location card; fall back to random quest/location.
-func _pick_ai_discard(player_id: String) -> CardInstance:
-	var hand := _state.cards_in_zone(player_id + "_hand")
-	if hand.is_empty():
-		return null
-	var non_resource: Array = []
-	var resource_only: Array = []
-	for card in hand:
-		var def: CardDef = _db.get_def(card.card_def_id) if _db else null
-		if def and def.card_type in ["Quest", "Location"]:
-			resource_only.append(card)
-		else:
-			non_resource.append(card)
-	if not non_resource.is_empty():
-		non_resource.sort_custom(func(a, b) -> bool:
-			var da: CardDef = _db.get_def(a.card_def_id) if _db else null
-			var db_: CardDef = _db.get_def(b.card_def_id) if _db else null
-			return (da.cost if da else 0) < (db_.cost if db_ else 0))
-		return non_resource[0]
-	return resource_only[_state.ai_rng.randi() % resource_only.size()]
+		return
+	# Human (seated, or off-screen with the router already re-pointed at them
+	# by _route_choice): discard mode — red highlights + click to resolve.
+	_router.start_discard_mode(count)
 
 
 # Infernal: "discard a card, or target opponent gains control of [this]."
@@ -5145,28 +5042,12 @@ func _pick_ai_discard(player_id: String) -> CardInstance:
 func _handle_control_discard(payload: Dictionary) -> void:
 	var player: String = payload.get("player", "")
 	var source_id: String = payload.get("source", "")
-	var player_type := _p1_type if player == "p1" else _p2_type
-	if player_type != "human":
-		# AI: a 6-drop body is almost always worth a spare card — discard the
-		# least valuable hand card; decline (give control) only with an empty hand.
-		var ai: Object = _p1_ai if player == "p1" else _p2_ai
-		var pick_id := ""
-		if not _state.cards_in_zone(player + "_hand").is_empty():
-			if ai is BaseAI:
-				pick_id = (ai as BaseAI).choose_discard_card(_state, _db, player)
-			else:
-				var pick := _pick_ai_discard(player)
-				pick_id = pick.instance_id if pick else ""
-		var events := MatchCommands.decide(_state, "choose_control_discard", pick_id, _db) \
-				if pick_id != "" else MatchCommands.decide(_state, "decline_control_discard", null, _db)
-		EventBus.emit_events(events)
-		_refresh_ui()
-		_schedule_next_turn()
-	else:
-		_router.start_control_discard_mode(source_id)
-		_set_status("%s: click a card to discard, or press Space to give the opponent control"
-				% _log_card(source_id))
-		_refresh_ui()
+	if _ai_decides(player):
+		return
+	_router.start_control_discard_mode(source_id)
+	_set_status("%s: click a card to discard, or press Space to give the opponent control"
+			% _log_card(source_id))
+	_refresh_ui()
 
 
 # Nightbloom: "You may put a card from your hand into your resource row face down
@@ -5177,19 +5058,11 @@ func _handle_resource_place_choice(payload: Dictionary) -> void:
 	var player: String = payload.get("player", "")
 	var source_id: String = payload.get("source", "")
 	if _route_choice(player, "private") == "ai":
-		var ai: Object = _p1_ai if player == "p1" else _p2_ai
-		var pick_id := ""
-		if ai is BaseAI:
-			pick_id = (ai as BaseAI).choose_hand_resource(_state, _db, player)
-		var events := MatchCommands.decide(_state, "choose_hand_resource", pick_id, _db) 				if pick_id != "" else MatchCommands.decide(_state, "decline_hand_resource", null, _db)
-		EventBus.emit_events(events)
-		_refresh_ui()
-		_schedule_next_turn()
-	else:
-		_router.start_resource_place_mode(source_id)
-		_set_status("%s: click a card to put into your resource row, or press Space to decline"
-				% _log_card(source_id))
-		_refresh_ui()
+		return
+	_router.start_resource_place_mode(source_id)
+	_set_status("%s: click a card to put into your resource row, or press Space to decline"
+			% _log_card(source_id))
+	_refresh_ui()
 
 
 # Seraph the Exalted: "[Activate] -> Put an ally card from your hand into play if
@@ -5201,21 +5074,11 @@ func _handle_hand_play_choice(payload: Dictionary) -> void:
 	var player: String = payload.get("player", "")
 	var source_id: String = payload.get("source", "")
 	if _route_choice(player, "private") == "ai":
-		var ai: Object = _p1_ai if player == "p1" else _p2_ai
-		var pick_id := ""
-		if ai is BaseAI:
-			pick_id = (ai as BaseAI).choose_hand_play(_state, _db, player)
-		if pick_id == "":
-			var cands := StackResolver.get_hand_play_candidates(_state, player, _db)
-			pick_id = cands[0] if not cands.is_empty() else ""
-		EventBus.emit_events(MatchCommands.decide(_state, "choose_hand_play", pick_id, _db))
-		_refresh_ui()
-		_schedule_next_turn()
-	else:
-		_router.start_hand_play_mode(source_id)
-		_set_status("%s: click an ally card in your hand to put it into play"
-				% _log_card(source_id))
-		_refresh_ui()
+		return
+	_router.start_hand_play_mode(source_id)
+	_set_status("%s: click an ally card in your hand to put it into play"
+			% _log_card(source_id))
+	_refresh_ui()
 
 
 func _handle_pet_sacrifice(payload: Dictionary) -> void:
@@ -5227,47 +5090,11 @@ func _handle_pet_sacrifice(payload: Dictionary) -> void:
 	# every candidate is a card in play, so nothing is hidden and the off-seat
 	# player just clicks.
 	if _route_choice(player, "public") == "ai":
-		# AI: sacrifice ONE pet — the least valuable — and let the engine re-ask.
-		# Destroying every candidate but one would be wrong wherever the capacity
-		# is above 1: with Goldenmoon out, dropping one of two same-named pets
-		# makes the remaining names DISTINCT, which raises the capacity back to 2
-		# and repairs the board on its own. check_pets re-emits
-		# pet_sacrifice_required if it didn't, which re-enters this handler.
-		var drop_id := _pick_ai_pet_drop(player, candidates)
-		if drop_id != "":
-			var events := MatchCommands.decide(_state, "choose_pet_sacrifice", drop_id, _db)
-			if not events.is_empty():
-				EventBus.emit_events(events)
-		_refresh_ui()
-		_schedule_next_turn()
-	else:
-		# Human: highlight all candidate pets; click one to sacrifice it.
-		_router.start_pet_sacrifice_mode(candidates)
-		_set_status("Pet limit exceeded — click a highlighted pet to sacrifice it")
-		_refresh_ui()
-
-
-# Returns the instance_id the AI wants to SACRIFICE — the least valuable pet, so
-# the ones it keeps are the best. Strategy: lowest-cost pet; tie-break by lowest
-# current HP.
-func _pick_ai_pet_drop(_player_id: String, candidates: Array) -> String:
-	if candidates.is_empty():
-		return ""
-	var worst: String = candidates[0]
-	var worst_cost := 999
-	var worst_hp := 999
-	for cid: String in candidates:
-		var card := _state.get_card(cid)
-		if not card:
-			continue
-		var def: CardDef = _db.get_def(card.card_def_id) if _db else null
-		var cost: int = def.cost if def else 0
-		var hp: int = _state.get_current_hp(cid, _db)
-		if cost < worst_cost or (cost == worst_cost and hp < worst_hp):
-			worst_cost = cost
-			worst_hp = hp
-			worst = cid
-	return worst
+		return
+	# Human: highlight all candidate pets; click one to sacrifice it.
+	_router.start_pet_sacrifice_mode(candidates)
+	_set_status("Pet limit exceeded — click a highlighted pet to sacrifice it")
+	_refresh_ui()
 
 
 # Reveal-and-pick quest reward (Big Game Hunter / Kibler's Exotic Pets / Zapped
@@ -5290,109 +5117,52 @@ func _handle_reveal_pick(payload: Dictionary) -> void:
 	# keys off to send the opponent nothing.
 	var visibility := "private" if bool(payload.get("private", false)) else "public"
 	if _route_choice(chooser, visibility) == "ai":
-		# AI keeps the most valuable revealed card of the required type — or, when
-		# choosing for the opponent, hands them the LEAST valuable one.
-		var pick_id := _pick_ai_reveal(selectable, hostile)
-		var events := MatchCommands.decide(_state, "choose_reveal_pick", pick_id, _db)
-		EventBus.emit_events(events)
-		_refresh_ui()
-		_schedule_next_turn()
-	else:
-		# Human: reuse the browser modal. Show ALL revealed cards (like a graveyard
-		# pick); non-matching cards render red and can't be selected. A matching
-		# card MUST be chosen before OK (min 1); if none match, OK sends every
-		# revealed card to the bottom of the deck (min 0, no card to pick).
-		_gy_selectable.clear()
-		for cid: String in selectable:
-			_gy_selectable[cid] = true
-		_gy_filter_active = true
-		_gy_reveal_card_type = card_type
-		var has_pick := not selectable.is_empty()
-		var type_label := "" if card_type == "Any" else card_type + " "
-		var title := "Revealed top %d — choose a %scard to keep (rest go to bottom of deck)" \
-				% [revealed.size(), type_label]
-		if to_top:
-			title = "Looked at top %d — choose one to put back on top (rest go to bottom)" \
-					% revealed.size()
-		elif hostile:
-			title = "%s revealed top %d — %s chooses which card %s keeps (rest to bottom of deck)" \
-					% [player.to_upper(), revealed.size(), chooser.to_upper(), player.to_upper()]
-		elif not has_pick:
-			title = "Revealed top %d — no %scard to keep (all go to bottom of deck)" \
-					% [revealed.size(), type_label]
-		_open_gy_dialog(revealed, false, title, 1 if has_pick else 0, 1, true, [],
-				_gy_card_name(_gy_link_source), _gy_link_source)
-		_gy_reveal_mode = true
-		_gy_cancel_btn.visible = false
-		_gy_confirm_btn.text = "Confirm (C)"
-		if hostile:
-			_set_status("🎯 %s: choose a card to put into %s's hand"
-					% [chooser.to_upper(), player.to_upper()])
-		elif to_top:
-			_set_status("Choose a card to put back on top of your deck")
-		elif has_pick:
-			_set_status("Choose a %scard to put into your hand" % type_label)
-		else:
-			_set_status("No %scard revealed — click OK" % type_label)
-		_refresh_ui()
-
-
-# AI reveal-pick: keep the MOST VALUABLE card, using the AI's shared value
-# heuristic (BaseAI.sort_valuable_cards — cost + rarity + 0.2*(ATK+HP), then the
-# keyword tiebreaks, then random) rather than raw cost. The revealed cards are in
-# the deck, so allies score on printed ATK/HP. When `hostile` (the AI is choosing
-# which card the OPPONENT keeps — The Princess Trapped), the ranking inverts:
-# hand them the LEAST valuable card revealed.
-func _pick_ai_reveal(candidates: Array, hostile: bool = false) -> String:
-	if candidates.is_empty():
-		return ""
-	var ids: Array[String] = []
-	for cid: String in candidates:
-		if _state.get_card(cid):
-			ids.append(cid)
-	if ids.is_empty():
-		return ""
-	var ranked := BaseAI.sort_valuable_cards(_state, _db, ids)
-	return ranked[-1] if hostile else ranked[0]
-
-
-func _handle_enter_play_target(payload: Dictionary) -> void:
-	var card_id: String  = payload.get("card_id", "")
-	var dmg_type: String = payload.get("dmg_type", "")
-	var amount: int      = payload.get("amount", 0)
-	var card := _state.get_card(card_id)
-	if not card:
 		return
-	var ctrl := card.controller
-	var ctrl_type := _p1_type if ctrl == "p1" else _p2_type
-	# Ghank's optional destroy trigger ("you may destroy target exhausted ally
-	# with damage on it") — separate path: AI only destroys OPPOSING allies
-	# (declines otherwise), humans may Esc to decline.
-	if _state.pending_enter_play_effect.get("effect", "") == "destroy_exhausted_damaged_ally":
-		if ctrl_type != "human":
-			var opp := "p2" if ctrl == "p1" else "p1"
-			var best_id := ""
-			var best_cost := -1
-			for tid in StackResolver.get_enter_play_destroy_targets(_state, _db):
-				var t := _state.get_card(tid)
-				if not t or t.controller != opp:
-					continue
-				var tdef := _db.get_def(t.card_def_id) as CardDef
-				var tcost: int = tdef.cost if tdef else 0
-				if tcost > best_cost:
-					best_cost = tcost
-					best_id = tid
-			if best_id == "":
-				EventBus.emit_events(MatchCommands.decide(_state, "decline_enter_play_effect"))
-			else:
-				var dact := PendingAction.make("choose_enter_play_target", ctrl,
-					{"source_card_id": card_id, "target_id": best_id})
-				EventBus.emit_events(StackResolver.submit_action(_state, dact, _db))
-				EventBus.emit_events(StackResolver.pass_priority(_state, _db))
-			_refresh_ui()
-			_schedule_next_turn()
-		else:
-			_begin_enter_play_targeting(ctrl, card_id, dmg_type, amount)
+	# Human: reuse the browser modal. Show ALL revealed cards (like a graveyard
+	# pick); non-matching cards render red and can't be selected. A matching
+	# card MUST be chosen before OK (min 1); if none match, OK sends every
+	# revealed card to the bottom of the deck (min 0, no card to pick).
+	_gy_selectable.clear()
+	for cid: String in selectable:
+		_gy_selectable[cid] = true
+	_gy_filter_active = true
+	_gy_reveal_card_type = card_type
+	var has_pick := not selectable.is_empty()
+	var type_label := "" if card_type == "Any" else card_type + " "
+	var title := "Revealed top %d — choose a %scard to keep (rest go to bottom of deck)" \
+			% [revealed.size(), type_label]
+	if to_top:
+		title = "Looked at top %d — choose one to put back on top (rest go to bottom)" \
+				% revealed.size()
+	elif hostile:
+		title = "%s revealed top %d — %s chooses which card %s keeps (rest to bottom of deck)" \
+				% [player.to_upper(), revealed.size(), chooser.to_upper(), player.to_upper()]
+	elif not has_pick:
+		title = "Revealed top %d — no %scard to keep (all go to bottom of deck)" \
+				% [revealed.size(), type_label]
+	_open_gy_dialog(revealed, false, title, 1 if has_pick else 0, 1, true, [],
+			_gy_card_name(_gy_link_source), _gy_link_source)
+	_gy_reveal_mode = true
+	_gy_cancel_btn.visible = false
+	_gy_confirm_btn.text = "Confirm (C)"
+	if hostile:
+		_set_status("🎯 %s: choose a card to put into %s's hand"
+				% [chooser.to_upper(), player.to_upper()])
+	elif to_top:
+		_set_status("Choose a card to put back on top of your deck")
+	elif has_pick:
+		_set_status("Choose a %scard to put into your hand" % type_label)
+	else:
+		_set_status("No %scard revealed — click OK" % type_label)
+	_refresh_ui()
+
+
+# Who picks and what is on offer is the engine's business (the router asks it);
+# optional effects can be declined with Esc.
+func _handle_enter_play_target(payload: Dictionary) -> void:
+	var card_id: String = payload.get("card_id", "")
+	var card := _state.get_card(card_id)
+	if not card or _ai_decides(card.controller):
 		return
 	# Dark Cleric Jocasta: "you may put target ally card from your graveyard into
 	# your hand." The only enter-play target that lives in a GRAVEYARD, so it is
@@ -5400,25 +5170,9 @@ func _handle_enter_play_target(payload: Dictionary) -> void:
 	# "public" — a graveyard is open information, so the off-seat hotseat player
 	# picks inline with no hand hiding and no handoff.
 	if _state.pending_enter_play_effect.get("effect", "") == "graveyard_to_hand_ally":
-		var jo_route := _route_choice(ctrl, "public")
-		if jo_route == "ai":
-			var jo_pick := ""
-			var jo_ai: Object = _p1_ai if ctrl == "p1" else _p2_ai
-			if jo_ai is BaseAI:
-				jo_pick = (jo_ai as BaseAI).choose_enter_play_graveyard(_state, _db, ctrl)
-			if jo_pick == "":
-				EventBus.emit_events(MatchCommands.decide(_state, "decline_enter_play_effect"))
-			else:
-				var jo_act := PendingAction.make("choose_enter_play_target", ctrl,
-					{"source_card_id": card_id, "target_id": jo_pick})
-				EventBus.emit_events(StackResolver.submit_action(_state, jo_act, _db))
-				EventBus.emit_events(StackResolver.pass_priority(_state, _db))
-			_refresh_ui()
-			_schedule_next_turn()
-			return
-		_gy_jocasta_source = card_id
+		_route_choice(card.controller, "public")
 		_open_gy_dialog(
-				StackResolver.get_enter_play_graveyard_targets(_state, _db, ctrl), false,
+				StackResolver.get_enter_play_graveyard_targets(_state, _db, card.controller), false,
 				"Dark Cleric Jocasta — put an ally card from your graveyard into your hand",
 				0, 1)
 		_gy_jocasta_mode = true
@@ -5427,330 +5181,23 @@ func _handle_enter_play_target(payload: Dictionary) -> void:
 		_set_status("Take an ally card back from your graveyard, or decline")
 		_refresh_ui()
 		return
-	# Hur Shieldsmasher / Zygore Bladebreaker: optional destroy-equipment
-	# trigger. AI only destroys OPPOSING equipment (declines otherwise);
-	# humans may Esc to decline.
-	var enter_eff: String = _state.pending_enter_play_effect.get("effect", "")
-	# Karkas Deathhowl's optional bounce ("you may put target ally into its
-	# owner's hand") — AI only bounces OPPOSING allies (declines otherwise; the
-	# printed text lets a human bounce their own, Karkas included), preferring
-	# the most expensive one. Humans may Esc to decline.
-	if enter_eff == "return_to_hand_ally":
-		if ctrl_type != "human":
-			var opp3 := "p2" if ctrl == "p1" else "p1"
-			var best_id3 := ""
-			var best_cost3 := -1
-			for tid in StackResolver.get_death_target_targets(_state, _db,
-					_state.pending_death_target_player):
-				var t3 := _state.get_card(tid)
-				if not t3 or t3.controller != opp3:
-					continue
-				var tdef3 := _db.get_def(t3.card_def_id) as CardDef
-				var tcost3: int = tdef3.cost if tdef3 else 0
-				if tcost3 > best_cost3:
-					best_cost3 = tcost3
-					best_id3 = tid
-			if best_id3 == "":
-				EventBus.emit_events(MatchCommands.decide(_state, "decline_enter_play_effect"))
-			else:
-				var dact3 := PendingAction.make("choose_enter_play_target", ctrl,
-					{"source_card_id": card_id, "target_id": best_id3})
-				EventBus.emit_events(StackResolver.submit_action(_state, dact3, _db))
-				EventBus.emit_events(StackResolver.pass_priority(_state, _db))
-			_refresh_ui()
-			_schedule_next_turn()
-		else:
-			_begin_enter_play_targeting(ctrl, card_id, dmg_type, amount)
-		return
-	# Bhenn Checks-the-Sky's optional exhaust ("you may exhaust target ally").
-	# AI: the attacking ally of a combat proposal still on the chain first (that
-	# interrupt is why she was flashed in — exhausting it fizzles the proposal
-	# at the 601.3 recheck), otherwise the opponent's most expensive READY ally.
-	# Never our own side; declines when nothing is worth exhausting. Humans may
-	# Esc to decline (the printed text lets them exhaust their own, Bhenn included).
-	if enter_eff == "exhaust_ally":
-		if ctrl_type != "human":
-			var opp4 := "p2" if ctrl == "p1" else "p1"
-			var cands4: Array[String] = StackResolver.get_death_target_targets(_state, _db,
-				_state.pending_death_target_player)
-			var best_id4 := ""
-			var best_cost4 := -1
-			var attacker4 := ""
-			for a in _state.pending_actions:
-				var pa := a as PendingAction
-				if pa.action_type == "propose_combat" and pa.source_player == opp4:
-					attacker4 = pa.params.get("attacker_id", "")
-			if attacker4 != "" and attacker4 in cands4:
-				best_id4 = attacker4
-			else:
-				for tid in cands4:
-					var t4 := _state.get_card(tid)
-					if not t4 or t4.controller != opp4 or t4.is_exhausted:
-						continue
-					var tdef4 := _db.get_def(t4.card_def_id) as CardDef
-					var tcost4: int = tdef4.cost if tdef4 else 0
-					if tcost4 > best_cost4:
-						best_cost4 = tcost4
-						best_id4 = tid
-			if best_id4 == "":
-				EventBus.emit_events(MatchCommands.decide(_state, "decline_enter_play_effect"))
-			else:
-				var dact4 := PendingAction.make("choose_enter_play_target", ctrl,
-					{"source_card_id": card_id, "target_id": best_id4})
-				EventBus.emit_events(StackResolver.submit_action(_state, dact4, _db))
-				EventBus.emit_events(StackResolver.pass_priority(_state, _db))
-			_refresh_ui()
-			_schedule_next_turn()
-		else:
-			_begin_enter_play_targeting(ctrl, card_id, dmg_type, amount)
-		return
-	# Broan Charges-the-Fight's optional ready ("you may ready target ally with
-	# cost 2 or less"). AI: our own EXHAUSTED ally that would be a productive
-	# attacker once readied (highest ATK); declines otherwise.
-	if enter_eff == "ready_ally_cost_max":
-		if ctrl_type != "human":
-			var best_id5 := ""
-			var best_atk5 := 0
-			for tid in StackResolver.get_enter_play_ready_targets(_state, _db, int(amount)):
-				var t5 := _state.get_card(tid)
-				if not t5 or t5.controller != ctrl or not t5.is_exhausted:
-					continue
-				var atk5: int = _state.get_atk(tid, _db)
-				if atk5 > best_atk5:
-					best_atk5 = atk5
-					best_id5 = tid
-			if best_id5 == "":
-				EventBus.emit_events(MatchCommands.decide(_state, "decline_enter_play_effect"))
-			else:
-				var dact5 := PendingAction.make("choose_enter_play_target", ctrl,
-					{"source_card_id": card_id, "target_id": best_id5})
-				EventBus.emit_events(StackResolver.submit_action(_state, dact5, _db))
-				EventBus.emit_events(StackResolver.pass_priority(_state, _db))
-			_refresh_ui()
-			_schedule_next_turn()
-		else:
-			_begin_enter_play_targeting(ctrl, card_id, dmg_type, amount)
-		return
-	# Sister Rot rides the same branch with the ability pool instead. So does
-	# Nyn'jah's steal, whose pool is opposing-only to begin with — the AI's
-	# "most expensive opposing target" heuristic is exactly right for it (the
-	# steal costs nothing and is strictly better the bigger the equipment).
-	if enter_eff == "destroy_armor" or enter_eff == "destroy_armor_or_weapon" \
-			or enter_eff == "destroy_ability" or enter_eff == "steal_equipment":
-		if ctrl_type != "human":
-			var opp2 := "p2" if ctrl == "p1" else "p1"
-			var best_id2 := ""
-			var best_cost2 := -1
-			var include_weapons := enter_eff == "destroy_armor_or_weapon"
-			var cands2: Array[String] = []
-			if enter_eff == "destroy_ability":
-				cands2 = StackResolver.get_enter_play_ability_targets(_state, _db)
-			elif enter_eff == "steal_equipment":
-				cands2 = StackResolver.get_enter_play_steal_targets(_state, _db, ctrl)
-			else:
-				cands2 = StackResolver.get_enter_play_equipment_targets(
-					_state, _db, include_weapons)
-			for tid in cands2:
-				var t2 := _state.get_card(tid)
-				if not t2 or t2.controller != opp2:
-					continue
-				var tdef2 := _db.get_def(t2.card_def_id) as CardDef
-				var tcost2: int = tdef2.cost if tdef2 else 0
-				if tcost2 > best_cost2:
-					best_cost2 = tcost2
-					best_id2 = tid
-			if best_id2 == "":
-				EventBus.emit_events(MatchCommands.decide(_state, "decline_enter_play_effect"))
-			else:
-				var dact2 := PendingAction.make("choose_enter_play_target", ctrl,
-					{"source_card_id": card_id, "target_id": best_id2})
-				EventBus.emit_events(StackResolver.submit_action(_state, dact2, _db))
-				EventBus.emit_events(StackResolver.pass_priority(_state, _db))
-			_refresh_ui()
-			_schedule_next_turn()
-		else:
-			_begin_enter_play_targeting(ctrl, card_id, dmg_type, amount)
-		return
-	# Ra'chee's mandatory heal ("he heals N damage from target hero or ally").
-	# The generic branch below is opponent-only, which is exactly backwards for a
-	# heal — so this one is FRIENDLY-only: our own most-damaged character, hero
-	# first on a tie (it is the one that can't be replaced). The trigger can't be
-	# declined and our hero is always a legal target, so with nothing damaged it
-	# resolves as a no-op on our own hero rather than repairing the opponent.
-	if enter_eff.begins_with("heal_target"):
-		if ctrl_type != "human":
-			var heal_best := ""
-			var heal_best_dmg := -1
-			var ps_own := _state.players.get(ctrl) as PlayerState
-			var heal_cands: Array[String] = []
-			if ps_own and ps_own.hero_instance_id != "":
-				heal_cands.append(ps_own.hero_instance_id)
-			for ally in _state.cards_in_zone(ctrl + "_ally_row"):
-				heal_cands.append(ally.instance_id)
-			for tid in heal_cands:
-				var hact := PendingAction.make("choose_enter_play_target", ctrl,
-					{"source_card_id": card_id, "target_id": tid})
-				if not StackResolver.can_submit(_state, hact, _db):
-					continue
-				var hc := _state.get_card(tid)
-				if not hc:
-					continue
-				if hc.damage_taken > heal_best_dmg:
-					heal_best_dmg = hc.damage_taken
-					heal_best = tid
-			if heal_best != "":
-				var hact2 := PendingAction.make("choose_enter_play_target", ctrl,
-					{"source_card_id": card_id, "target_id": heal_best})
-				EventBus.emit_events(StackResolver.submit_action(_state, hact2, _db))
-				EventBus.emit_events(StackResolver.pass_priority(_state, _db))
-			_refresh_ui()
-			_schedule_next_turn()
-		else:
-			_begin_enter_play_targeting(ctrl, card_id, dmg_type, amount)
-		return
-	if ctrl_type != "human":
-		# AI picks a random valid target — opponents only, never self-harm.
-		var opp := "p2" if ctrl == "p1" else "p1"
-		var targets: Array = []
-		var ps_opp := _state.players.get(opp) as PlayerState
-		if ps_opp and ps_opp.hero_instance_id != "":
-			var act := PendingAction.make("choose_enter_play_target", ctrl,
-				{"source_card_id": card_id, "target_id": ps_opp.hero_instance_id})
-			if StackResolver.can_submit(_state, act, _db):
-				targets.append(ps_opp.hero_instance_id)
-		for ally in _state.cards_in_zone(opp + "_ally_row"):
-			var act := PendingAction.make("choose_enter_play_target", ctrl,
-				{"source_card_id": card_id, "target_id": ally.instance_id})
-			if StackResolver.can_submit(_state, act, _db):
-				targets.append(ally.instance_id)
-		if not targets.is_empty():
-			# Prefer targets that die to this damage. find_lethal returns only the
-			# hero when the hero is lethal (see game_logic/ai/ai_functions.md).
-			var lethal := BaseAI.find_lethal(_state, _db, ctrl, amount)
-			var pool: Array[String] = []
-			for tid in lethal:
-				if tid in targets:
-					pool.append(tid)
-			var target_id: String
-			if not pool.is_empty():
-				# The controlling AI ranks the kills; take its top pick.
-				var ai_obj: Object = _p1_ai if ctrl == "p1" else _p2_ai
-				if ai_obj is BaseAI:
-					pool = (ai_obj as BaseAI).rank_lethal_targets(_state, _db, pool)
-				target_id = pool[0]
-			else:
-				target_id = targets[_state.ai_rng.randi() % targets.size()]
-			var action := PendingAction.make("choose_enter_play_target", ctrl,
-				{"source_card_id": card_id, "target_id": target_id})
-			var events := StackResolver.submit_action(_state, action, _db)
-			EventBus.emit_events(events)
-			var pass_events := StackResolver.pass_priority(_state, _db)
-			EventBus.emit_events(pass_events)
-		_refresh_ui()
-		_schedule_next_turn()
-	else:
-		# Human: enter targeting mode to pick a target.
-		_begin_enter_play_targeting(ctrl, card_id, dmg_type, amount)
+	_begin_enter_play_targeting(card.controller, card_id,
+			payload.get("dmg_type", ""), payload.get("amount", 0))
 
 
 # Ongoing Totem "at the start of each turn" targeted damage (Searing Totem). The
 # totem's controller must pick a hero or ally. Mandatory, direct-call resolution.
 func _handle_trigger_target(payload: Dictionary) -> void:
-	var card_id: String  = payload.get("card_id", "")
-	var ctrl: String     = payload.get("player", "")
-	var dmg_type: String = payload.get("dmg_type", "")
-	var amount: int      = payload.get("amount", 0)
-	var key: String      = payload.get("key", "")
-	var ctrl_type := _p1_type if ctrl == "p1" else _p2_type
-	# The attack-exhaust triggers (Chops / Voss — "target hero or ally"; Gartok —
-	# "target armor") share this choice point but want neither of the pools below:
-	# they are OPTIONAL, and what they are for is denying the protect point, which
-	# is BaseAI.choose_attack_exhaust's whole heuristic. "" declines.
-	if key == "on_attack_exhaust_target" or key == "on_attack_exhaust_armor":
-		if ctrl_type != "human":
-			var ai_obj: Object = _p1_ai if ctrl == "p1" else _p2_ai
-			var pick := ""
-			if ai_obj is BaseAI:
-				pick = (ai_obj as BaseAI).choose_attack_exhaust(_state, _db, ctrl)
-			var ex_events: Array[GameEvent] = []
-			if pick != "":
-				ex_events = MatchCommands.decide(_state, "choose_trigger_target", pick, _db)
-			else:
-				ex_events = MatchCommands.decide(_state, "decline_trigger_target", null, _db)
-			EventBus.emit_events(ex_events)
-			_refresh_ui()
-			_schedule_next_turn()
-		else:
-			# Esc = decline (see _on_targeting_cancelled) — the trigger is optional.
-			_router.start_trigger_targeting(card_id, "", 0)
-			_refresh_ui()
+	if _ai_decides(payload.get("player", "")):
 		return
-	# Spiritual Healing's trigger HEALS, so the generic opponent-only enumeration
-	# below is exactly backwards for it — repair our own board instead (the same
-	# friendly arm Ra'chee's enter-play heal needed). Our most damaged character,
-	# hero winning a tie: it is the one character whose loss ends the game.
-	if ctrl_type != "human" and key == "on_play_ability_heal":
-		var best := ""
-		var best_dmg := -1
-		var ps_own := _state.players.get(ctrl) as PlayerState
-		var own_legal := StackResolver.get_turn_start_trigger_targets(_state, _db,
-				_state.pending_trigger_target_player)
-		var own_pool: Array[String] = []
-		if ps_own and ps_own.hero_instance_id != "":
-			own_pool.append(ps_own.hero_instance_id)
-		for ally in _state.cards_in_zone(ctrl + "_ally_row"):
-			own_pool.append(ally.instance_id)
-		for tid in own_pool:
-			if not (tid in own_legal):
-				continue
-			var c := _state.get_card(tid)
-			if not c:
-				continue
-			# Strictly greater, and the hero is first in the pool, so it keeps a tie.
-			if c.damage_taken > best_dmg:
-				best_dmg = c.damage_taken
-				best = tid
-		if best == "" and not own_legal.is_empty():
-			best = own_legal[0]   # forced to pick: a no-op heal is still legal
-		EventBus.emit_events(MatchCommands.decide(_state, "choose_trigger_target", best, _db))
-		_refresh_ui()
-		_schedule_next_turn()
-		return
-	if ctrl_type != "human":
-		# AI picks a target: prefer an opposing character it can kill with this
-		# damage, else the opposing hero. Never self-harm (AI convention).
-		var opp := "p2" if ctrl == "p1" else "p1"
-		var targets: Array[String] = []
-		var ps_opp := _state.players.get(opp) as PlayerState
-		if ps_opp and ps_opp.hero_instance_id != "":
-			targets.append(ps_opp.hero_instance_id)
-		for ally in _state.cards_in_zone(opp + "_ally_row"):
-			targets.append(ally.instance_id)
-		var legal := StackResolver.get_turn_start_trigger_targets(_state, _db,
-			_state.pending_trigger_target_player)
-		targets = targets.filter(func(t): return t in legal)
-		var target_id := ""
-		if not targets.is_empty():
-			var lethal := BaseAI.find_lethal(_state, _db, ctrl, amount)
-			var pool: Array[String] = []
-			for tid in lethal:
-				if tid in targets:
-					pool.append(tid)
-			if not pool.is_empty():
-				var ai_obj: Object = _p1_ai if ctrl == "p1" else _p2_ai
-				if ai_obj is BaseAI:
-					pool = (ai_obj as BaseAI).rank_lethal_targets(_state, _db, pool)
-				target_id = pool[0]
-			else:
-				target_id = targets[0]   # default: opposing hero (first in list)
-		var events := MatchCommands.decide(_state, "choose_trigger_target", target_id, _db)
-		EventBus.emit_events(events)
-		_refresh_ui()
-		_schedule_next_turn()
+	var card_id: String = payload.get("card_id", "")
+	if String(payload.get("key", "")) in ["on_attack_exhaust_target", "on_attack_exhaust_armor"]:
+		# Chops / Voss / Gartok: optional, Esc = decline (see _on_targeting_cancelled).
+		_router.start_trigger_targeting(card_id, "", 0)
 	else:
-		# Human: enter targeting mode to pick the target hero or ally.
-		_router.start_trigger_targeting(card_id, dmg_type, amount)
-		_refresh_ui()
+		_router.start_trigger_targeting(card_id, payload.get("dmg_type", ""),
+				payload.get("amount", 0))
+	_refresh_ui()
 
 
 # A human finished picking a Totem trigger's target (or the queue advanced). Resume
@@ -5772,16 +5219,6 @@ func _handle_forbidden_pick(payload: Dictionary) -> void:
 	if card_ids.is_empty():
 		return
 	if _route_choice(player, "private") == "ai":
-		var pick := ""
-		var ai_obj: Object = _p1_ai if player == "p1" else _p2_ai
-		if ai_obj is BaseAI:
-			pick = (ai_obj as BaseAI).choose_forbidden_pick(_state, _db, player)
-		if pick == "":
-			pick = String(card_ids[0])
-		var events := MatchCommands.decide(_state, "choose_forbidden_pick", pick, _db)
-		EventBus.emit_events(events)
-		_refresh_ui()
-		_schedule_next_turn()
 		return
 	_open_gy_dialog(card_ids, false,
 			"Forbidden Knowledge — choose a card you removed",
@@ -5799,7 +5236,7 @@ func _resolve_forbidden_pick(pick: String) -> void:
 	if pick == "":
 		return
 	_close_gy_dialog()
-	var events := MatchCommands.decide(_state, "choose_forbidden_pick", pick, _db)
+	var events := _decide("choose_forbidden_pick", pick)
 	_exit_choice_peek_mode()
 	EventBus.emit_events(events)
 	_set_status("")
@@ -5821,14 +5258,6 @@ func _handle_recomb_choice(payload: Dictionary) -> void:
 	var player: String = payload.get("player", "")
 	var card_ids: Array = payload.get("card_ids", [])
 	if _route_choice(player, "public") == "ai":
-		var pick := ""
-		var ai_obj: Object = _p1_ai if player == "p1" else _p2_ai
-		if ai_obj is BaseAI:
-			pick = (ai_obj as BaseAI).choose_recombobulation(_state, _db, player)
-		var events := MatchCommands.decide(_state, "choose_recombobulation", pick, _db)
-		EventBus.emit_events(events)
-		_refresh_ui()
-		_schedule_next_turn()
 		return
 	_open_gy_dialog(card_ids, false,
 			"Operation Recombobulation — put an ally card from your graveyard into your hand",
@@ -5850,14 +5279,6 @@ func _handle_circle_choice(payload: Dictionary) -> void:
 	var card_name: String = payload.get("card_name", "")
 	var card_ids: Array   = payload.get("card_ids", [])
 	if _route_choice(player, "private") == "ai":
-		var pick := ""
-		var ai_obj: Object = _p1_ai if player == "p1" else _p2_ai
-		if ai_obj is BaseAI:
-			pick = (ai_obj as BaseAI).choose_circle_of_life(_state, _db, player, card_name)
-		var events := MatchCommands.decide(_state, "choose_circle_of_life", pick, _db)
-		EventBus.emit_events(events)
-		_refresh_ui()
-		_schedule_next_turn()
 		return
 	_open_gy_dialog(card_ids, false,
 			"Circle of Life — search your deck for another %s" % card_name,
@@ -5883,14 +5304,6 @@ func _handle_deck_search_choice(payload: Dictionary) -> void:
 	var card_type: String = payload.get("card_type", "")
 	var card_ids: Array   = payload.get("card_ids", [])
 	if _route_choice(player, "private") == "ai":
-		var pick := ""
-		var ai_obj: Object = _p1_ai if player == "p1" else _p2_ai
-		if ai_obj is BaseAI:
-			pick = (ai_obj as BaseAI).choose_deck_search_to_top(_state, _db, player, card_type)
-		var events := MatchCommands.decide(_state, "choose_deck_search_to_top", pick, _db)
-		EventBus.emit_events(events)
-		_refresh_ui()
-		_schedule_next_turn()
 		return
 	_open_gy_dialog(card_ids, false,
 			"Search your deck for a %s card, or decline" % card_type, 0, 1, true, [],
@@ -5903,45 +5316,22 @@ func _handle_deck_search_choice(payload: Dictionary) -> void:
 
 
 func _handle_death_target(payload: Dictionary) -> void:
-	# The pool was tested when the trigger was QUEUED, and the destruction that
-	# fired it is often one of several landing together (combat's simultaneous
-	# packets, an AoE), so the last legal target may have died in between. Ask
-	# again before prompting, or the choice opens with nothing to click (706.2).
-	var reval := StackResolver.revalidate_death_trigger(_state, _db)
-	if _state.pending_death_target_player == "":
-		EventBus.emit_events(reval)
-		_refresh_ui()
-		_schedule_next_turn()
-		return
-	if not reval.is_empty():
-		# A different trigger is open now; its own event drives the prompt.
-		EventBus.emit_events(reval)
-		return
 	var card_id: String = payload.get("card_id", "")
 	var ctrl: String    = payload.get("player", "")
-	var ctrl_type := _p1_type if ctrl == "p1" else _p2_type
-	if ctrl_type != "human":
-		var ai_obj: Object = _p1_ai if ctrl == "p1" else _p2_ai
-		var target_id := ""
-		if ai_obj is BaseAI:
-			target_id = (ai_obj as BaseAI).choose_death_target(_state, _db, ctrl)
-		else:
-			# Non-BaseAI fallback: take the first legal target of whatever death
-			# trigger is open (Boneshanks an ally, Vexra Darkfall a hero).
-			var legal := StackResolver.get_active_death_target_targets(_state, _db)
-			target_id = legal[0] if not legal.is_empty() else ""
-		var events := MatchCommands.decide(_state, "choose_death_target", target_id, _db)
-		EventBus.emit_events(events)
-		_refresh_ui()
-		_schedule_next_turn()
-	else:
-		# Human: enter targeting mode to pick the ally to destroy. In hotseat, point
-		# the router at the controller so their pick resolves even off-seat (the
-		# board is public, so no hand-hiding handoff is needed).
-		if _hotseat and ctrl != _local_player:
-			_router.setup(_state, _db, ctrl)
-		_router.start_death_target_targeting(card_id)
-		_refresh_ui()
+	# The session withdraws a trigger whose last legal target died with its source
+	# (706.2). The event is still in the batch: only prompt for the open one.
+	if _state.pending_death_target_player != ctrl or _state.pending_death_triggers.is_empty() \
+			or _state.pending_death_triggers[0].get("card_id", "") != card_id:
+		return
+	if _ai_decides(ctrl):
+		return
+	# Human: enter targeting mode to pick the ally to destroy. In hotseat, point
+	# the router at the controller so their pick resolves even off-seat (the
+	# board is public, so no hand-hiding handoff is needed).
+	if _hotseat and ctrl != _local_player:
+		_router.setup(_state, _db, ctrl)
+	_router.start_death_target_targeting(card_id)
+	_refresh_ui()
 
 
 # A human finished picking a Boneshanks death-trigger target (or the queue
@@ -6026,22 +5416,8 @@ func _handle_quest_choice(payload: Dictionary) -> void:
 	var can_both: bool   = payload.get("can_both", false)
 	# Board-public choice — in hotseat only the input is re-pointed ("peek").
 	if _route_choice(player, "public") == "ai":
-		var ai_obj: Object = _p1_ai if player == "p1" else _p2_ai
-		var chosen: Array = []
-		if ai_obj is BaseAI:
-			chosen = (ai_obj as BaseAI).choose_quest_modes(_state, _db, player)
-		else:
-			# Non-BaseAI fallback: first available mode.
-			for entry in modes:
-				if entry.get("available", false):
-					chosen = [entry.get("mode", "")]
-					break
-		var events := MatchCommands.decide(_state, "choose_quest_modes", chosen, _db)
-		EventBus.emit_events(events)
-		_refresh_ui()
-		_schedule_next_turn()
-	else:
-		_show_quest_choice_popup(quest_id, modes, can_both)
+		return
+	_show_quest_choice_popup(quest_id, modes, can_both)
 
 
 func _show_quest_choice_popup(quest_id: String, modes: Array, can_both: bool) -> void:
@@ -6098,7 +5474,7 @@ func _show_quest_choice_popup(quest_id: String, modes: Array, can_both: bool) ->
 func _pick_quest_modes(chosen: Array) -> void:
 	_clear_quest_choice_nodes()
 	_in_quest_choice_mode = false
-	var events := MatchCommands.decide(_state, "choose_quest_modes", chosen, _db)
+	var events := _decide("choose_quest_modes", chosen)
 	EventBus.emit_events(events)   # may open a sub-choice (its handler takes over)
 	_on_quest_flow_resolved()
 
@@ -6120,24 +5496,13 @@ func _handle_quest_ally_grant_target(payload: Dictionary) -> void:
 	var quest_id: String = payload.get("quest_id", "")
 	var kind: String     = payload.get("kind", "ferocity")
 	if _route_choice(player, "public") == "ai":
-		var ai_obj: Object = _p1_ai if player == "p1" else _p2_ai
-		var target_id := ""
-		if ai_obj is BaseAI:
-			target_id = (ai_obj as BaseAI).choose_quest_ally_grant_target(_state, _db, player)
-		else:
-			var legal := StackResolver.get_quest_ally_grant_targets(_state, _db)
-			target_id = legal[0] if not legal.is_empty() else ""
-		var events := MatchCommands.decide(_state, "choose_quest_ally_grant_target", target_id, _db)
-		EventBus.emit_events(events)
-		_refresh_ui()
-		_schedule_next_turn()
+		return
+	_router.start_quest_ally_grant_targeting(quest_id)
+	if kind == "cannot_attack":
+		_set_status("🍺 Select the ally that can't attack this turn")
 	else:
-		_router.start_quest_ally_grant_targeting(quest_id)
-		if kind == "cannot_attack":
-			_set_status("🍺 Select the ally that can't attack this turn")
-		else:
-			_set_status("🐺 Select the ally that gains ferocity this turn")
-		_refresh_ui()
+		_set_status("🐺 Select the ally that gains ferocity this turn")
+	_refresh_ui()
 
 
 # Dragonkin Menace ("a hero or ally in your party") and A Refugee's Quandary
@@ -6150,24 +5515,13 @@ func _handle_quest_ready_target(payload: Dictionary) -> void:
 	var quest_id: String = payload.get("quest_id", "")
 	var kind: String     = payload.get("kind", "character")
 	if _route_choice(player, "public") == "ai":
-		var ai_obj: Object = _p1_ai if player == "p1" else _p2_ai
-		var target_id := ""
-		if ai_obj is BaseAI:
-			target_id = (ai_obj as BaseAI).choose_quest_ready_target(_state, _db, player)
-		else:
-			var legal := StackResolver.get_active_quest_ready_candidates(_state, _db)
-			target_id = legal[0] if not legal.is_empty() else ""
-		var events := MatchCommands.decide(_state, "choose_quest_ready_target", target_id, _db)
-		EventBus.emit_events(events)
-		_refresh_ui()
-		_schedule_next_turn()
+		return
+	_router.start_quest_ready_targeting(quest_id)
+	if kind == "equipment":
+		_set_status("🛡 Select one of your equipment to ready")
 	else:
-		_router.start_quest_ready_targeting(quest_id)
-		if kind == "equipment":
-			_set_status("🛡 Select one of your equipment to ready")
-		else:
-			_set_status("🐉 Select a hero or ally in your party to ready")
-		_refresh_ui()
+		_set_status("🐉 Select a hero or ally in your party to ready")
+	_refresh_ui()
 
 
 # Galway Steamwhistle: the controller readies one of their own weapons. Board-
@@ -6178,21 +5532,10 @@ func _handle_weapon_ready(payload: Dictionary) -> void:
 	var player: String    = payload.get("player", "")
 	var source_id: String = payload.get("source", "")
 	if _route_choice(player, "public") == "ai":
-		var ai_obj: Object = _p1_ai if player == "p1" else _p2_ai
-		var weapon_id := ""
-		if ai_obj is BaseAI:
-			weapon_id = (ai_obj as BaseAI).choose_weapon_ready(_state, _db, player)
-		else:
-			var legal := StackResolver.get_weapon_ready_candidates(_state, player, _db)
-			weapon_id = legal[0] if not legal.is_empty() else ""
-		var events := MatchCommands.decide(_state, "choose_weapon_ready", weapon_id, _db)
-		EventBus.emit_events(events)
-		_refresh_ui()
-		_schedule_next_turn()
-	else:
-		_router.start_weapon_ready_targeting(source_id)
-		_set_status("⚙ Select one of your weapons to ready")
-		_refresh_ui()
+		return
+	_router.start_weapon_ready_targeting(source_id)
+	_set_status("⚙ Select one of your weapons to ready")
+	_refresh_ui()
 
 
 # Shield Bash: "If you targeted a hero, you may interrupt an ability card played
@@ -6203,15 +5546,6 @@ func _handle_shield_interrupt(payload: Dictionary) -> void:
 	var player: String = payload.get("player", "")
 	var link_ids: Array = payload.get("link_ids", [])
 	if _route_choice(player, "public") == "ai":
-		var ai_obj: Object = _p1_ai if player == "p1" else _p2_ai
-		var pick := ""
-		if ai_obj is BaseAI:
-			pick = (ai_obj as BaseAI).choose_shield_interrupt(_state, _db, player)
-		elif not link_ids.is_empty():
-			pick = link_ids[0] as String
-		EventBus.emit_events(MatchCommands.decide(_state, "choose_shield_interrupt", pick, _db))
-		_refresh_ui()
-		_schedule_next_turn()
 		return
 	_clear_modal_buttons()
 	var buttons: Array = []
@@ -6223,7 +5557,7 @@ func _handle_shield_interrupt(payload: Dictionary) -> void:
 			"text": "Interrupt %s" % (l_def.card_name if l_def else "ability"),
 			"callback": func() -> void:
 				_clear_modal_buttons()
-				EventBus.emit_events(MatchCommands.decide(_state, "choose_shield_interrupt", captured, _db))
+				EventBus.emit_events(_decide("choose_shield_interrupt", captured))
 				_refresh_ui()
 				_schedule_next_turn(),
 		})
@@ -6231,7 +5565,7 @@ func _handle_shield_interrupt(payload: Dictionary) -> void:
 		"text": "Don't interrupt",
 		"callback": func() -> void:
 			_clear_modal_buttons()
-			EventBus.emit_events(MatchCommands.decide(_state, "choose_shield_interrupt", "", _db))
+			EventBus.emit_events(_decide("choose_shield_interrupt", ""))
 			_refresh_ui()
 			_schedule_next_turn(),
 	})
@@ -6250,49 +5584,27 @@ func _handle_scream_bounce(payload: Dictionary) -> void:
 	var player: String = payload.get("player", "")
 	var remaining: int = int(payload.get("remaining", 1))
 	if _route_choice(player, "public") == "ai":
-		var ai_obj: Object = _p1_ai if player == "p1" else _p2_ai
-		var pick_id := ""
-		if ai_obj is BaseAI:
-			pick_id = (ai_obj as BaseAI).choose_scream_bounce(_state, _db, player)
-		else:
-			var own := _state.cards_in_zone(player + "_ally_row")
-			pick_id = own[0].instance_id if not own.is_empty() else ""
-		var events := MatchCommands.decide(_state, "choose_scream_bounce", pick_id, _db)
-		EventBus.emit_events(events)
-		_refresh_ui()
-		_schedule_next_turn()
-	else:
-		var candidates: Array = []
-		for c in _state.cards_in_zone(player + "_ally_row"):
-			candidates.append(c.instance_id)
-		_router.start_scream_bounce_mode(candidates)
-		_set_status("😱 %s: return an ally to your hand (%d left)"
-			% [player.to_upper(), remaining])
-		_refresh_ui()
+		return
+	var candidates: Array = []
+	for c in _state.cards_in_zone(player + "_ally_row"):
+		candidates.append(c.instance_id)
+	_router.start_scream_bounce_mode(candidates)
+	_set_status("😱 %s: return an ally to your hand (%d left)"
+		% [player.to_upper(), remaining])
+	_refresh_ui()
 
 
 # A New Plague: the pending player destroys an ally in their own party.
 func _handle_plague_destroy(payload: Dictionary) -> void:
 	var player: String = payload.get("player", "")
 	if _route_choice(player, "public") == "ai":
-		var ai_obj: Object = _p1_ai if player == "p1" else _p2_ai
-		var pick_id := ""
-		if ai_obj is BaseAI:
-			pick_id = (ai_obj as BaseAI).choose_plague_destroy(_state, _db, player)
-		else:
-			var own := _state.cards_in_zone(player + "_ally_row")
-			pick_id = own[0].instance_id if not own.is_empty() else ""
-		var events := MatchCommands.decide(_state, "choose_plague_destroy", pick_id, _db)
-		EventBus.emit_events(events)
-		_refresh_ui()
-		_schedule_next_turn()
-	else:
-		var candidates: Array = []
-		for c in _state.cards_in_zone(player + "_ally_row"):
-			candidates.append(c.instance_id)
-		_router.start_plague_destroy_mode(candidates)
-		_set_status("☠ %s: choose an ally in your party to destroy" % player.to_upper())
-		_refresh_ui()
+		return
+	var candidates: Array = []
+	for c in _state.cards_in_zone(player + "_ally_row"):
+		candidates.append(c.instance_id)
+	_router.start_plague_destroy_mode(candidates)
+	_set_status("☠ %s: choose an ally in your party to destroy" % player.to_upper())
+	_refresh_ui()
 
 
 # Poison Water: the completer picks any number of cards in their OWN graveyard
@@ -6305,16 +5617,6 @@ func _handle_quest_shuffle(payload: Dictionary) -> void:
 	var player: String  = payload.get("player", "")
 	var card_ids: Array = payload.get("card_ids", [])
 	if _route_choice(player, "public") == "ai":
-		var picks: Array = []
-		var ai_obj: Object = _p1_ai if player == "p1" else _p2_ai
-		if ai_obj is BaseAI:
-			picks = (ai_obj as BaseAI).choose_quest_graveyard_shuffle(_state, _db, player)
-		else:
-			picks = card_ids.duplicate()
-		var events := MatchCommands.decide(_state, "choose_quest_graveyard_shuffle", picks, _db)
-		EventBus.emit_events(events)
-		_refresh_ui()
-		_schedule_next_turn()
 		return
 	_open_gy_dialog(card_ids, false,
 			"Poison Water — shuffle any number of these cards into your deck",
@@ -6330,7 +5632,7 @@ func _handle_quest_shuffle(payload: Dictionary) -> void:
 func _resolve_quest_shuffle_choice(picks: Array) -> void:
 	_gy_quest_shuffle_mode = false
 	_close_gy_dialog()
-	var events := MatchCommands.decide(_state, "choose_quest_graveyard_shuffle", picks, _db)
+	var events := _decide("choose_quest_graveyard_shuffle", picks)
 	EventBus.emit_events(events)
 	_on_quest_flow_resolved()
 
@@ -6342,14 +5644,6 @@ func _handle_stoneform_destroy(payload: Dictionary) -> void:
 	var player: String  = payload.get("player", "")
 	var card_ids: Array = payload.get("candidates", [])
 	if _route_choice(player, "public") == "ai":
-		var picks: Array = []
-		var ai_obj: Object = _p1_ai if player == "p1" else _p2_ai
-		if ai_obj is BaseAI:
-			picks = (ai_obj as BaseAI).choose_stoneform_destroy(_state, _db, player)
-		var events := MatchCommands.decide(_state, "choose_stoneform_destroy", picks, _db)
-		EventBus.emit_events(events)
-		_refresh_ui()
-		_schedule_next_turn()
 		return
 	_open_gy_dialog(card_ids, false,
 			"Stoneform — destroy any number of abilities attached to your hero",
@@ -6365,7 +5659,7 @@ func _handle_stoneform_destroy(payload: Dictionary) -> void:
 func _resolve_stoneform_choice(picks: Array) -> void:
 	_gy_stoneform_mode = false
 	_close_gy_dialog()
-	var events := MatchCommands.decide(_state, "choose_stoneform_destroy", picks, _db)
+	var events := _decide("choose_stoneform_destroy", picks)
 	_exit_choice_peek_mode()
 	EventBus.emit_events(events)
 	_set_status("")
@@ -6382,15 +5676,6 @@ func _handle_vestia_return(payload: Dictionary) -> void:
 	var player: String  = payload.get("player", "")
 	var card_ids: Array = payload.get("candidate_ids", [])
 	if _route_choice(player, "public") == "ai":
-		var pick := ""
-		var ai_obj: Object = _p1_ai if player == "p1" else _p2_ai
-		if ai_obj is BaseAI:
-			pick = (ai_obj as BaseAI).choose_vestia_return(_state, _db, player)
-		var events := MatchCommands.decide(_state, "choose_vestia_return", pick, _db)
-		EventBus.emit_events(events)
-		_refresh_ui()
-		_schedule_next_turn()
-		_drain_passes()
 		return
 	# min 1, not 0: declining is what the Decline button is for, so Confirm must
 	# never be a silent no-op. With exactly one candidate the pick is a formality
@@ -6412,7 +5697,7 @@ func _handle_vestia_return(payload: Dictionary) -> void:
 func _resolve_vestia_choice(pick: String) -> void:
 	_gy_vestia_mode = false
 	_close_gy_dialog()
-	var events := MatchCommands.decide(_state, "choose_vestia_return", pick, _db)
+	var events := _decide("choose_vestia_return", pick)
 	_exit_choice_peek_mode()
 	EventBus.emit_events(events)
 	_set_status("")
@@ -6426,20 +5711,10 @@ func _handle_quest_facedown(payload: Dictionary) -> void:
 	var player: String  = payload.get("player", "")
 	var quest_ids: Array = payload.get("quest_ids", [])
 	if _route_choice(player, "public") == "ai":
-		var ai_obj: Object = _p1_ai if player == "p1" else _p2_ai
-		var pick_id := ""
-		if ai_obj is BaseAI:
-			pick_id = (ai_obj as BaseAI).choose_quest_facedown(_state, _db, player)
-		else:
-			pick_id = quest_ids[0] if not quest_ids.is_empty() else ""
-		var events := MatchCommands.decide(_state, "choose_quest_facedown", pick_id, _db)
-		EventBus.emit_events(events)
-		_refresh_ui()
-		_schedule_next_turn()
-	else:
-		_router.start_quest_facedown_mode(quest_ids)
-		_set_status("🔻 %s: choose one of your quests to turn face down" % player.to_upper())
-		_refresh_ui()
+		return
+	_router.start_quest_facedown_mode(quest_ids)
+	_set_status("🔻 %s: choose one of your quests to turn face down" % player.to_upper())
+	_refresh_ui()
 
 
 # A human resolved a quest-reward sub-pick (or the mode pick itself). Exit the
@@ -6579,7 +5854,7 @@ func _on_targeting_cancelled() -> void:
 	# restart branches below.
 	if _state and _state.pending_trigger_target_player != "" \
 			and _state.pending_trigger_optional:
-		EventBus.emit_events(MatchCommands.decide(_state, "decline_trigger_target", null, _db))
+		EventBus.emit_events(_decide("decline_trigger_target"))
 		_refresh_ui()
 		_drain_passes()
 		return
@@ -6640,7 +5915,7 @@ func _on_targeting_cancelled() -> void:
 			var eff := _state.pending_enter_play_effect
 			# Optional effect (Ghank "you may ...") — Esc means decline.
 			if eff.get("optional", false):
-				EventBus.emit_events(MatchCommands.decide(_state, "decline_enter_play_effect"))
+				EventBus.emit_events(_decide("decline_enter_play_effect"))
 				if _enter_play_peek:
 					_enter_play_peek = false
 					_exit_choice_peek_mode()
@@ -7495,7 +6770,7 @@ func _on_gy_confirm_pressed() -> void:
 			"private": _state.pending_reveal_pick_private,
 		}
 		_close_gy_dialog()
-		var events := MatchCommands.decide(_state, "choose_reveal_pick", pick, _db)
+		var events := _decide("choose_reveal_pick", pick)
 		# Safety net: the engine refuses an illegal pick and leaves the choice
 		# pending — nothing else can resolve it, so re-open rather than stall
 		# the game with a hidden pending choice (see _gy_filter_active).
@@ -7604,7 +6879,7 @@ func _on_gy_cancel_pressed() -> void:
 # hand input back to the seated player and resume driving.
 func _resolve_recomb_choice(pick: String) -> void:
 	_close_gy_dialog()
-	var events := MatchCommands.decide(_state, "choose_recombobulation", pick, _db)
+	var events := _decide("choose_recombobulation", pick)
 	_exit_choice_peek_mode()
 	EventBus.emit_events(events)
 	_set_status("")
@@ -7614,19 +6889,14 @@ func _resolve_recomb_choice(pick: String) -> void:
 
 # Shared exit for Dark Cleric Jocasta's browser: "" declines. Unlike the
 # Recombobulation / Circle fetches this one is NOT a direct call — a pick puts a
-# choose_enter_play_target link on the chain (so the opponent gets a real window
-# before the card comes back), which is why it submits and then passes priority.
+# choose_enter_play_target link on the chain, so the opponent gets a real window
+# before the card comes back.
 func _resolve_jocasta_choice(pick: String) -> void:
-	var source_id := _gy_jocasta_source
-	var src := _state.get_card(source_id)
-	var picker: String = src.controller if src else _local_player
 	_close_gy_dialog()
 	if pick == "":
-		EventBus.emit_events(MatchCommands.decide(_state, "decline_enter_play_effect"))
+		EventBus.emit_events(_decide("decline_enter_play_effect"))
 	else:
-		var act := PendingAction.make("choose_enter_play_target", picker,
-			{"source_card_id": source_id, "target_id": pick})
-		EventBus.emit_events(StackResolver.submit_action(_state, act, _db))
+		EventBus.emit_events(_decide("choose_enter_play_target", pick))
 	_exit_choice_peek_mode()
 	_set_status("")
 	_refresh_ui()
@@ -7638,7 +6908,7 @@ func _resolve_jocasta_choice(pick: String) -> void:
 # input back to the seated player and resume driving.
 func _resolve_circle_choice(pick: String) -> void:
 	_close_gy_dialog()
-	var events := MatchCommands.decide(_state, "choose_circle_of_life", pick, _db)
+	var events := _decide("choose_circle_of_life", pick)
 	_exit_choice_peek_mode()
 	EventBus.emit_events(events)
 	_set_status("")
@@ -7650,7 +6920,7 @@ func _resolve_circle_choice(pick: String) -> void:
 # 413.3). One-shot — unlike the Circle/Recomb queues nothing re-opens after.
 func _resolve_deck_search_choice(pick: String) -> void:
 	_close_gy_dialog()
-	var events := MatchCommands.decide(_state, "choose_deck_search_to_top", pick, _db)
+	var events := _decide("choose_deck_search_to_top", pick)
 	_exit_choice_peek_mode()
 	EventBus.emit_events(events)
 	_set_status("")
@@ -7665,7 +6935,6 @@ func _close_gy_dialog() -> void:
 	# Every `_gy_*_mode` flag at once — the list is read off the script at
 	# _ready, so a new browser mode is closed here without being registered.
 	_restore_defaults(_gy_mode_flags)
-	_gy_jocasta_source = ""
 	_gy_selectable.clear()
 	_gy_filter_active = false
 	_gy_dialog.visible = false
@@ -7751,18 +7020,10 @@ func _handle_protect_point(payload: Dictionary) -> void:
 		return
 	var defending_player := defender.controller
 
-	var defending_type := _p1_type if defending_player == "p1" else _p2_type
-	var defending_ai: Object = _p1_ai if defending_player == "p1" else _p2_ai
-	if defending_type != "human":
-		# AI decides immediately.
-		var protector_id: String = defending_ai.choose_protector(_state, _db, defending_player)
-		var events := MatchCommands.decide(_state, "choose_protector", protector_id, _db)
-		EventBus.emit_events(events)
-		_refresh_ui()
-		_schedule_next_turn()
-	else:
-		# Human player (p1): show inline protect UI over the pass button.
-		_show_protect_inline(protectors, attacker_id, defender_id)
+	if _ai_decides(defending_player):
+		return
+	# Human player (p1): show inline protect UI over the pass button.
+	_show_protect_inline(protectors, attacker_id, defender_id)
 
 
 func _show_protect_inline(protectors: Array, attacker_id: String, defender_id: String) -> void:
@@ -7864,7 +7125,7 @@ func _resolve_protection(protector_id: String) -> void:
 	_protect_defender_id = ""
 	_router.refresh_highlights()
 
-	var events := MatchCommands.decide(_state, "choose_protector", protector_id, _db)
+	var events := _decide("choose_protector", protector_id)
 	EventBus.emit_events(events)
 	_refresh_ui()
 	# NOTE: do NOT call _drain_passes() here. choose_protector's emitted events
@@ -8265,21 +7526,14 @@ func _handle_strike_point(payload: Dictionary) -> void:
 	var weapon_ids: Array       = payload.get("weapon_ids", [])
 	var side: String            = payload.get("side", "attack")
 
-	var striking_type := _p1_type if striking_player == "p1" else _p2_type
-	var striking_ai: Object = _p1_ai if striking_player == "p1" else _p2_ai
-	if striking_type != "human":
-		# AI decides immediately (BaseAI.choose_strike_weapon).
-		var weapon_id: String = striking_ai.choose_strike_weapon(_state, _db, striking_player)
-		var events := MatchCommands.decide(_state, "choose_strike", weapon_id, _db)
-		EventBus.emit_events(events)
-		_refresh_ui()
-		_schedule_next_turn()
-	elif side == "attack" and _router.preferred_strike_weapon in weapon_ids:
+	if _ai_decides(striking_player):
+		return
+	if side == "attack" and _router.preferred_strike_weapon in weapon_ids:
 		# Human attacked via a specific weapon's "Attack" menu — auto-strike with
 		# it instead of prompting again (the weapon was already the player's pick).
 		var weapon_id: String = _router.preferred_strike_weapon
 		_router.preferred_strike_weapon = ""
-		var events := MatchCommands.decide(_state, "choose_strike", weapon_id, _db)
+		var events := _decide("choose_strike", weapon_id)
 		EventBus.emit_events(events)
 		_refresh_ui()
 		_drain_passes()
@@ -8405,7 +7659,7 @@ func _resolve_strike(weapon_id: String) -> void:
 	# the held window (attack_window_opened / defend_window_opened), whose handler
 	# drains synchronously inside emit_events.
 	_answer_choice("strike",
-		func() -> Array: return MatchCommands.decide(_state, "choose_strike", weapon_id, _db),
+		func() -> Array: return _decide("choose_strike", weapon_id),
 		ChoiceTail.COMBAT_WINDOW)
 
 
@@ -8525,20 +7779,9 @@ func _cancel_ally_exhaust() -> void:
 
 func _handle_prevention(payload: Dictionary) -> void:
 	var player: String = payload.get("player", "")
-	var player_type := _p1_type if player == "p1" else _p2_type
-	var ai: Object = _p1_ai if player == "p1" else _p2_ai
-	if player_type != "human":
-		# AI decides one armor per call; choose_prevention re-emits
-		# prevention_opened (re-entering this handler) while the point stays open.
-		var armor_id: String = ai.choose_prevention(_state, _db, player)
-		var events := MatchCommands.decide(_state, "choose_prevention", armor_id, _db)
-		EventBus.emit_events(events)
-		if _state.pending_prevention_player == "":
-			_refresh_ui()
-			_drain_passes()
-			_schedule_next_turn()
-	else:
-		_show_prevention_inline(payload)
+	if _ai_decides(player):
+		return
+	_show_prevention_inline(payload)
 
 
 func _show_prevention_inline(payload: Dictionary) -> void:
@@ -8597,7 +7840,7 @@ func _resolve_prevention(armor_id: String) -> void:
 	_prevention_armor_ids = []
 	_close_choice("prevention")
 
-	var events := MatchCommands.decide(_state, "choose_prevention", armor_id, _db)
+	var events := _decide("choose_prevention", armor_id)
 	EventBus.emit_events(events)
 	# Point still open (another armor / the other hero's packet)? The nested
 	# prevention_opened handler already rebuilt the UI inside emit_events.
@@ -8612,17 +7855,9 @@ func _resolve_prevention(armor_id: String) -> void:
 
 func _handle_ready_point(payload: Dictionary) -> void:
 	var player: String = payload.get("player", "")
-	var player_type := _p1_type if player == "p1" else _p2_type
-	var ai: Object = _p1_ai if player == "p1" else _p2_ai
-	if player_type != "human":
-		# AI decides immediately (BaseAI.choose_ready_on_attack).
-		var pay: bool = ai.choose_ready_on_attack(_state, _db, player)
-		var events := MatchCommands.decide(_state, "choose_ready_on_attack", pay, _db)
-		EventBus.emit_events(events)
-		_refresh_ui()
-		_schedule_next_turn()
-	else:
-		_show_ready_inline(payload)
+	if _ai_decides(player):
+		return
+	_show_ready_inline(payload)
 
 
 func _show_ready_inline(payload: Dictionary) -> void:
@@ -8654,7 +7889,7 @@ func _show_ready_inline(payload: Dictionary) -> void:
 func _resolve_ready(pay: bool) -> void:
 	# COMBAT_WINDOW: choose_ready_on_attack opens the held attack window.
 	_answer_choice("ready",
-		func() -> Array: return MatchCommands.decide(_state, "choose_ready_on_attack", pay, _db),
+		func() -> Array: return _decide("choose_ready_on_attack", pay),
 		ChoiceTail.COMBAT_WINDOW)
 
 
@@ -8662,17 +7897,9 @@ func _resolve_ready(pay: bool) -> void:
 
 func _handle_strike_ready_point(payload: Dictionary) -> void:
 	var player: String = payload.get("player", "")
-	var player_type := _p1_type if player == "p1" else _p2_type
-	var ai: Object = _p1_ai if player == "p1" else _p2_ai
-	if player_type != "human":
-		# AI decides immediately (BaseAI.choose_ready_on_strike).
-		var pay: bool = ai.choose_ready_on_strike(_state, _db, player)
-		var events := MatchCommands.decide(_state, "choose_ready_on_strike", pay, _db)
-		EventBus.emit_events(events)
-		_refresh_ui()
-		_schedule_next_turn()
-	else:
-		_show_strike_ready_inline(payload)
+	if _ai_decides(player):
+		return
+	_show_strike_ready_inline(payload)
 
 
 func _show_strike_ready_inline(payload: Dictionary) -> void:
@@ -8704,7 +7931,7 @@ func _show_strike_ready_inline(payload: Dictionary) -> void:
 func _resolve_strike_ready(pay: bool) -> void:
 	# COMBAT_WINDOW: choose_ready_on_strike opens the held combat window.
 	_answer_choice("strike_ready",
-		func() -> Array: return MatchCommands.decide(_state, "choose_ready_on_strike", pay, _db),
+		func() -> Array: return _decide("choose_ready_on_strike", pay),
 		ChoiceTail.COMBAT_WINDOW)
 
 
@@ -8712,19 +7939,12 @@ func _resolve_strike_ready(pay: bool) -> void:
 
 func _handle_whelp_bounce(payload: Dictionary) -> void:
 	var player: String = payload.get("player", "")
-	var player_type := _p1_type if player == "p1" else _p2_type
-	var ai: Object = _p1_ai if player == "p1" else _p2_ai
 	# The bounce choice is board-public (pay 2 or decline — nothing hidden), so
 	# like the protect/strike points any human decides inline, including the
 	# off-screen hotseat player. Only AI seats auto-resolve; a null AI declines.
-	if player_type != "human":
-		var pay: bool = ai.choose_whelp_bounce(_state, _db, player) if ai else false
-		var events := MatchCommands.decide(_state, "choose_whelp_bounce", pay, _db)
-		EventBus.emit_events(events)
-		_refresh_ui()
-		_schedule_next_turn()
-	else:
-		_show_whelp_bounce_inline(payload)
+	if _ai_decides(player):
+		return
+	_show_whelp_bounce_inline(payload)
 
 
 func _show_whelp_bounce_inline(payload: Dictionary) -> void:
@@ -8762,16 +7982,9 @@ func _show_whelp_bounce_inline(payload: Dictionary) -> void:
 # included. One offer per in-play copy — the engine re-opens this for the next.
 func _handle_feral_rage(payload: Dictionary) -> void:
 	var player: String = payload.get("player", "")
-	var player_type := _p1_type if player == "p1" else _p2_type
-	var ai: Object = _p1_ai if player == "p1" else _p2_ai
-	if player_type != "human":
-		var pay: bool = ai.choose_feral_rage(_state, _db, player) if ai else false
-		var events := MatchCommands.decide(_state, "choose_feral_rage", pay, _db)
-		EventBus.emit_events(events)
-		_refresh_ui()
-		_schedule_next_turn()
-	else:
-		_show_feral_rage_inline(payload)
+	if _ai_decides(player):
+		return
+	_show_feral_rage_inline(payload)
 
 
 func _show_feral_rage_inline(payload: Dictionary) -> void:
@@ -8801,19 +8014,9 @@ func _show_feral_rage_inline(payload: Dictionary) -> void:
 # both buttons are always live; declining destroys the card.
 func _handle_upkeep(payload: Dictionary) -> void:
 	var player: String = payload.get("player", "")
-	var player_type := _p1_type if player == "p1" else _p2_type
-	var ai: Object = _p1_ai if player == "p1" else _p2_ai
-	if player_type != "human":
-		var pay: bool = ai.choose_upkeep(_state, _db, player,
-				String(payload.get("card_id", "")),
-				int(payload.get("cost", 0))) if ai else false
-		var events := MatchCommands.decide(_state, "choose_upkeep", pay, _db)
-		EventBus.emit_events(events)
-		_refresh_ui()
-		_schedule_next_turn()
-		_drain_passes()
-	else:
-		_show_upkeep_inline(payload)
+	if _ai_decides(player):
+		return
+	_show_upkeep_inline(payload)
 
 
 func _show_upkeep_inline(payload: Dictionary) -> void:
@@ -8870,7 +8073,7 @@ func _show_upkeep_inline(payload: Dictionary) -> void:
 
 func _resolve_upkeep(pay: bool) -> void:
 	_answer_choice("upkeep",
-		func() -> Array: return MatchCommands.decide(_state, "choose_upkeep", pay, _db))
+		func() -> Array: return _decide("choose_upkeep", pay))
 
 
 # ── Wisp's graveyard return (703.3a / 709.2b) ────────────────────────────────
@@ -8880,19 +8083,9 @@ func _resolve_upkeep(pay: bool) -> void:
 # hotseat player included. Unlike the upkeep, declining costs nothing.
 func _handle_gy_return(payload: Dictionary) -> void:
 	var player: String = payload.get("player", "")
-	var player_type := _p1_type if player == "p1" else _p2_type
-	var ai: Object = _p1_ai if player == "p1" else _p2_ai
-	if player_type != "human":
-		var pay: bool = ai.choose_gy_return(_state, _db, player,
-				String(payload.get("card_id", "")),
-				int(payload.get("cost", 0))) if ai else false
-		var events := MatchCommands.decide(_state, "choose_gy_return", pay, _db)
-		EventBus.emit_events(events)
-		_refresh_ui()
-		_schedule_next_turn()
-		_drain_passes()
-	else:
-		_show_gy_return_inline(payload)
+	if _ai_decides(player):
+		return
+	_show_gy_return_inline(payload)
 
 
 func _show_gy_return_inline(payload: Dictionary) -> void:
@@ -8929,7 +8122,7 @@ func _show_gy_return_inline(payload: Dictionary) -> void:
 
 func _resolve_gy_return(pay: bool) -> void:
 	_answer_choice("gy_return",
-		func() -> Array: return MatchCommands.decide(_state, "choose_gy_return", pay, _db))
+		func() -> Array: return _decide("choose_gy_return", pay))
 
 
 # ── 708.1a trigger ordering ──────────────────────────────────────────────────
@@ -8945,18 +8138,9 @@ func _resolve_gy_return(pay: bool) -> void:
 func _handle_trigger_order(payload: Dictionary) -> void:
 	var player: String = payload.get("player", "")
 	var ids: Array = payload.get("card_ids", [])
-	var player_type := _p1_type if player == "p1" else _p2_type
-	var ai: Object = _p1_ai if player == "p1" else _p2_ai
-	if player_type != "human":
-		var pick: String = ai.choose_trigger_order(_state, _db, player, ids) if ai \
-			else (String(ids[0]) if not ids.is_empty() else "")
-		var events := MatchCommands.decide(_state, "choose_trigger_order", pick, _db)
-		EventBus.emit_events(events)
-		_refresh_ui()
-		_schedule_next_turn()
-		_drain_passes()
-	else:
-		_show_trigger_order_inline(payload)
+	if _ai_decides(player):
+		return
+	_show_trigger_order_inline(payload)
 
 
 func _show_trigger_order_inline(payload: Dictionary) -> void:
@@ -8978,7 +8162,7 @@ func _show_trigger_order_inline(payload: Dictionary) -> void:
 
 func _resolve_trigger_order(card_id: String) -> void:
 	_answer_choice("trigger_order",
-		func() -> Array: return MatchCommands.decide(_state, "choose_trigger_order", card_id, _db))
+		func() -> Array: return _decide("choose_trigger_order", card_id))
 
 
 # ── Helwen's optional ready (501.1a) ──────────────────────────────────────────
@@ -8988,20 +8172,9 @@ func _resolve_trigger_order(card_id: String) -> void:
 # engine has already left her exhausted and is blocked until this is answered.
 func _handle_ready_choice(payload: Dictionary) -> void:
 	var player: String = payload.get("player", "")
-	var player_type := _p1_type if player == "p1" else _p2_type
-	var ai: Object = _p1_ai if player == "p1" else _p2_ai
-	if player_type != "human":
-		var card_id: String = payload.get("card", "")
-		# A null AI readies — the printed default is to ready, and staying
-		# exhausted is the exception the card grants.
-		var do_ready: bool = ai.choose_ready_card(_state, _db, player, card_id) \
-			if ai else true
-		var events := MatchCommands.decide(_state, "choose_stay_exhausted", do_ready, _db)
-		EventBus.emit_events(events)
-		_refresh_ui()
-		_schedule_next_turn()
-	else:
-		_show_ready_choice_inline(payload)
+	if _ai_decides(player):
+		return
+	_show_ready_choice_inline(payload)
 
 
 func _show_ready_choice_inline(payload: Dictionary) -> void:
@@ -9034,7 +8207,7 @@ func _show_ready_choice_inline(payload: Dictionary) -> void:
 
 func _resolve_ready_choice(do_ready: bool) -> void:
 	_answer_choice("ready_choice",
-		func() -> Array: return MatchCommands.decide(_state, "choose_stay_exhausted", do_ready, _db))
+		func() -> Array: return _decide("choose_stay_exhausted", do_ready))
 
 
 # Form pay-return choice (Bear/Cat Form death trigger). Board-public like the
@@ -9042,16 +8215,9 @@ func _resolve_ready_choice(do_ready: bool) -> void:
 # any human gets the inline pay/decline popup.
 func _handle_form_return(payload: Dictionary) -> void:
 	var player: String = payload.get("player", "")
-	var player_type := _p1_type if player == "p1" else _p2_type
-	var ai: Object = _p1_ai if player == "p1" else _p2_ai
-	if player_type != "human":
-		var pay: bool = ai.choose_form_return(_state, _db, player) if ai else false
-		var events := MatchCommands.decide(_state, "choose_form_return", pay, _db)
-		EventBus.emit_events(events)
-		_refresh_ui()
-		_schedule_next_turn()
-	else:
-		_show_form_return_inline(payload)
+	if _ai_decides(player):
+		return
+	_show_form_return_inline(payload)
 
 
 func _show_form_return_inline(payload: Dictionary) -> void:
@@ -9082,7 +8248,7 @@ func _show_form_return_inline(payload: Dictionary) -> void:
 
 func _resolve_form_return(pay: bool) -> void:
 	_answer_choice("form_return",
-		func() -> Array: return MatchCommands.decide(_state, "choose_form_return", pay, _db))
+		func() -> Array: return _decide("choose_form_return", pay))
 
 
 # Track Humanoids' look. Unlike the whelp bounce this choice is made on PRIVATE
@@ -9093,17 +8259,9 @@ func _resolve_form_return(pay: bool) -> void:
 # Everybody; it is what a two-device build would key off.
 func _handle_track_look(payload: Dictionary) -> void:
 	var player: String = payload.get("player", "")
-	var player_type := _p1_type if player == "p1" else _p2_type
-	var ai: Object = _p1_ai if player == "p1" else _p2_ai
-	if player_type != "human":
-		var to_bottom: bool = ai.choose_track_placement(_state, _db, player) if ai else false
-		var events := MatchCommands.decide(_state, "choose_track_placement", to_bottom, _db)
-		EventBus.emit_events(events)
-		_refresh_ui()
-		_schedule_next_turn()
-		_drain_passes()
-	else:
-		_show_track_look_inline(payload)
+	if _ai_decides(player):
+		return
+	_show_track_look_inline(payload)
 
 
 func _show_track_look_inline(payload: Dictionary) -> void:
@@ -9162,19 +8320,19 @@ func _show_track_look_inline(payload: Dictionary) -> void:
 
 func _resolve_track_look(to_bottom: bool) -> void:
 	_answer_choice("track_look",
-		func() -> Array: return MatchCommands.decide(_state, "choose_track_placement", to_bottom, _db))
+		func() -> Array: return _decide("choose_track_placement", to_bottom))
 
 
 func _resolve_whelp_bounce(pay: bool) -> void:
 	# Combat already concluded; nothing reopens a window. Resume the normal flow.
 	_answer_choice("whelp_bounce",
-		func() -> Array: return MatchCommands.decide(_state, "choose_whelp_bounce", pay, _db))
+		func() -> Array: return _decide("choose_whelp_bounce", pay))
 
 
 func _resolve_feral_rage(pay: bool) -> void:
 	# Combat already concluded; nothing reopens a window. Resume the normal flow.
 	_answer_choice("feral_rage",
-		func() -> Array: return MatchCommands.decide(_state, "choose_feral_rage", pay, _db))
+		func() -> Array: return _decide("choose_feral_rage", pay))
 
 
 # ── Game over ──────────────────────────────────────────────────────────────────
@@ -9521,14 +8679,15 @@ func _on_rematch(adjust: bool) -> void:
 
 
 func _schedule_next_turn() -> void:
-	if _draining or _game_over or _handoff_pending or _in_ambush_mode:
+	if _draining or _game_over or _on_hold() or _in_ambush_mode:
 		return
-	if DecisionRequests.is_blocked(_state) or _choice_ui_open():
-		return  # somebody owes an answer: its handler re-schedules once given
-	var pid := _state.priority_player
-	var pid_type := _p1_type if pid == "p1" else _p2_type
-	# Auto-drive AI players AND, in hotseat, the off-screen human (auto-pass).
-	var auto_driven := pid_type != "human" or (_hotseat and pid != _local_player)
+	if _session == null or _session.phase != "playing" or _choice_ui_open():
+		return
+	var pid := _session.waiting_for()
+	# Auto-drive AI players AND, in hotseat, the off-screen human (auto-pass). A
+	# human who owes an answer gives it through its UI, which re-schedules.
+	var auto_driven := _session.is_ai(pid) or (_hotseat and pid != _local_player
+			and not DecisionRequests.is_blocked(_state))
 	if auto_driven and not _ai_timer.time_left > 0:
 		_ai_timer.start()
 
@@ -9599,6 +8758,8 @@ func _drain_passes() -> void:
 	if _draining:
 		_trace_drain("skip (already draining)")
 		return
+	if _session == null or not _game_start_events.is_empty():
+		return
 	_draining = true
 	_trace_drain("enter")
 	_ai_timer.stop()
@@ -9611,31 +8772,34 @@ func _drain_passes() -> void:
 			_trace_drain("break: handoff/ambush")
 			break
 		var owed := DecisionRequests.open_kind(_state)
-		if _game_over or owed in COMBAT_POINTS or owed == "choose_prevention" \
-				or _combat_point_ui_open():
+		# An AI's answer is part of the drain; a human's stops it.
+		var ai_answers := _ai_owes_answer() and not _choice_ui_open()
+		if _game_over or _combat_point_ui_open() or (not ai_answers
+				and (owed in COMBAT_POINTS or owed == "choose_prevention")):
 			_trace_drain("break: point (%s)" % _trace_pending_reason())
 			break
-		if DecisionRequests.is_blocked(_state) or _choice_ui_open():
+		if not ai_answers and (owed != "" or _choice_ui_open()):
 			_trace_drain("break: choice (%s)" % _trace_pending_reason())
 			_wrap_up_active = false
 			break
 		var in_combat     := _state.combat_attack_window or _state.combat_defend_window
 		var chain_pending := not _state.pending_actions.is_empty()
-		if not in_combat and not chain_pending:
+		if not in_combat and not chain_pending and not ai_answers:
 			_trace_drain("break: nothing pending")
 			break
-		var pid := _state.priority_player
-		var pid_type := _p1_type if pid == "p1" else _p2_type
+		var pid := _session.waiting_for()
 		var events: Array[GameEvent] = []
-		if pid_type == "human" and _hotseat and pid != _local_player:
+		if _session.is_ai(pid):
+			events = _session.step()
+		elif _hotseat and pid != _local_player:
 			# Hotseat off-screen human: auto-pass (hand hidden), unless they have
 			# a legal instant response — then stop the window for them.
 			if _offscreen_has_play(pid) and not _wrap_up_skippable_window(pid):
 				_trace_drain("break: ambush stop for %s" % pid)
 				_enter_ambush_mode(pid)
 				break
-			events = StackResolver.pass_priority(_state, _db)
-		elif pid_type == "human":
+			events = _pass_for(pid)
+		else:
 			# Turbo auto-passes the human's own just-added top chain link even when they
 			# hold a legal instant (LIFO — they'll regain priority if the opponent reacts).
 			var owns_top := _player_owns_top_of_chain(pid)
@@ -9655,7 +8819,7 @@ func _drain_passes() -> void:
 					_log_entry("[color=#667]-- F auto-passed %s --[/color]" \
 							% _describe_priority_stop_reason())
 				_mark_priority_info_seen()
-				events = StackResolver.pass_priority(_state, _db)
+				events = _pass_for(pid)
 			elif LAYER2_NOTHING_CHANGED_AUTOPASS and not owns_top \
 					and not _human_has_new_info(pid):
 				# Layer 2 (mode-independent "nothing changed" auto-pass): the chain
@@ -9664,7 +8828,7 @@ func _drain_passes() -> void:
 				# pass, there's just nothing new to prompt the human about —
 				# so auto-pass regardless of Turbo/Tactical.
 				_mark_priority_info_seen()
-				events = StackResolver.pass_priority(_state, _db)
+				events = _pass_for(pid)
 			elif not owns_top and (_turbo_mode or _wrap_up_active) \
 					and not _router.has_any_legal_play(true):
 				# Layer 3 (Turbo / wrap-up burst): something changed, but there's
@@ -9683,7 +8847,7 @@ func _drain_passes() -> void:
 					_log_entry("[color=#667]-- Turbo skipped %s (no legal response) --[/color]" \
 							% _describe_priority_stop_reason())
 				_mark_priority_info_seen()
-				events = StackResolver.pass_priority(_state, _db)
+				events = _pass_for(pid)
 			elif not owns_top:
 				# Something changed AND you have a legal response (or you're in
 				# Tactical mode): stop and hand priority to the human. New opponent
@@ -9699,16 +8863,7 @@ func _drain_passes() -> void:
 				break
 			else:
 				_mark_priority_info_seen()
-				events = StackResolver.pass_priority(_state, _db)
-		else:
-			var ai: Object = _p1_ai if pid == "p1" else _p2_ai
-			if not ai:
-				break
-			var action: PendingAction = ai.decide_action(_state, _db, pid)
-			if action != null:
-				events = StackResolver.submit_action(_state, action, _db)
-			else:
-				events = StackResolver.pass_priority(_state, _db)
+				events = _pass_for(pid)
 		if events.is_empty():
 			# THE freeze: a link resolved (or a pass fired) emitting nothing, so
 			# the loop stops with priority possibly parked on the other seat.
@@ -9741,8 +8896,8 @@ func _drain_passes() -> void:
 
 
 func _maybe_turbo_pass() -> void:
-	if _draining or _handoff_pending or not (_turbo_mode or _wrap_up_active) \
-			or not _state or not _router:
+	if _draining or _on_hold() or not (_turbo_mode or _wrap_up_active) \
+			or not _state or not _router or _ai_owes_answer():
 		return
 	if _combat_point_ui_open():
 		return
@@ -9939,7 +9094,7 @@ func _is_opponent_action_window() -> bool:
 
 
 func _do_turbo_pass() -> void:
-	if not (_turbo_mode or _wrap_up_active) or not _state or not _router or _handoff_pending:
+	if not (_turbo_mode or _wrap_up_active) or not _state or not _router or _on_hold():
 		return
 	if _state.priority_player != _local_player or _type_of(_local_player) != "human":
 		return
@@ -10064,19 +9219,9 @@ func _resize_prompt_window(lines: int) -> void:
 #    destruction, so the popup names what is at stake rather than saying "decline".
 func _handle_weapon_break_pay(payload: Dictionary) -> void:
 	var player: String = payload.get("player", "")
-	var player_type := _p1_type if player == "p1" else _p2_type
-	var ai: Object = _p1_ai if player == "p1" else _p2_ai
-	if player_type != "human":
-		var pay: bool = false
-		if ai is BaseAI:
-			pay = (ai as BaseAI).choose_weapon_break_pay(_state, _db, player)
-		var events := MatchCommands.decide(_state, "choose_weapon_break_pay", pay, _db)
-		EventBus.emit_events(events)
-		_refresh_ui()
-		_schedule_next_turn()
-		_drain_passes()
-	else:
-		_show_weapon_break_pay_inline(payload)
+	if _ai_decides(player):
+		return
+	_show_weapon_break_pay_inline(payload)
 
 
 func _show_weapon_break_pay_inline(payload: Dictionary) -> void:
@@ -10107,7 +9252,7 @@ func _show_weapon_break_pay_inline(payload: Dictionary) -> void:
 
 func _resolve_weapon_break_pay(pay: bool) -> void:
 	_answer_choice("weapon_break",
-		func() -> Array: return MatchCommands.decide(_state, "choose_weapon_break_pay", pay, _db))
+		func() -> Array: return _decide("choose_weapon_break_pay", pay))
 
 
 # 2. THE PICK, handed to the STRIKER. Mandatory — the payment window was the only
@@ -10117,19 +9262,9 @@ func _resolve_weapon_break_pay(pay: bool) -> void:
 func _handle_weapon_break_choice(payload: Dictionary) -> void:
 	var player: String = payload.get("player", "")
 	var ids: Array = payload.get("candidate_ids", [])
-	var player_type := _p1_type if player == "p1" else _p2_type
-	var ai: Object = _p1_ai if player == "p1" else _p2_ai
-	if player_type != "human":
-		var pick := str(ids[0]) if not ids.is_empty() else ""
-		if ai is BaseAI:
-			pick = (ai as BaseAI).choose_weapon_break(_state, _db, player)
-		var events := MatchCommands.decide(_state, "choose_weapon_break", pick, _db)
-		EventBus.emit_events(events)
-		_refresh_ui()
-		_schedule_next_turn()
-		_drain_passes()
-	else:
-		_show_weapon_break_choice_inline(payload)
+	if _ai_decides(player):
+		return
+	_show_weapon_break_choice_inline(payload)
 
 
 func _show_weapon_break_choice_inline(payload: Dictionary) -> void:
@@ -10149,7 +9284,7 @@ func _show_weapon_break_choice_inline(payload: Dictionary) -> void:
 
 func _resolve_weapon_break_choice(weapon_id: String) -> void:
 	_answer_choice("weapon_break",
-		func() -> Array: return MatchCommands.decide(_state, "choose_weapon_break", weapon_id, _db))
+		func() -> Array: return _decide("choose_weapon_break", weapon_id))
 
 
 

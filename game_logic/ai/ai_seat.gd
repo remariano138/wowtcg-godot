@@ -1,9 +1,7 @@
 class_name AISeat
 extends RefCounted
 
-# Turns a DecisionRequest into the MatchCommand an AI seat answers it with: the
-# headless twin of playtest.gd's _handle_* AI branches (which go away once the
-# scene runs on MatchSession). Choices BaseAI has a hook for go to the hook; the
+# Turns a DecisionRequest into the MatchCommand an AI seat answers it with. Choices BaseAI has a hook for go to the hook; the
 # few it doesn't (uniqueness sacrifices, reveals, enters-play and trigger
 # targets) are settled here. Opponents only for anything harmful, own side only
 # for anything helpful (CLAUDE.md, AI conventions).

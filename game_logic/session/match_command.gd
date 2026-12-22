@@ -11,6 +11,9 @@ extends RefCounted
 var kind: String = ""
 var player_id: String = ""
 var value: Variant = null
+# The number of commands already played when this one was written; -1 = don't
+# care. Lets MatchSession refuse a late or doubled command.
+var seq: int = -1
 
 
 static func make(p_kind: String, p_player: String, p_value: Variant = null) -> MatchCommand:
@@ -22,8 +25,10 @@ static func make(p_kind: String, p_player: String, p_value: Variant = null) -> M
 
 
 func to_dict() -> Dictionary:
-	return {"kind": kind, "player_id": player_id, "value": value}
+	return {"kind": kind, "player_id": player_id, "value": value, "seq": seq}
 
 
 static func from_dict(d: Dictionary) -> MatchCommand:
-	return make(str(d.get("kind", "")), str(d.get("player_id", "")), d.get("value"))
+	var c := make(str(d.get("kind", "")), str(d.get("player_id", "")), d.get("value"))
+	c.seq = int(d.get("seq", -1))
+	return c

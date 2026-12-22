@@ -348,8 +348,8 @@ var _pending_attack_impact: bool = false
 # priority window belonging to the human (ready/draw/action/end phases, and
 # any chain link the human just added themselves) regardless of Turbo/Tactical
 # mode, until either a real decision appears for the human (pending choice,
-# opponent adds a chain link they must respond to) or their own next main
-# action window is reached — whichever comes first, that's the stop.
+# opponent adds a chain link they must respond to) or the turn changes —
+# whichever comes first, that's the stop.
 # WHICH windows a single press may skip, and why, is documented in full at
 # _end_phase_has_consequences / _wrap_up_skippable_window. Read that before
 # widening or narrowing the burst.
@@ -2397,8 +2397,10 @@ func _setup_game_state(deck_p1: Deck, deck_p2: Deck) -> void:
 
 	# Hotseat: hide BOTH hands from the start — the first handoff overlay (mulligan)
 	# reveals the right one. Must run before any card node is placed.
-	if _hotseat:
-		_renderer.set_perspective("__handoff__")
+	# Against an AI, the lone human's seat hides the AI's hand; with two AIs there
+	# is nobody to hide anything from ("" shows both).
+	var all_ai := _p1_type != "human" and _p2_type != "human"
+	_renderer.set_perspective("__handoff__" if _hotseat else ("" if all_ai else _local_player))
 
 	# Real database — only engine_status=implemented cards are loaded. Normally
 	# already loaded by _launch_game's deck authorization; the rematch path
@@ -2487,7 +2489,7 @@ func _short_hero_name(pid: String) -> String:
 # and picks random; a normal start or rematch shows a selection screen.
 func _choose_first_player() -> void:
 	if not _prompt_first_player:
-		_begin_game("p1" if randi() % 2 == 0 else "p2")
+		_begin_game(_state.random_seat())
 		return
 
 	_first_player_layer = CanvasLayer.new()
@@ -2535,7 +2537,7 @@ func _on_first_player_chosen(choice: String) -> void:
 		_first_player_layer = null
 	var first_player: String = choice
 	if first_player == "":
-		first_player = "p1" if randi() % 2 == 0 else "p2"
+		first_player = _state.random_seat()
 	_begin_game(first_player)
 
 
@@ -3416,10 +3418,12 @@ func _update_pass_btn() -> void:
 	var my_turn    := _state.priority_player == _local_player
 	var has_plays  := _router.has_any_legal_play()
 	var chain_busy := not _state.pending_actions.is_empty()
-	var in_action  := _state.phase == "action"
+	# Only the seated player's own action / end window ends a turn, and only that
+	# one needs Ctrl+Space. Same test as the key itself, so they always agree.
+	var wraps_up   := _is_wrap_up_pass()
+	var wrap_text  := "Wrap Up" if _state.phase == "action" else "End Turn"
 	var in_attack  := _state.combat_attack_window
 	var in_defend  := _state.combat_defend_window
-	var is_p1_turn := _state.turn_player == _local_player
 
 	_pass_btn.disabled = not my_turn or _state.pending_pet_sacrifice_player == _local_player \
 		or _state.pending_equip_sacrifice_player == _local_player \
@@ -3491,11 +3495,8 @@ func _update_pass_btn() -> void:
 			# A pass inside a combat window never wraps up the turn — it only
 			# advances to the next combat step (602.2 / 602.3 / 603). Say which.
 			_pass_btn.text = "No legal play — Pass to %s  [Space]" % _next_combat_step()
-		elif in_action:
-			_pass_btn.text = "No legal play — Wrap Up  [Ctrl+Space]"
-		elif _state.phase == "end":
-			_pass_btn.text = "No legal play — %s  [Ctrl+Space]" \
-					% ("End Turn" if is_p1_turn else "Take Turn")
+		elif wraps_up:
+			_pass_btn.text = "No legal play — %s  [Ctrl+Space]" % wrap_text
 		else:
 			_pass_btn.text = "No legal play — Pass  [Space]"
 		_pass_btn.modulate = Palette.WARNING
@@ -3511,12 +3512,13 @@ func _update_pass_btn() -> void:
 	elif in_defend:
 		_pass_btn.text     = "Defense window : fight on!  [Space] · auto-pass [F]"
 		_pass_btn.modulate = Palette.ATTENTION
-	elif in_action:
-		_pass_btn.text     = "Wrap Up  [Ctrl+Space]"
+	elif wraps_up:
+		_pass_btn.text     = "%s  [Ctrl+Space]" % wrap_text
 		_pass_btn.modulate = Palette.PASS_QUIET
-	elif _state.phase == "end":
-		_pass_btn.text     = ("End Turn  [Ctrl+Space]" if is_p1_turn else "Take Turn  [Ctrl+Space]")
-		_pass_btn.modulate = Palette.PASS_QUIET
+	elif _state.phase in ["action", "end"]:
+		# The opponent's turn: a chance to respond, nothing of ours is ending.
+		_pass_btn.text     = "Pass Priority  [Space]"
+		_pass_btn.modulate = Color(1.0, 1.0, 1.0)
 	else:
 		# Ready/draw phase, chain empty — passing closes a short mandatory window
 		_pass_btn.text     = "Pass  [Space]"
@@ -4307,6 +4309,9 @@ func _on_game_event(event: GameEvent, replay: bool = false) -> void:
 		return
 	match event.event_type:
 		"turn_changed":
+			# Ctrl+Space ended THAT turn. Left on, the burst would carry through
+			# the next main window too, and against a quiet AI skip whole turns.
+			_wrap_up_active = false
 			# End-of-turn heal: force a reconcile (which also ends any lingering pulse
 			# cue) so any card left crooked/un-exhausted after a power or attack
 			# animation snaps to its true orientation.
@@ -5132,7 +5137,7 @@ func _pick_ai_discard(player_id: String) -> CardInstance:
 			var db_: CardDef = _db.get_def(b.card_def_id) if _db else null
 			return (da.cost if da else 0) < (db_.cost if db_ else 0))
 		return non_resource[0]
-	return resource_only[randi() % resource_only.size()]
+	return resource_only[_state.ai_rng.randi() % resource_only.size()]
 
 
 # Infernal: "discard a card, or target opponent gains control of [this]."
@@ -5634,7 +5639,7 @@ func _handle_enter_play_target(payload: Dictionary) -> void:
 					pool = (ai_obj as BaseAI).rank_lethal_targets(_state, _db, pool)
 				target_id = pool[0]
 			else:
-				target_id = targets[randi() % targets.size()]
+				target_id = targets[_state.ai_rng.randi() % targets.size()]
 			var action := PendingAction.make("choose_enter_play_target", ctrl,
 				{"source_card_id": card_id, "target_id": target_id})
 			var events := StackResolver.submit_action(_state, action, _db)

@@ -191,6 +191,12 @@ static func _context(state: GameState, kind: String) -> Dictionary:
 	match kind:
 		"choose_enter_play_target":
 			return state.pending_enter_play_effect.duplicate(true)
+		"choose_trigger_target":
+			var t := StackResolver.get_active_trigger(state)
+			var args: Array = t.get("args", [])
+			return {"source": t.get("card_id", ""), "key": t.get("key", ""),
+				"amount": int(args[0]) if args.size() > 0 else 0,
+				"dmg_type": str(args[1]) if args.size() > 1 else ""}
 		"choose_stay_exhausted":
 			return {"card": state.pending_ready_choice_ids[0]} \
 					if not state.pending_ready_choice_ids.is_empty() else {}

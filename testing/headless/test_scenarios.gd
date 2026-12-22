@@ -37036,7 +37036,7 @@ func _test_track_humanoids_scope_and_empty_deck() -> void:
 	# roughly right — the point is that both branches are reachable and keeping
 	# dominates, not the exact draw.
 	var ai := BaseAI.new()
-	seed(12345)
+	state.seed_random(12345)
 	var bottom := 0
 	for i in 400:
 		if ai.choose_track_placement(state, db, "p1"):

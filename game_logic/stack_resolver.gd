@@ -11896,7 +11896,7 @@ static func choose_circle_of_life(state: GameState, card_id: String, db) -> Arra
 		events.append(GameEvent.circle_put_into_play(pid, card_id, nm))
 	# Rule 413.2: the owner shuffles his deck after the search — whether or not
 	# a card was found, since the search happened either way.
-	state.zones[pid + "_deck"].card_ids.shuffle()
+	state.shuffle(state.zones[pid + "_deck"].card_ids)
 	events.append(GameEvent.deck_shuffled(pid))
 	events.append_array(_open_next_circle(state, db))
 	return events
@@ -11982,7 +11982,7 @@ static func choose_deck_search_to_top(state: GameState, card_id: String,
 	if found:
 		events.append(GameEvent.card_revealed_from_deck(card_id, pid))
 	if deck_zone:
-		deck_zone.card_ids.shuffle()
+		state.shuffle(deck_zone.card_ids)
 		if found:
 			deck_zone.card_ids.erase(card_id)
 			deck_zone.card_ids.push_front(card_id)
@@ -13221,7 +13221,7 @@ static func _deck_to_hand(state: GameState, player_id: String,
 		events.append_array(GameLogic.move_card(state, tid, player_id + "_hand"))
 	var deck_zone := state.zones.get(player_id + "_deck") as Zone
 	if deck_zone:
-		deck_zone.card_ids.shuffle()
+		state.shuffle(deck_zone.card_ids)
 		events.append(GameEvent.make("deck_shuffled", {"player": player_id}))
 	return events
 
@@ -17208,6 +17208,22 @@ static func _clear_pending_trigger_target(state: GameState) -> void:
 	state.pending_trigger_target_player = ""
 	state.pending_trigger_target_kind   = "character"
 	state.pending_trigger_optional      = false
+
+
+# The queued trigger awaiting a target, {} when none: the same entry
+# choose_trigger_target will take out of its queue.
+static func get_active_trigger(state: GameState) -> Dictionary:
+	if state.pending_trigger_target_player == "":
+		return {}
+	match state.pending_trigger_kind:
+		"combat":
+			return state.pending_combat_triggers[0] \
+					if not state.pending_combat_triggers.is_empty() else {}
+		"play":
+			return state.pending_play_triggers[0] \
+					if not state.pending_play_triggers.is_empty() else {}
+	var idx := _next_trigger_index(state, state.pending_trigger_target_player)
+	return state.pending_turn_start_triggers[idx] if idx >= 0 else {}
 
 
 # The legal targets of whichever trigger is currently awaiting a target — the ONE

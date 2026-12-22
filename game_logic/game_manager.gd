@@ -31,12 +31,16 @@ func add_player(player_id: String, player_type: String, deck: Deck) -> void:
 	_players.append({"id": player_id, "type": player_type, "deck": deck})
 
 
-func build_state() -> GameState:
+# game_seed fixes every random draw of the match (shuffles, AI tie-breaks), so
+# the same seed and the same commands replay the same game. 0 = pick one.
+func build_state(game_seed: int = 0) -> GameState:
 	var player_ids: Array[String] = []
 	for p in _players:
 		player_ids.append(p["id"])
 
 	var state := GameState.create_new(player_ids)
+	if game_seed != 0:
+		state.seed_random(game_seed)
 
 	for p in _players:
 		var pid: String   = p["id"]
@@ -47,7 +51,7 @@ func build_state() -> GameState:
 
 		# Shuffle deck and populate deck zone.
 		var shuffled := deck.card_def_ids.duplicate()
-		shuffled.shuffle()
+		state.shuffle(shuffled)
 		for i in shuffled.size():
 			var inst_id := "%s_deck_%d" % [pid, i]
 			var card := CardInstance.create(inst_id, shuffled[i], pid, pid + "_deck")

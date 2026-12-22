@@ -64,7 +64,7 @@ jouent à **deux joueurs**, mais la structure doit **accepter N sièges**.
 | Blocage | Constat factuel |
 |---|---|
 | **Sérialisation incomplète** | `GameState.to_dict()` ne couvre que 17 champs sur 159 variables ; il manque notamment `first_player`, `mulligan_*`, `decked_players` et tous les `pending_*` (plus de 120 champs de décisions en cours). `PlayerState.to_dict()` couvre 6 champs sur 16 (manquent `damage_prevention`, `melee_strike_discount`, `rapid_fire_ready_cost`, `next_card_cost_mod`, `next_card_cost_mod_type`, `cold_blood_from_index`, `recomb_from_index`, `ranged_weapon_atk_bonus`, `weapon_atk_bonus_this_turn`, `party_atk_buffs_this_turn`). `GameEvent` n'a pas de `to_dict` / `from_dict`. Le seul test de round-trip (`testing/headless/test_primitives.gd:553`) ne vérifie qu'une poignée de champs. |
-| **Aléatoire global non maîtrisé** | Mélanges et IA utilisent le RNG global : `Array.shuffle()` (API de tableau globale, sans graine) dans `game_logic/game_manager.gd:47`, `game_logic/turn_manager.gd:49`, `game_logic/actions/primitives.gd:1342/1363/1384`, `game_logic/stack_resolver.gd:12160/12246/13485` ; `randi()`/`randf()` dans `game_logic/ai/base_ai.gd` (2719, 3406, 3550, 4643, 5318, 6609) et `game_logic/ai/full_random_ai.gd` (20, 177, 188). Aucune graine n'est stockée dans l'état ; les mélanges ne sont pas rejouables. |
+| **Aléatoire global** ✅ | Réglé (A6) : `GameState.rng` (règles) et `GameState.ai_rng` (IA) partent de `game_seed` ; mélanges via `state.shuffle()`. Un test refuse tout retour au générateur global. |
 | **Orchestration dans la vue** | `testing/playtest/playtest.gd` (10 589 lignes) porte la boucle de jeu : `_do_ai_turn`, `_drain_passes` (limite 30 itérations), `_maybe_turbo_pass`, `_route_choice` (visibilité privée/publique, peek hotseat), timers `_ai_timer` / `_reconcile_timer`, mulligan, choix du premier joueur, sideboard. Il n'existe pas de contrôleur de match headless. |
 | **Décisions hors `PendingAction`** | 46 fonctions `choose_*` / `decline_*` statiques dans `game_logic/stack_resolver.gd` (hors `submit_action` et `pass_priority`), plus `TurnManager.commit_mulligan` / `advance_phase`, appelées directement par `input/input_router.gd` (5 236 lignes) et `playtest.gd`. La liste des `pending_*` bloquants est recopiée à plusieurs endroits (`_drain_passes`, `_maybe_turbo_pass`, `_mandatory_choice_open` ; 148 références aux modes `_in_*_mode` dans `playtest.gd`). |
 | **Pacing couplé au bus** | `game_logic/events/event_bus.gd` contient `await get_tree().create_timer(pause).timeout` dans `emit_events` : un hôte headless serait ralenti par les animations ; le rythme doit passer côté vue. |
@@ -244,9 +244,11 @@ Chaque action est une PR testable ; le jeu solo fonctionne à chaque étape.
 | A3 ✅ | Priorité à N joueurs (« tous ont passé ») | M0 |
 | A4 ✅ | Toutes les décisions deviennent des `MatchCommand` | M2 |
 | A5 ✅ | `DecisionRequest` (le choix du joueur ciblé, sans objet à 2 joueurs, s'ajoutera comme une décision de plus) | M2 |
-| A6 | `MatchSession` headless, RNG à graine, issue #8 | M1/M2 |
-| A7 | Sérialisation complète + round-trip | M1 |
-| A8 | `MatchView` + redacteur | M2 |
+| A6a ✅ | RNG à graine dans l'état : même graine + mêmes commandes = même partie | M1 |
+| A6b ✅ | `MatchSession` headless : boucle, sièges IA (`AISeat`), contrôle des commandes, enregistrement et rejeu | M2 |
+| A6c | `playtest.gd` branché sur `MatchSession` + issue #8 (`_input`, `_try_pass`) | M2 |
+| A7 | Sérialisation complète + round-trip (y compris `MatchSession._wrap_up`) | M1 |
+| A8 | `MatchView` + redacteur. À masquer aussi : la graine et l'état des RNG, et les `instance_id` (`p2_deck_17` donne la place de la carte dans le mélange initial) | M2 |
 | A9 | Le client lit une vue ; solo via `LoopbackTransport` | M2/M4 |
 | A10 | Transport ENet + protocole + lobby « héberger / rejoindre par IP » | M3/M4 |
 | A11 | Export Windows, images, VPN | M5 |

@@ -674,6 +674,43 @@ var mulligan_decided: Dictionary = {}
 var mulligan_wants:   Dictionary = {}
 
 
+# ── Randomness ─────────────────────────────────────────────────────────────────
+# Every random draw of a match comes from here, never from the global randi():
+# one seed plus the players' commands then replays the exact same game.
+#   rng     the RULES: deck shuffles, who goes first.
+#   ai_rng  the AIs' tie-breaks. Apart, so that replaying a game from its
+#           commands alone (no AI thinking) still shuffles the same way.
+# HIDDEN INFORMATION: the seed gives away every deck order. It never leaves the
+# host (network plan A8).
+var game_seed: int = 0
+var rng := RandomNumberGenerator.new()
+var ai_rng := RandomNumberGenerator.new()
+
+
+func _init() -> void:
+	seed_random(((randi() << 31) | (randi() & 0x7FFFFFFF)) & 0x7FFFFFFFFFFFFFFF)
+
+
+func seed_random(p_seed: int) -> void:
+	game_seed = p_seed
+	rng.seed = p_seed
+	ai_rng.seed = hash("ai:%d" % p_seed)
+
+
+# In-place Fisher-Yates. Array.shuffle() only knows the global generator.
+func shuffle(items: Array, source: RandomNumberGenerator = rng) -> void:
+	for i in range(items.size() - 1, 0, -1):
+		var j := source.randi_range(0, i)
+		var tmp: Variant = items[i]
+		items[i] = items[j]
+		items[j] = tmp
+
+
+func random_seat() -> String:
+	var order := seats()
+	return order[rng.randi_range(0, order.size() - 1)]
+
+
 # ── Factory ────────────────────────────────────────────────────────────────────
 static func create_new(player_ids: Array[String]) -> GameState:
 	var gs := GameState.new()
@@ -2032,6 +2069,10 @@ func to_dict() -> Dictionary:
 		"draws_locked_this_turn": draws_locked_this_turn,
 		"pending_actions":   _serialize_pending_actions(),
 		"consecutive_passes": consecutive_passes,
+		# Strings: 64-bit integers don't survive JSON's floating-point numbers.
+		"game_seed":         str(game_seed),
+		"rng_state":         str(rng.state),
+		"ai_rng_state":      str(ai_rng.state),
 	}
 
 static func from_dict(d: Dictionary) -> GameState:
@@ -2060,6 +2101,10 @@ static func from_dict(d: Dictionary) -> GameState:
 	gs.consecutive_passes = d.get("consecutive_passes", 0)
 	for a in d.get("pending_actions", []):
 		gs.pending_actions.append(PendingAction.from_dict(a))
+	if d.has("game_seed"):
+		gs.seed_random(int(d["game_seed"]))
+		gs.rng.state = int(d.get("rng_state", str(gs.rng.state)))
+		gs.ai_rng.state = int(d.get("ai_rng_state", str(gs.ai_rng.state)))
 	return gs
 
 

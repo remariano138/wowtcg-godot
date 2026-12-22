@@ -4,7 +4,6 @@ extends Node
 # Translates human input into MatchCommands applied by the MatchSession.
 #
 # Responsibilities:
-#   - Spacebar / Enter → pass_priority
 #   - Card click → build PendingAction → _submit
 #   - Emit highlights_updated so BoardRenderer can tint playable cards
 #
@@ -305,24 +304,7 @@ func set_highlight_color(color: Color) -> void:
 
 
 # ── Input handling ─────────────────────────────────────────────────────────────
-
-func _unhandled_input(event: InputEvent) -> void:
-	if not state:
-		return
-	if event.is_action_pressed("ui_accept"):   # Spacebar or Enter
-		pass_priority_action()
-		get_viewport().set_input_as_handled()
-	elif event.is_action_pressed("ui_cancel"): # Escape
-		if _modal_pending_card != "":
-			cancel_modal_choice()
-		elif _targeting_action_type == "choose_quest_ally_grant":
-			pass   # mandatory quest-reward pick — Esc must not strand the choice
-		elif _targeting_source != "":
-			cancel_targeting()
-		else:
-			retract_last_action()
-		get_viewport().set_input_as_handled()
-
+# Card clicks only: the scene owns the keyboard (playtest.gd, _press_key).
 
 # Called by BoardRenderer when a card visual is clicked.
 func handle_card_click(instance_id: String) -> void:
@@ -2512,7 +2494,7 @@ func _handle_power_targeting_click(instance_id: String) -> void:
 		cancel_targeting()
 
 
-# Called by spacebar handler and also exposed so the scene can wire a button.
+# The Retract button.
 func retract_last_action() -> void:
 	if not state or not StackResolver.can_retract(state, local_player):
 		return

@@ -247,7 +247,7 @@ Chaque action est une PR testable ; le jeu solo fonctionne à chaque étape.
 | A6a ✅ | RNG à graine dans l'état : même graine + mêmes commandes = même partie | M1 |
 | A6b ✅ | `MatchSession` headless : boucle, sièges IA (`AISeat`), contrôle des commandes, enregistrement et rejeu | M2 |
 | A6c-1 ✅ | `playtest.gd` et `InputRouter` branchés sur `MatchSession` : tout coup est une commande, la session avance les phases et joue les IA. `test_playtest_robot` joue des parties entières par l'interface (IA, hotseat, revanche) et les rejoue | M2 |
-| A6c-2 | Issue #8 : clavier (`_input`, `_try_pass`) | M2 |
+| A6c-2 ✅ | Issue #8 : une seule table (`_pass_state`) pour le bouton et le clavier, un seul propriétaire des touches (`_key_owner`) | M2 |
 | A7 | Sérialisation complète + round-trip (y compris `MatchSession._wrap_up`) | M1 |
 | A8 | `MatchView` + redacteur. À masquer aussi : la graine et l'état des RNG, et les `instance_id` (`p2_deck_17` donne la place de la carte dans le mélange initial) | M2 |
 | A9 | Le client lit une vue ; solo via `LoopbackTransport` | M2/M4 |

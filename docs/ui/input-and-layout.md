@@ -197,4 +197,12 @@ engine. Session-level, both hotseat seats, cleared on a new game.
   The hero HP bar follows the same facing: P2's bar is rotated 180° about its own
   center (`_ensure_hero_bar`), so its label/fill read upright for P2.
 - **Sound** is an autoload (`game_logic/audio/sound_manager.gd`): `SoundManager.play_random("<folder>")` picks a random clip from `assets/card_sounds/<folder>/`. Wired in playtest's event handler — card draw (`SFX_CardGrab`), card play (`SFX_CardMoveFast`) and every in-game shuffle (`deck_shuffled` → `SFX_DeckShuffle`; setup and mulligan shuffle without emitting that event, so they stay silent). New SFX go on an EVENT, not at a call site.
-- Pass button shows **"Sacrifice a pet [Space]"** (disabled, no color change) when `pending_pet_sacrifice_player == "p1"`.
+- **Pass button and keyboard (playtest.gd).** `_pass_state()` is the one answer to
+  "what does passing do right now": action, label, key, hint. The button shows it,
+  `_press_pass_key` obeys it, `_do_pass` runs it — add a case there, never a test in
+  a key handler. An owed decision names itself (`OWED_TEXT`: "Sacrifice a pet") and
+  offers no key unless it can be declined from the button.
+- **Who gets a key**: `_key_owner()` names the topmost window (hand-off, dialogs,
+  card browser, choice popup, else the board) and `_press_key` is what each does with
+  it. A pass key never reaches the board from under a window. `InputRouter` handles
+  card clicks only.

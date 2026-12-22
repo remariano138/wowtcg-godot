@@ -41,7 +41,13 @@ const REVEALS := {
 # Zones whose cards are seen by everyone unless they lie face down.
 const FACE_DOWN_ZONES := ["resource_row", "chain", "rfg"]
 
-var viewer := ""
+var viewer := "":
+	set(value):
+		viewer = value
+		seats = [value]
+# The seats behind these eyes: just the viewer's, unless one screen serves
+# several (hotseat).
+var seats: Array = [""]
 # Events not collected yet, oldest first.
 var outbox: Array[GameEvent] = []
 
@@ -80,7 +86,7 @@ func look(session: MatchSession) -> Dictionary:
 		"moves": session.command_log.size(),
 		"waiting_for": session.waiting_for(),
 		"asked": r.kind if r else "",
-		"request": _mask(r.to_dict(), state) if r and r.player_id == viewer else null,
+		"request": _mask(r.to_dict(), state) if r and r.player_id in seats else null,
 		"state": _masked_state(state, session.db),
 	}
 
@@ -168,12 +174,17 @@ func _is_hidden(value: Variant, state: GameState) -> bool:
 	return value is String and state.cards.has(value) and not _names.has(value)
 
 
+# Is this the id of a card that is only counted?
+static func is_unnamed(id: String) -> bool:
+	return id.begins_with("?")
+
+
 # ── What the seat can see ─────────────────────────────────────────────────────
 
 # Can it keep track of a card lying in `zone`? If not, one is as good as another.
 func _follows(zone: Zone) -> bool:
 	return zone != null and zone.zone_type != "deck" \
-			and (zone.zone_type != "hand" or zone.owner == viewer)
+			and (zone.zone_type != "hand" or zone.owner in seats)
 
 
 # Does it know which card this is?
@@ -181,7 +192,7 @@ func _identified(card: CardInstance, state: GameState, shown: Dictionary) -> boo
 	if shown.has(card.instance_id):
 		return true
 	var zone := state.zones.get(card.zone_id) as Zone
-	return _follows(zone) and (not card.face_down or card.controller == viewer \
+	return _follows(zone) and (not card.face_down or card.controller in seats \
 			or zone.zone_type not in FACE_DOWN_ZONES)
 
 
@@ -195,7 +206,7 @@ func _shown(state: GameState, db) -> Dictionary:
 		for id in state.pending_reveal_pick_all:
 			out[id] = true
 	for kind: String in MatchCommands.DECISIONS:
-		if not kind.begins_with("decline_") and MatchCommands.owner_of(state, kind) == viewer:
+		if not kind.begins_with("decline_") and MatchCommands.owner_of(state, kind) in seats:
 			var r := DecisionRequests.answered_by(state, kind, db)
 			_collect_ids([r.options, r.context], state, out)
 	return out
@@ -206,17 +217,18 @@ func _shown(state: GameState, db) -> Dictionary:
 # looking through the whole deck (rule 413.1), and the browser shows them.
 func _deck_searches(state: GameState, db) -> Dictionary:
 	var out := {}
-	if state.priority_player != viewer or DecisionRequests.is_blocked(state):
+	var seat := state.priority_player
+	if seat not in seats or DecisionRequests.is_blocked(state):
 		return out
-	for zone in [viewer + "_hand", viewer + "_resource_row"]:
+	for zone in [seat + "_hand", seat + "_resource_row"]:
 		for card in state.cards_in_zone(zone):
 			var req := StackResolver.get_graveyard_search_requirement(db.get_def(card.card_def_id))
 			if req.get("source", "") != "deck":
 				continue
 			var id := card.instance_id
-			if StackResolver.can_play_ability_no_target_check(state, id, viewer, db) \
-					or StackResolver.can_use_quest_no_target_check(state, id, viewer, db):
-				for found in StackResolver.get_graveyard_search_candidates(state, viewer, req, db):
+			if StackResolver.can_play_ability_no_target_check(state, id, seat, db) \
+					or StackResolver.can_use_quest_no_target_check(state, id, seat, db):
+				for found in StackResolver.get_graveyard_search_candidates(state, seat, req, db):
 					out[found] = true
 	return out
 
@@ -302,7 +314,7 @@ func _follow_move(e: GameEvent, state: GameState, revealed: Dictionary) -> Array
 	if not came_from_sight and not revealed.has(id):
 		_name(id)
 	var card := state.get_card(id)
-	return [id] if not card.face_down or card.controller == viewer \
+	return [id] if not card.face_down or card.controller in seats \
 			or to.zone_type not in FACE_DOWN_ZONES else []
 
 
@@ -317,7 +329,8 @@ func to_command(data: Dictionary, state: GameState) -> MatchCommand:
 	var ids := {}
 	for id in _names:
 		ids[_names[id]] = id
-	var cmd := MatchCommand.make(str(data.get("kind", "")), viewer,
+	var player: String = str(data.get("player_id", ""))
+	var cmd := MatchCommand.make(str(data.get("kind", "")), player if player in seats else viewer,
 			_unmask(data.get("value"), ids, state))
 	cmd.seq = int(data.get("seq", -1))
 	return cmd

@@ -40,6 +40,7 @@ func _ready() -> void:
 	_test_answers()
 	_test_deck_search()
 	_test_granted_menu()
+	_test_client()
 	for g in range(first, first + count):
 		_dice.seed = g
 		_play(g)
@@ -272,6 +273,48 @@ func _test_deck_search() -> void:
 			return e.event_type == "card_revealed_from_deck").size(), 2, "deck search: then both are revealed")
 
 
+# MatchClient: one screen's copy of the match, for one seat or for two.
+func _test_client() -> void:
+	var s := _session(7)
+	var solo := MatchClient.open(s, ["p1"])
+	var state := solo.state
+	var named := func(st: GameState, zone: String) -> int:
+		return st.cards_in_zone(zone).filter(
+				func(c: CardInstance) -> bool: return c.card_def_id != "").size()
+	eq([named.call(state, "p1_hand"), named.call(state, "p2_hand")], [7, 0], "client: its own hand only")
+	solo.start("p1")
+	solo.apply(MatchCommand.make("mulligan", "p1", false))
+	s.apply(MatchCommand.make("mulligan", "p2", false))
+	while s.state.phase != "action":
+		if s.waiting_for() == "p1":
+			ok(not solo.apply(MatchCommand.make("pass_priority", "p1")).is_empty(), "client: a move brings events")
+		else:
+			s.apply(MatchCommand.make("pass_priority", "p2"))
+	solo._collect()
+	ok(solo.state == state and state.phase == "action", "client: the same state object, up to date")
+	# It can't move for the other seat, whatever it writes.
+	var moves := s.command_log.size()
+	solo.apply(MatchCommand.make("pass_priority", "p2"))
+	ok(s.command_log.back().player_id == "p1" and s.command_log.size() == moves + 1,
+		"client: speaks for its own seat")
+	# A card seen, then gone into the other hand: still known by its old name.
+	var hand: Zone = s.state.zones["p2_hand"]
+	var ally: String = hand.card_ids[0]
+	GameLogic.move_card(s.state, ally, "p2_ally_row")
+	s.state.priority_player = "p1"
+	solo.apply(MatchCommand.make("pass_priority", "p1"))
+	var name: String = solo.view._names[ally]
+	var def_id := s.state.get_card(ally).card_def_id
+	s._show(GameLogic.move_card(s.state, ally, "p2_hand"))
+	solo._collect()
+	eq(state.get_card(name).card_def_id, def_id, "client: remembers a card that left")
+	ok(state.cards_in_zone("p2_hand").all(func(c: CardInstance) -> bool: return c.card_def_id == ""),
+		"client: but not which one it is in that hand")
+	var both := MatchClient.open(_session(7), ["p1", "p2"])
+	eq([named.call(both.state, "p1_hand"), named.call(both.state, "p2_hand"), named.call(both.state, "p1_deck")],
+		[7, 7, 0], "client: a shared screen has both hands, no deck")
+
+
 # A power granted by an attachment (Blessing of Wisdom) in the right-click menu.
 func _test_granted_menu() -> void:
 	var s := _started()
@@ -345,6 +388,17 @@ func _move(s: MatchSession, ais: Dictionary, where: String) -> bool:
 		ok(false, "%s: %s %s: %s" % [where, pid, cmd.to_dict(), s.last_error])
 		return false
 	return true
+
+
+# What the screen asks its state besides: who must decide, what can be taken back.
+func _check_questions(s: MatchSession, viewer: String, seen: GameState, where: String) -> void:
+	ok(DecisionRequests.is_blocked(seen) == DecisionRequests.is_blocked(s.state)
+			and DecisionRequests.open_kind(seen) == DecisionRequests.open_kind(s.state),
+		"%s, %s: the open question is %s, not %s" % [where, viewer,
+			DecisionRequests.open_kind(s.state), DecisionRequests.open_kind(seen)])
+	if viewer in s.state.players:
+		ok(StackResolver.can_retract(seen, viewer) == StackResolver.can_retract(s.state, viewer),
+			"%s, %s: taking the last link back" % [where, viewer])
 
 
 # Everything the InputRouter works out for the seat to move, on the full match
@@ -425,6 +479,7 @@ func _check(s: MatchSession, viewer: String, known: Dictionary, where: String) -
 	ok(_real_id.search(text) == null, "%s: a real id in the view: %s" % [where,
 			text.substr(maxi(0, _real_id.search(text).get_start() - 60), 120) if _real_id.search(text) else ""])
 	_check_board(s, viewer, look["state"], where)
+	_check_questions(s, viewer, look["state"], where)
 	# This doubles the cost of a look.
 	if s.request() != null or _dice.randf() < 0.25:
 		_check_swap(s, viewer, text, where)

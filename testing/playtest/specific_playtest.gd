@@ -91,6 +91,24 @@ func _setup_specific_scenario() -> void:
 	_state.cards["scn_attacker"] = attacker
 	_state.zones["p2_ally_row"].card_ids.append("scn_attacker")
 
+	# ── Fabricate the combat state: P2's attacker is mid-attack on P1's hero,
+	#    the attack window is open, and P1 (human) holds priority — the exact
+	#    moment Elder Moorf's power should be offered. ─────────────────────────
+	var p1_hero: String = _state.players["p1"].hero_instance_id
+	_state.turn_player          = "p2"
+	_state.phase                = "action"
+	_state.combat_attacker      = "scn_attacker"
+	_state.combat_defender      = p1_hero
+	_state.combat_attack_window = true
+	_state.priority_player      = "p1"
+	_state.consecutive_passes   = 1   # P2 (turn player) already passed in this window
+
+	_session = MatchSession.adopt(_state, _db, {"p2": _p2_ai})
+	_client = MatchClient.open(_session, ["p1"])
+	_state = _client.state
+	_router.session = _client
+	_renderer.set_state_context(_state, _db)
+
 	# ── Renderer: deck counts, card nodes for every visible zone, HP bars ─────
 	for pid in ["p1", "p2"]:
 		var dz := _state.zones.get(pid + "_deck") as Zone
@@ -112,30 +130,17 @@ func _setup_specific_scenario() -> void:
 	_renderer.relayout_zone("p2_ally_row")
 	_renderer.relayout_zone("p1_resource_row")
 
-	_session = MatchSession.adopt(_state, _db, {"p2": _p2_ai})
-	_router.session = _session
 	_router.setup(_state, _db, "p1")
-
-	# ── Fabricate the combat state: P2's attacker is mid-attack on P1's hero,
-	#    the attack window is open, and P1 (human) holds priority — the exact
-	#    moment Elder Moorf's power should be offered. ─────────────────────────
-	var p1_hero: String = _state.players["p1"].hero_instance_id
-	_state.turn_player          = "p2"
-	_state.phase                = "action"
-	_state.combat_attacker      = "scn_attacker"
-	_state.combat_defender      = p1_hero
-	_state.combat_attack_window = true
-	_state.priority_player      = "p1"
-	_state.consecutive_passes   = 1   # P2 (turn player) already passed in this window
 
 	_log_entry("[color=#8cf][b]Scenario:[/b] P2's Kor Cindervein is attacking your hero.[/color]")
 	_log_entry("[color=#8cf]Your ONLY legal play is Elder Moorf's power. It should highlight green and hold the window.[/color]")
 
 	# Emit the visual combat events; their handlers refresh highlights and run the
 	# priority-hold logic (_drain_passes). If the fix works the window holds here.
+	var attacker_id := _state.combat_attacker
 	EventBus.emit_events([
-		GameEvent.combat_started("scn_attacker", p1_hero),
-		GameEvent.attack_window_opened("scn_attacker", p1_hero),
+		GameEvent.combat_started(attacker_id, _state.combat_defender),
+		GameEvent.attack_window_opened(attacker_id, _state.combat_defender),
 	])
 	_refresh_ui()
 	_drain_passes()

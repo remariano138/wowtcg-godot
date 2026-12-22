@@ -99,6 +99,15 @@ func on_card_moved(instance_id: String) -> void:
 		_recompute()
 
 
+# These nodes go by other ids now ({old: new}): unnamed cards of a hidden hand, or
+# one that has just been played from it.
+func on_cards_renamed(names: Dictionary) -> void:
+	_raised_id = names.get(_raised_id, _raised_id)
+	current_id = names.get(current_id, current_id)
+	for i in _hovered.size():
+		_hovered[i] = names.get(_hovered[i], _hovered[i])
+
+
 # Drop everything (hotseat handoff: the outgoing seat's hover must not stay
 # magnified or peeked behind the overlay — no unhover fires while input is
 # blocked).

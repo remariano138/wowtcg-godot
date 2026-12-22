@@ -30,6 +30,7 @@ var instance_id: String = ""
 var _bg: ColorRect
 var _tex_rect: TextureRect   # shown when a real image is loaded
 var _front_texture: Texture2D = null
+var _name_lbl: Label = null
 var _is_face_down: bool = false
 # Which way the card faces: 0 = toward P1 (bottom of screen), 180 = toward P2
 # (top). Every rotation write (exhaust/ready/settle) composes with this base,
@@ -150,6 +151,7 @@ static func create(inst_id: String, card_name: String,
 	name_lbl.size = Vector2(W - 8, 36)
 	name_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	node.add_child(name_lbl)
+	node._name_lbl = name_lbl
 
 	# ATK / HP stats (fallback).
 	var stats_lbl := Label.new()
@@ -384,13 +386,9 @@ static func create(inst_id: String, card_name: String,
 	node.add_child(lock_lbl)
 	node._ready_lock_badge = lock_lbl
 
-	# Try to load the real card image.
-	if image_path != "" and image_path != "No match":
-		var res_path := "res://" + image_path.replace("\\", "/")
-		var texture: Texture2D = load(res_path)
-		if texture:
-			node._front_texture = texture
-			node._show_texture(texture)
+	node.set_face(card_name, stats, image_path)
+	if node._front_texture:
+		node._show_texture(node._front_texture)
 
 	node._atk_badge_bg.visible  = false
 	node._atk_badge_lbl.visible = false
@@ -401,6 +399,20 @@ static func create(inst_id: String, card_name: String,
 	node._shield_badge_bg.visible   = false
 	node._shield_badge_lbl.visible  = false
 	return node
+
+
+# What is printed on the front, without turning the card. All empty for a card
+# whose face this screen isn't told.
+func set_face(card_name: String, stats: String, image_path: String) -> void:
+	_name_lbl.text = card_name
+	_stats_lbl.text = stats
+	_front_texture = null
+	if image_path != "" and image_path != "No match":
+		_front_texture = load("res://" + image_path.replace("\\", "/"))
+
+
+func has_face() -> bool:
+	return _name_lbl.text != ""
 
 
 # Show the card back (face-down resources, hidden hand cards, deck piles).

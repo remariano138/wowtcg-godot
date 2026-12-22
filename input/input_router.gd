@@ -11,9 +11,10 @@ extends Node
 # Never touches card visual nodes — BoardRenderer owns those.
 # Humans and AIs both play through the session (spec §7.1, network plan A6).
 
-# Every move goes through it. The scene sets its own before the first setup();
-# without one, setup() wraps the state it is given.
-var session: MatchSession
+# Every move goes through it: the screen's MatchClient. The scene sets its own
+# before the first setup(); without one, setup() wraps the state it is given in a
+# bare MatchSession, which takes the same commands.
+var session: RefCounted
 # The chain link our last _submit() added, null when it added none.
 var _own_link: PendingAction
 

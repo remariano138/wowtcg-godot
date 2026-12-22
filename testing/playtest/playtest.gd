@@ -40,7 +40,8 @@ var _state:  GameState
 var _db:     CardDatabase
 # The match itself: every move goes through it, it advances the phases and plays
 # the AI seats. _state is its state, read here for display only.
-var _session: MatchSession
+var _session: MatchSession   # the host: created here, then only reached through _client
+var _client: MatchClient     # what this screen may know and do; _state is its state
 var _renderer: BoardRenderer
 var _router: InputRouter
 var _ai_timer:   Timer
@@ -2415,8 +2416,12 @@ func _setup_game_state(deck_p1: Deck, deck_p2: Deck) -> void:
 		{"id": "p1", "deck": deck_p1, "ai": _p1_ai},
 		{"id": "p2", "deck": deck_p2, "ai": _p2_ai},
 	])
-	_state = _session.state
-	_router.session = _session
+	# This screen sees what its human sees. Two seats share it in hotseat, and an
+	# all-AI match hides nothing from its audience.
+	_client = MatchClient.open(_session, [_local_player] if not _hotseat and not all_ai
+			else ["p1", "p2"])
+	_state = _client.state
+	_router.session = _client
 	# Resource stacking reads pose/name straight from the state (pure rendering).
 	_renderer.set_state_context(_state, _db)
 
@@ -2541,7 +2546,7 @@ func _on_first_player_chosen(choice: String) -> void:
 
 # Start the game — fires phase_changed (ready) which sets up the first window.
 func _begin_game(first_player: String) -> void:
-	var events := _session.start(first_player)
+	var events := _client.start(first_player)
 	EventBus.emit_events(events)
 	_refresh_ui()
 	_schedule_next_turn()
@@ -2568,7 +2573,9 @@ func _spawn_card_node(inst_id: String, spawn_pos: Vector2, color: Color) -> void
 		return
 	var def := _db.get_def(card.card_def_id) as CardDef
 	var node: CardNode
-	if not def:
+	if card.card_def_id == "":
+		node = CardNode.create(inst_id, "", "", color)   # a back: not ours to know
+	elif not def:
 		push_warning("_spawn_card_node: no CardDef for '%s' (card_def_id=%s) — showing placeholder" % [inst_id, card.card_def_id])
 		node = CardNode.create(inst_id, "?? " + card.card_def_id, "MISSING DEF", Color(0.4, 0.4, 0.4))
 	else:
@@ -3527,7 +3534,7 @@ func _process(_delta: float) -> void:
 func _input(event: InputEvent) -> void:
 	# No game on, or a finished one: the menu, the deck editor and the game-over
 	# dialog get their own keys.
-	if _game_over or _session == null or _session.phase in ["setup", "game_over"]:
+	if _game_over or _client == null or _client.phase in ["setup", "game_over"]:
 		return
 	if event is InputEventMouseButton:
 		if event.pressed and event.button_index == MOUSE_BUTTON_RIGHT \
@@ -3754,8 +3761,8 @@ func _log_card(id: String) -> String:
 	if not _state:
 		return id
 	var card := _state.get_card(id)
-	if not card:
-		return id
+	if not card or card.card_def_id == "":
+		return "a card"   # one this screen isn't told
 	if _db:
 		var def := _db.get_def(card.card_def_id) as CardDef
 		if def:
@@ -3855,11 +3862,7 @@ func _log_event(event: GameEvent) -> void:
 			var to_z:   String = event.payload.get("to", "")
 			var cid:    String = event.payload.get("card", "")
 			if from_z.ends_with("_deck") and to_z.ends_with("_hand"):
-				var card_owner := cid.split("_")[0] if "_" in cid else "p?"
-				if _state:
-					var ci := _state.get_card(cid)
-					if ci:
-						card_owner = ci.owner
+				var card_owner := to_z.trim_suffix("_hand")
 				var col := "#7af" if card_owner == "p1" else "#fa8"
 				_log_entry("[color=%s]%s draws a card[/color]" % [col, _bb_player(card_owner)])
 			elif from_z.ends_with("_hand") and (to_z.ends_with("_ally_row") or to_z.ends_with("_hero_row")):
@@ -4094,18 +4097,18 @@ func _log_event(event: GameEvent) -> void:
 
 # The answer to an open decision, from whoever owes it.
 func _decide(kind: String, value: Variant = null) -> Array[GameEvent]:
-	return _session.apply(MatchCommand.make(
+	return _client.apply(MatchCommand.make(
 			kind, MatchCommands.owner_of(_state, kind), value))
 
 
 func _pass_for(pid: String) -> Array[GameEvent]:
-	return _session.apply(MatchCommand.make("pass_priority", pid))
+	return _client.apply(MatchCommand.make("pass_priority", pid))
 
 
 # Is the match waiting on an AI's answer to a question (not on its next play)?
 func _ai_owes_answer() -> bool:
-	return _session != null and DecisionRequests.is_blocked(_state) \
-			and _session.is_ai(_session.waiting_for())
+	return _client != null and DecisionRequests.is_blocked(_state) \
+			and _client.is_ai(_client.waiting_for())
 
 
 # For the handlers of a decision event: true when `player` is an AI, which the
@@ -4127,10 +4130,10 @@ func _do_ai_turn() -> void:
 	if _game_over or _on_hold() or _choice_ui_open():
 		return
 	var answering := DecisionRequests.open_kind(_state)
-	var pid := _session.waiting_for()
+	var pid := _client.waiting_for()
 	var events: Array[GameEvent]
-	if _session.is_ai(pid):
-		events = _session.step()
+	if _client.is_ai(pid):
+		events = _client.step()
 	else:
 		# Hotseat: the OFF-SCREEN human's priority windows auto-pass (their hand
 		# is hidden; protect/strike points are handled separately and still stop)
@@ -4364,7 +4367,17 @@ func _on_game_event(event: GameEvent, replay: bool = false) -> void:
 					var tok_color := Palette.SEAT_P1 if tok_p1 else Palette.SEAT_P2
 					_spawn_card_node(moved_id, tok_pos, tok_color)
 					_renderer.relayout_zone(to_zone)
-			if to_zone.ends_with("_hand") and not _renderer.has_card_node(moved_id):
+			if to_zone.ends_with("_hand") and moved_id == "":
+				# Somebody else's draw: one more back in their hand.
+				var pid := to_zone.trim_suffix("_hand")
+				var back := CardNode.create(_renderer.next_back_name(), "", "",
+						Palette.SEAT_P1 if pid == "p1" else Palette.SEAT_P2)
+				back.global_position = (_renderer.zone_anchors[to_zone] as Node2D).global_position
+				add_child(back)
+				_renderer.register_card(back.instance_id, back)
+				_renderer.place_card_in_zone(back.instance_id, to_zone)
+				_renderer.relayout_zone(to_zone)
+			elif to_zone.ends_with("_hand") and not _renderer.has_card_node(moved_id):
 				var card := _state.get_card(moved_id)
 				if card:
 					var is_p1 := card.owner == "p1"
@@ -4686,10 +4699,10 @@ func _handle_mulligan_started(payload: Dictionary) -> void:
 # Seats decide in turn order: AIs at once, a human through the panel (behind a
 # hand-off in hotseat). Once everybody has, the first turn begins.
 func _next_mulligan() -> void:
-	while _session.phase == "mulligan" and not _session.stalled:
-		var pid := _session.waiting_for()
-		if _session.is_ai(pid):
-			_emit_mulligan_events(_session.step())
+	while _client.phase == "mulligan" and not _client.stalled:
+		var pid := _client.waiting_for()
+		if _client.is_ai(pid):
+			_emit_mulligan_events(_client.step())
 			continue
 		_mulligan_current = pid
 		if _hotseat:
@@ -4703,8 +4716,17 @@ func _next_mulligan() -> void:
 # The first turn's events come with the last mulligan command; they are held
 # until the player who redrew has seen their new hand.
 var _game_start_events: Array[GameEvent] = []
+# A redrawn hand is on its way (see _emit_mulligan_events). Turn 1 waits for it: a
+# card played before its own draw is shown would never find its place.
+var _redraws_pending := 0
 
 func _start_play() -> void:
+	if _redraws_pending > 0:
+		var game := _client
+		get_tree().create_timer(0.05).timeout.connect(func() -> void:
+			if game == _client:
+				_start_play())
+		return
 	var events := _game_start_events.duplicate()
 	_game_start_events.clear()
 	EventBus.emit_events(events)
@@ -4731,7 +4753,7 @@ func _show_mulligan_panel() -> void:
 
 
 func _commit_mulligan(wants: bool) -> void:
-	_emit_mulligan_events(_session.apply(
+	_emit_mulligan_events(_client.apply(
 			MatchCommand.make("mulligan", _mulligan_current, wants)))
 	_refresh_ui()
 	if wants:
@@ -4775,7 +4797,12 @@ func _emit_mulligan_events(events: Array[GameEvent]) -> void:
 	EventBus.emit_events(events.slice(0, split + 1))
 	_refresh_ui()
 	var phase2: Array[GameEvent] = events.slice(split + 1)
+	_redraws_pending += 1
+	var game := _client
 	get_tree().create_timer(0.45).timeout.connect(func() -> void:
+		if game != _client:
+			return   # that match was left in the meantime
+		_redraws_pending -= 1
 		EventBus.emit_events(phase2)
 		_refresh_ui())
 
@@ -8598,12 +8625,12 @@ func _on_rematch(adjust: bool) -> void:
 func _schedule_next_turn() -> void:
 	if _draining or _game_over or _on_hold() or _in_ambush_mode:
 		return
-	if _session == null or _session.phase != "playing" or _choice_ui_open():
+	if _client == null or _client.phase != "playing" or _choice_ui_open():
 		return
-	var pid := _session.waiting_for()
+	var pid := _client.waiting_for()
 	# Auto-drive AI players AND, in hotseat, the off-screen human (auto-pass). A
 	# human who owes an answer gives it through its UI, which re-schedules.
-	var auto_driven := _session.is_ai(pid) or (_hotseat and pid != _local_player
+	var auto_driven := _client.is_ai(pid) or (_hotseat and pid != _local_player
 			and not DecisionRequests.is_blocked(_state))
 	if auto_driven and not _ai_timer.time_left > 0:
 		_ai_timer.start()
@@ -8675,7 +8702,7 @@ func _drain_passes() -> void:
 	if _draining:
 		_trace_drain("skip (already draining)")
 		return
-	if _session == null or not _game_start_events.is_empty():
+	if _client == null or not _game_start_events.is_empty():
 		return
 	_draining = true
 	_trace_drain("enter")
@@ -8704,10 +8731,10 @@ func _drain_passes() -> void:
 		if not in_combat and not chain_pending and not ai_answers:
 			_trace_drain("break: nothing pending")
 			break
-		var pid := _session.waiting_for()
+		var pid := _client.waiting_for()
 		var events: Array[GameEvent] = []
-		if _session.is_ai(pid):
-			events = _session.step()
+		if _client.is_ai(pid):
+			events = _client.step()
 		elif _hotseat and pid != _local_player:
 			# Hotseat off-screen human: auto-pass (hand hidden), unless they have
 			# a legal instant response — then stop the window for them.

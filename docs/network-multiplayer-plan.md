@@ -249,7 +249,7 @@ Chaque action est une PR testable ; le jeu solo fonctionne à chaque étape.
 | A6c-1 ✅ | `playtest.gd` et `InputRouter` branchés sur `MatchSession` : tout coup est une commande, la session avance les phases et joue les IA. `test_playtest_robot` joue des parties entières par l'interface (IA, hotseat, revanche) et les rejoue | M2 |
 | A6c-2 ✅ | Issue #8 : une seule table (`_pass_state`) pour le bouton et le clavier, un seul propriétaire des touches (`_key_owner`) | M2 |
 | A7 ✅ | Sérialisation complète : `StateCodec` écrit toutes les variables d'un objet sans liste à tenir ; `MatchSession.snapshot()` / `restore()` reprennent une partie n'importe où, IA comprises, et refusent une autre version du jeu (`schema`). Environ 10 ms et 5 Ko compressés | M1 |
-| A8 | `MatchView` + redacteur. À masquer aussi : la graine et l'état des RNG, et les `instance_id` (`p2_deck_17` donne la place de la carte dans le mélange initial) | M2 |
+| A8 ✅ | `MatchView` : l'état et les événements vus d'un siège (ou d'un spectateur). Aucun `instance_id` ne sort : une carte suivie s'appelle `#12`, une carte de main adverse ou de pioche est seulement comptée. `test_match_view` joue des parties entières à travers les vues. **Reste pour A9** : les coups jouables calculés par l'hôte (§ 3.4), dont les cartes de sa propre pioche à proposer quand on joue une recherche (Premeditation) — la vue les cache. **Reste pour A10** : ne pas renvoyer `last_error` tel quel, il cite les vrais ids | M2 |
 | A9 | Le client lit une vue ; solo via `LoopbackTransport` | M2/M4 |
 | A10 | Transport ENet + protocole + lobby « héberger / rejoindre par IP » | M3/M4 |
 | A11 | Export Windows, images, VPN | M5 |

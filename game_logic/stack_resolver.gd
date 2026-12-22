@@ -13248,7 +13248,7 @@ static func _reveal_pick(state: GameState, player_id: String, want_type: String,
 		revealed.append(deck.card_ids[i])
 	var selectable: Array[String] = []
 	for cid in revealed:
-		events.append(GameEvent.card_revealed_from_deck(cid, player_id))
+		events.append(GameEvent.card_revealed_from_deck(cid, player_id, is_private))
 		var c := state.get_card(cid)
 		var d := db.get_def(c.card_def_id) as CardDef if c and db else null
 		var type_matches := d != null and (
@@ -13289,6 +13289,7 @@ static func choose_reveal_pick(state: GameState, card_id: String,
 	var player_id := state.pending_reveal_pick_player
 	var revealed := state.pending_reveal_pick_all.duplicate()
 	var to_top := state.pending_reveal_pick_to_top
+	var is_private := state.pending_reveal_pick_private
 	# Clear pending state up front so subsequent moves can't re-enter this path.
 	state.pending_reveal_pick_player = ""
 	state.pending_reveal_pick_chooser = ""
@@ -13306,6 +13307,7 @@ static func choose_reveal_pick(state: GameState, card_id: String,
 			events.append_array(GameLogic.move_card(state, card_id, player_id + "_hand"))
 		events.append(GameEvent.make("reveal_pick_resolved", {
 			"player": player_id, "card_id": card_id, "to_top": to_top,
+			"private": is_private,
 		}))
 	for cid: String in revealed:
 		if cid == card_id:

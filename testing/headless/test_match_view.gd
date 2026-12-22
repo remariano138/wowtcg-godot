@@ -1,0 +1,361 @@
+extends Node
+
+# MatchView suite (network plan A8): what each seat receives, over whole games.
+#
+#   -- --games=4:1   one game, number 4. Slow (up to a minute each): one per process
+#
+# In every game the players are AIs that get NOTHING but their view: they think
+# on the masked state and answer with masked ids. For both seats and a spectator,
+# after every move (one in four for the whole state when nothing is open):
+#   - nothing sent holds a real instance id;
+#   - what is public is all there, and true;
+#   - no event shows the face of a card that seat may not see;
+#   - swapping the cards hidden from a seat for one another, and the seed, does
+#     not change its view by a single character.
+
+const VIEWERS := ["p1", "p2", "watcher"]
+
+var _pass := 0
+var _fail := 0
+var _db: CardDatabase
+var _real_id := RegEx.create_from_string("p\\d+_(deck_\\d|token_\\d|hero[^_])")
+var _dice := RandomNumberGenerator.new()
+var _seen := {}   # what the games covered
+
+
+func _ready() -> void:
+	_db = CardDatabase.new()
+	_db.load_all()
+	var first := 0
+	var count := 4
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--games="):
+			first = int(arg.trim_prefix("--games=").get_slice(":", 0))
+			count = int(arg.trim_prefix("--games=").get_slice(":", 1))
+	_test_names()
+	_test_face_down()
+	_test_reveals()
+	_test_answers()
+	for g in range(first, first + count):
+		_dice.seed = g
+		_play(g)
+	print("covered: ", _seen)
+	print("\n=== Results: %d passed  %d failed ===" % [_pass, _fail])
+	get_tree().quit(1 if _fail > 0 else 0)
+
+
+func ok(cond: bool, label: String) -> void:
+	if cond:
+		_pass += 1
+	else:
+		_fail += 1
+		if _fail < 25:
+			print("  FAIL  ", label)
+
+
+func eq(a, b, label: String) -> void:
+	ok(a == b, "%s (got %s, want %s)" % [label, a, b])
+
+
+func _session(game_seed: int, d1 := 0, d2 := 1) -> MatchSession:
+	var ids := DeckManager.get_available_decks().all()
+	var s := MatchSession.create(_db, [
+		{"id": "p1", "deck": DeckManager.get_runtime_deck(ids[d1 % ids.size()])},
+		{"id": "p2", "deck": DeckManager.get_runtime_deck(ids[d2 % ids.size()])},
+	], game_seed)
+	for v in VIEWERS:
+		s.open_view(v)
+	return s
+
+
+# p1 to act in their first action phase, both hands kept.
+func _started() -> MatchSession:
+	var s := _session(7)
+	s.start("p1")
+	for pid in ["p1", "p2"]:
+		s.apply(MatchCommand.make("mulligan", pid, false))
+	while s.state.phase != "action":
+		s.apply(MatchCommand.make("pass_priority", s.waiting_for()))
+	_events_of(s, "p1")
+	_events_of(s, "p2")
+	_events_of(s, "watcher")
+	return s
+
+
+func _events_of(s: MatchSession, viewer: String) -> Array:
+	var out: Array = s.views[viewer].outbox.duplicate()
+	s.views[viewer].outbox.clear()
+	return out
+
+
+func _find(events: Array, type: String) -> Dictionary:
+	for e: GameEvent in events:
+		if e.event_type == type:
+			return e.payload
+	return {}
+
+
+# Show the views what an engine call did, as MatchSession does.
+func _did(s: MatchSession, events: Array[GameEvent]) -> void:
+	s._show(events)
+
+
+func _text(look: Dictionary) -> String:
+	return JSON.stringify(StateCodec.encode(look))
+
+
+# ── Situations ────────────────────────────────────────────────────────────────
+
+# A name lasts while the seat can follow the card, not a move longer.
+func _test_names() -> void:
+	var s := _started()
+	var st := s.state
+	var view: MatchView = s.views["p1"]
+	var id: String = st.zones["p2_hand"].card_ids[2]
+	ok(not view._names.has(id), "names: none for a card in the opponent's hand")
+	eq(view.look(s)["state"].zones["p2_hand"].card_ids[2], "?p2_hand:2", "names: it is only counted")
+
+	_did(s, GameLogic.move_card(st, id, "p2_ally_row"))
+	var played := _find(_events_of(s, "p1"), "card_moved")
+	var name: String = played["card"]
+	eq(played["faces"], {name: st.get_card(id).card_def_id}, "names: played, it shows its face")
+	eq(view.look(s)["state"].get_card(name).card_def_id, st.get_card(id).card_def_id,
+		"names: and stands in play")
+
+	_did(s, GameLogic.move_card(st, id, "p2_hand"))
+	var back := _find(_events_of(s, "p1"), "card_moved")
+	ok(back["card"] == name and not back.has("faces"), "names: the event says which card went back")
+	ok(not view._names.has(id), "names: but it is lost among the others")
+	_did(s, GameLogic.move_card(st, id, "p2_ally_row"))
+	ok(_find(_events_of(s, "p1"), "card_moved")["card"] != name, "names: played again, a new name")
+
+	# Back in the hand, shuffled away and drawn again, all in one go.
+	var events := GameLogic.move_card(st, id, "p2_hand")
+	events.append_array(GameLogic.shuffle_hand_into_deck_and_draw(st, "p2", _db))
+	_did(s, events)
+	var named := _events_of(s, "p1").filter(func(e: GameEvent) -> bool:
+		return e.event_type == "card_moved" and e.payload["card"] != "")
+	eq(named.size(), 1, "names: a bounced card isn't followed through a shuffle")
+	eq(_find(_events_of(s, "p2"), "deck_shuffled"), {"player": "p2"}, "names: p2 sees the shuffle")
+
+	# One's own draws are seen, and p2 learns nothing from them.
+	_events_of(s, "p2")
+	_did(s, GameLogic.draw_one(st, "p1", _db))
+	eq(_find(_events_of(s, "p1"), "card_moved").get("faces", {}).size(), 1, "draw: one's own card is seen")
+	eq(_find(_events_of(s, "p2"), "card_moved"),
+		{"card": "", "from": "p1_deck", "to": "p1_hand"}, "draw: the other seat sees a card move")
+
+
+func _test_face_down() -> void:
+	var s := _started()
+	var id: String = s.state.zones["p1_hand"].card_ids[0]
+	var def := s.state.get_card(id).card_def_id
+	s.apply(MatchCommand.make("submit_action", "p1", {"action_type": "place_resource",
+			"params": {"card_id": id, "face_up": false}}))
+	for step in ["on the chain", "in play"]:
+		var mine: MatchView = s.views["p1"]
+		var theirs: MatchView = s.views["p2"]
+		eq(mine.look(s)["state"].get_card(mine._names[id]).card_def_id, def,
+			"face down, %s: its controller knows it" % step)
+		var seen: CardInstance = theirs.look(s)["state"].get_card(theirs._names[id])
+		ok(seen.card_def_id == "" and seen.face_down, "face down, %s: the other seat doesn't" % step)
+		ok(def not in JSON.stringify(_events_of(s, "p2").map(
+				func(e: GameEvent) -> Dictionary: return e.to_dict())),
+			"face down, %s: no event tells" % step)
+		s.apply(MatchCommand.make("pass_priority", "p1"))
+		s.apply(MatchCommand.make("pass_priority", "p2"))
+	_did(s, GameLogic.move_card(s.state, id, "p1_graveyard"))
+	eq(_find(_events_of(s, "p2"), "card_moved").get("faces", {}).values(), [def],
+		"face down: turned up in the graveyard")
+
+
+func _test_reveals() -> void:
+	for is_private in [false, true]:
+		var s := _started()
+		_did(s, StackResolver._reveal_pick(s.state, "p1", "Any", 3, _db, "", false, is_private))
+		var label := "a private look" if is_private else "a reveal"
+		var other: Dictionary = s.views["p2"].look(s)
+		eq(_find(_events_of(s, "p1"), "reveal_pick_opened")["revealed"].size(), 3,
+			"%s: the chooser sees the cards" % label)
+		eq(s.views["p1"].look(s)["request"]["options"].size(), 3, "%s: and may pick" % label)
+		eq(_find(_events_of(s, "p2"), "reveal_pick_opened")["revealed"].size(), 0 if is_private else 3,
+			"%s: what the other seat sees" % label)
+		ok(other["request"] == null and other["asked"] == "choose_reveal_pick",
+			"%s: the other seat knows who is choosing, not among what" % label)
+		var top: CardInstance = other["state"].cards_in_zone("p1_deck")[0]
+		eq(top.card_def_id == "", is_private, "%s: the top of the deck" % label)
+		var names: Array = s.views["p1"].look(s)["request"]["options"]
+		s.apply(s.views["p1"].to_command({"kind": "choose_reveal_pick", "value": names[1]}, s.state))
+		eq(s.last_error, "", "%s: answered with a masked id" % label)
+		eq(s.views["p2"].look(s)["state"].cards_in_zone("p1_deck").filter(
+				func(c: CardInstance) -> bool: return c.card_def_id != "").size(), 0,
+			"%s: over, the deck is hidden again" % label)
+
+
+func _test_answers() -> void:
+	var s := _started()
+	var view: MatchView = s.views["p1"]
+	var hand: Array = view.look(s)["state"].zones["p1_hand"].card_ids
+	var place := {"action_type": "place_resource", "params": {"card_id": hand[0], "face_up": false}}
+	var forged := place.duplicate(true)
+	forged["params"]["card_id"] = s.state.zones["p1_hand"].card_ids[0]
+	s.apply(view.to_command({"kind": "submit_action", "value": forged}, s.state))
+	ok(s.last_error != "", "answers: a real id is refused")
+	eq(s.views["p2"].to_command({"kind": "pass_priority", "player_id": "p1"}, s.state).player_id,
+		"p2", "answers: a seat only speaks for itself")
+	s.apply(view.to_command({"kind": "submit_action", "value": place, "seq": 0}, s.state))
+	ok(s.last_error != "", "answers: out of date, refused")
+	s.apply(view.to_command({"kind": "submit_action", "value": place,
+			"seq": view.look(s)["moves"]}, s.state))
+	eq(s.last_error, "", "answers: a masked id is understood")
+
+
+# ── Whole games ───────────────────────────────────────────────────────────────
+
+func _play(g: int) -> void:
+	var s := _session(3000 + g, g, g * 7 + 3)
+	var ais := {"p1": FullRandomAI.new() if g % 2 else GenericAI.new(), "p2": GenericAI.new()}
+	s.start()
+	var known := {}   # viewer → {name: card_def_id}, from the faces it was shown
+	for v in VIEWERS:
+		known[v] = {}
+	var moves := 0
+	while s.phase != "game_over" and moves < 3000:
+		var where := "game %d, move %d" % [g, moves]
+		for v: String in VIEWERS:
+			if not _check(s, v, known[v], where):
+				return
+		if not _move(s, ais, where):
+			return
+		moves += 1
+	ok(s.phase == "game_over", "game %d: played to the end through the views (%d moves)" % [g, moves])
+
+
+# One AI's move, thought out on its view alone.
+func _move(s: MatchSession, ais: Dictionary, where: String) -> bool:
+	var pid := s.waiting_for()
+	var view: MatchView = s.views[pid]
+	var look := view.look(s)
+	var state: GameState = look["state"]
+	state.ai_rng.seed = _dice.randi()
+	var cmd: MatchCommand
+	if look["phase"] == "mulligan":
+		cmd = MatchCommand.make("mulligan", pid, ais[pid].wants_mulligan(state, _db, pid))
+	elif look["request"] != null:
+		var r := DecisionRequest.from_dict(look["request"])
+		_seen[r.kind] = _seen.get(r.kind, 0) + 1
+		cmd = AISeat.answer(state, _db, ais[pid], r)
+	else:
+		var action: PendingAction = ais[pid].decide_action(state, _db, pid)
+		cmd = MatchCommand.make("pass_priority", pid) if action == null \
+				else MatchCommand.make("submit_action", pid,
+					{"action_type": action.action_type, "params": action.params})
+	if cmd == null:
+		ok(false, "%s: no answer to %s" % [where, look["asked"]])
+		return false
+	var sent: Dictionary = JSON.parse_string(JSON.stringify(cmd.to_dict()))
+	sent = StateCodec.decode(sent)
+	sent["seq"] = look["moves"]
+	s.apply(view.to_command(sent, s.state))
+	if s.last_error != "":
+		ok(false, "%s: %s %s: %s" % [where, pid, cmd.to_dict(), s.last_error])
+		return false
+	return true
+
+
+func _check(s: MatchSession, viewer: String, known: Dictionary, where: String) -> bool:
+	where += ", " + viewer
+	var view: MatchView = s.views[viewer]
+	var fails := _fail
+	for e: GameEvent in _events_of(s, viewer):
+		var text := JSON.stringify(e.to_dict())
+		ok(_real_id.search(text) == null, "%s: a real id in %s" % [where, text])
+		known.merge(e.payload.get("faces", {}), true)
+		if e.event_type == "card_moved" and e.payload.has("faces"):
+			var to: Zone = s.state.zones[e.payload["to"]]
+			ok(to.zone_type != "deck" and (to.zone_type != "hand" or to.owner == viewer),
+				"%s: a face shown going to %s" % [where, to.zone_id])
+	# Nothing open: one look in four is enough, a leak in the state would last.
+	var quiet := s.request() == null and s.state.pending_actions.is_empty()
+	if quiet and _dice.randf() > 0.25:
+		return _fail == fails
+	var look := view.look(s)
+	var text := _text(look)
+	ok(_real_id.search(text) == null, "%s: a real id in the view: %s" % [where,
+			text.substr(maxi(0, _real_id.search(text).get_start() - 60), 120) if _real_id.search(text) else ""])
+	_check_board(s, viewer, look["state"], where)
+	# This doubles the cost of a look.
+	if s.request() != null or _dice.randf() < 0.25:
+		_check_swap(s, viewer, text, where)
+	return _fail == fails
+
+
+# Read zone by zone, side by side with the truth.
+func _check_board(s: MatchSession, viewer: String, seen: GameState, where: String) -> void:
+	for zid: String in s.state.zones:
+		var real := s.state.cards_in_zone(zid)
+		var mine := seen.cards_in_zone(zid)
+		if real.size() != mine.size():
+			ok(false, "%s: %s holds %d cards, not %d" % [where, zid, mine.size(), real.size()])
+			continue
+		for i in real.size():
+			var hidden := _hidden_from(s, real[i], viewer)
+			if hidden != (mine[i].card_def_id == ""):
+				# On offer, or revealed to all: seen for now.
+				if hidden and s.request() != null and (s.request().player_id == viewer \
+						or real[i].instance_id in s.state.pending_reveal_pick_all):
+					continue
+				ok(false, "%s: %s[%d] is %s" % [where, zid, i, "shown" if hidden else "hidden"])
+			elif not hidden and s.state.is_in_play(real[i].instance_id):
+				if mine[i].card_def_id != real[i].card_def_id \
+						or seen.get_atk(mine[i].instance_id, _db) != s.state.get_atk(real[i].instance_id, _db) \
+						or seen.get_current_hp(mine[i].instance_id, _db) != s.state.get_current_hp(real[i].instance_id, _db):
+					ok(false, "%s: %s[%d] reads differently" % [where, zid, i])
+	ok(seen.game_seed == 0 and seen.priority_player == s.state.priority_player, "%s: the rest" % where)
+
+
+# The rule, written a second time on purpose: MatchView is what is tested.
+func _hidden_from(s: MatchSession, card: CardInstance, viewer: String) -> bool:
+	if card.zone_id.ends_with("_deck"):
+		return true
+	if card.zone_id.ends_with("_hand"):
+		return card.zone_id != viewer + "_hand"
+	return card.face_down and card.controller != viewer
+
+
+# Deal the hidden cards differently: this seat must not be able to tell.
+func _check_swap(s: MatchSession, viewer: String, before: String, where: String) -> void:
+	if s.request() != null and s.request().player_id == viewer \
+			or not s.state.pending_reveal_pick_all.is_empty():
+		return   # it is being shown some of them
+	var state := s.state
+	var defs := {}
+	for pid in state.players:
+		var pool: Array = []
+		for id in state.cards:
+			var card: CardInstance = state.cards[id]
+			if card.owner == pid and _hidden_from(s, card, viewer):
+				pool.append(card)
+		for i in range(pool.size() - 1, 0, -1):
+			var j := _dice.randi_range(0, i)
+			for c: CardInstance in [pool[i], pool[j]]:
+				if not defs.has(c):
+					defs[c] = c.card_def_id
+			var tmp: String = pool[i].card_def_id
+			pool[i].card_def_id = pool[j].card_def_id
+			pool[j].card_def_id = tmp
+	var real_seed := state.game_seed
+	state.game_seed = 12345
+	var after := _text(s.views[viewer].look(s))
+	state.game_seed = real_seed
+	for card: CardInstance in defs:
+		card.card_def_id = defs[card]
+	_seen["swaps"] = _seen.get("swaps", 0) + 1
+	if after != before:
+		var i := 0
+		while after[i] == before[i]:
+			i += 1
+		ok(false, "%s: the hidden cards show: …%s… / …%s…" % [where,
+				before.substr(maxi(0, i - 80), 140), after.substr(maxi(0, i - 80), 140)])
+	else:
+		_pass += 1

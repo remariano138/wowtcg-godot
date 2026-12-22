@@ -112,6 +112,10 @@ static func move_card(state: GameState, card_id: String, to_zone_id: String) -> 
 	if to_zone:
 		to_zone.card_ids.append(card_id)
 	card.zone_id = to_zone_id
+	# Only resources, on their way or in place, and removed cards (415.7b) can lie
+	# face down: a destroyed one is face up in its graveyard, and stays so after.
+	if to_zone and to_zone.zone_type not in ["resource_row", "chain", "rfg"]:
+		card.face_down = false
 
 	events.append(GameEvent.card_moved(card_id, from_zone_id, to_zone_id))
 

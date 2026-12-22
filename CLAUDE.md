@@ -109,6 +109,7 @@ Détail par sous-système — ouvrir le fichier concerné par la tâche en cours
 | `renderer/board_renderer.gd` | Visual layer: card nodes, highlights, animations. No rules logic. |
 | `game_logic/session/match_session.gd` | Runs the match: validates and logs every `MatchCommand`, advances phases, plays the AI seats. **The scene and the router never call `StackResolver.submit_action` / `pass_priority`, `TurnManager` or `MatchCommands.decide` themselves** — a change made behind the session's back breaks replays (`test_playtest_robot` checks). |
 | `game_logic/state/state_codec.gd` | Saves and rebuilds every game object by walking its variables. A new variable is saved automatically; **state must stay plain data** (no Callable, no Node), and a cache goes in the class's `NOT_SAVED`. |
+| `game_logic/session/match_view.gd` | What one seat may see: masked state and events, for the network. **The full `GameState` never leaves the host.** A new event that shows a hidden card to everybody goes in its `REVEALS`; everything else is masked by itself. `test_match_view` hunts for leaks. |
 | `game_logic/ai/ai_seat.gd` | How an AI answers each kind of decision: `BaseAI` hooks, or a pick made here. A new `choose_*` needs a line in it, not a branch in the scene. |
 | `testing/playtest/playtest.gd` | The running playtest scene. Wires everything together. AI + human. |
 | `input/input_router.gd` | Human input → `MatchCommand`s applied by the session. |

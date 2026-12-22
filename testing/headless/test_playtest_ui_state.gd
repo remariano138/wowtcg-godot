@@ -156,6 +156,16 @@ func _test_tool_window_resize(pt: Node) -> void:
 	ok(close_btn.position == Vector2(320, pt.TOOL_WINDOW_TITLE_H + 186),
 		"Close button follows the body, whatever its caption")
 	win.queue_free()
+	# The chain window can't be closed, so it has neither button.
+	var fixed := (pt._make_tool_window("Fixed", Vector2(300, 100), Vector2.ZERO, false)
+			as Control).get_parent() as Panel
+	ok(pt._window_part(fixed, pt.WIN_X_BTN) == null
+		and pt._window_part(fixed, pt.WIN_CLOSE_BTN) == null, "no buttons on a fixed window")
+	pt._resize_tool_window(fixed, Vector2(420, 180), 8.0)
+	ok(is_equal_approx((pt._window_part(fixed, pt.WIN_TITLE_BAR) as Control).size.x, 420.0),
+		"a window without buttons still resizes")
+	fixed.queue_free()
+
 
 func _test_layer_ladder(pt: Node) -> void:
 	print("-- Layers: the order the overlays rely on")

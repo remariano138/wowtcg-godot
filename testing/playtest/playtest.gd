@@ -379,6 +379,9 @@ var _protect_nodes: Array[Node] = []
 var _protect_defender_id: String = ""
 var _protect_attacker_id: String = ""
 
+# The _*_nodes arrays below are read by NAME, through CHOICE_MODES (get / set),
+# which the "never used" check cannot see.
+@warning_ignore_start("unused_private_class_variable")
 # Strike point (rules 602.1 / 602.3) — inline weapon-strike choice, mirrors
 # the protect-point UI.
 var _in_strike_mode: bool = false
@@ -425,6 +428,7 @@ var _quest_choice_nodes: Array[Node] = []
 var _in_prevention_mode: bool = false
 var _prevention_armor_ids: Array = []
 var _prevention_nodes: Array[Node] = []
+@warning_ignore_restore("unused_private_class_variable")
 
 # Quest "exhaust N allies" completion cost (The Love Potion) — a PRE-submission
 # picker, not an engine choice point. Clicking a legal ally only marks it
@@ -1611,27 +1615,32 @@ func _exit_ambush_mode() -> void:
 # Is the engine currently waiting on a mandatory choice from somebody? Every one
 # of these hard-blocks can_submit / pass_priority, so while one is set the UI
 # must not re-point the router or repaint highlights for a different player.
+#
+# The combat points are left out: their answer hands the loop to the combat
+# window event, which drains BEFORE the refresh that would end the ambush stop.
 func _mandatory_choice_open() -> bool:
-	if not _state:
-		return false
-	for pid: String in [
-			_state.pending_discard_player,
-			_state.pending_control_discard_player,
-			_state.pending_resource_place_player,
-			_state.pending_hand_play_player,
-			_state.pending_reveal_pick_player,
-			_state.pending_trigger_target_player,
-			_state.pending_death_target_player,
-			_state.pending_prevention_player,
-			_state.pending_ready_choice_player,
-			_state.pending_weapon_ready_player,
-			_state.pending_whelp_bounce_player,
-			_state.pending_vestia_return_player,
-			_state.pending_track_look_player,
-			_state.pending_upkeep_player]:
-		if pid != "":
-			return true
-	return not _state.pending_enter_play_effect.is_empty()
+	return _state != null and DecisionRequests.is_blocked(_state) \
+			and DecisionRequests.open_kind(_state) not in COMBAT_POINTS
+
+
+# Decisions that pause a combat rather than interrupt the turn: a wrap-up burst
+# survives them, any other owed decision ends it.
+const COMBAT_POINTS := ["choose_protector", "choose_strike",
+	"choose_ready_on_attack", "choose_ready_on_strike"]
+
+
+# Is a choice popup / picker still on screen? The engine side is
+# DecisionRequests.is_blocked; this covers the UI modes that can outlive it.
+func _choice_ui_open() -> bool:
+	return _combat_point_ui_open() or _in_form_return_mode or _in_quest_choice_mode \
+			or _gy_vestia_mode or _in_ready_choice_mode or _in_track_look_mode \
+			or _gy_fk_mode or _in_gy_return_mode or _in_trigger_order_mode \
+			or _in_upkeep_mode
+
+
+func _combat_point_ui_open() -> bool:
+	return _in_protect_mode or _in_strike_mode or _in_ready_mode \
+			or _in_strike_ready_mode or _in_prevention_mode or _in_ally_exhaust_mode
 
 
 # Re-open the discard UI if the engine is waiting on one and nothing is
@@ -2273,6 +2282,13 @@ const WIN_X_BTN     := &"x_btn"
 const WIN_CLOSE_BTN := &"close_btn"
 
 
+# One of those parts, or null when this window was built without it (a window
+# that can't be closed has no buttons). Asked with has_meta: get_meta reports an
+# error for a missing key even when its default is null.
+func _window_part(win: Control, key: StringName) -> Control:
+	return win.get_meta(key) as Control if win.has_meta(key) else null
+
+
 # Re-size a window whose body changes shape at runtime (the chain grows a slot
 # per link, the prompt grows a line per wrap). The title bar, its ✕ and the
 # Close button are plain children placed at build time, so they are stretched
@@ -2281,13 +2297,13 @@ func _resize_tool_window(win: Panel, body_size: Vector2, foot: float) -> void:
 	if not win:
 		return
 	win.size = Vector2(body_size.x, body_size.y + TOOL_WINDOW_TITLE_H + foot)
-	var bar := win.get_meta(WIN_TITLE_BAR, null) as ColorRect
+	var bar := _window_part(win, WIN_TITLE_BAR) as ColorRect
 	if bar:
 		bar.size.x = body_size.x
-	var x_btn := win.get_meta(WIN_X_BTN, null) as Button
+	var x_btn := _window_part(win, WIN_X_BTN) as Button
 	if x_btn:
 		x_btn.position.x = body_size.x - 28
-	var close_btn := win.get_meta(WIN_CLOSE_BTN, null) as Button
+	var close_btn := _window_part(win, WIN_CLOSE_BTN) as Button
 	if close_btn:
 		close_btn.position = Vector2(body_size.x - 100,
 			TOOL_WINDOW_TITLE_H + body_size.y + 6)
@@ -9502,78 +9518,13 @@ func _on_rematch(adjust: bool) -> void:
 func _schedule_next_turn() -> void:
 	if _draining or _game_over or _handoff_pending or _in_ambush_mode:
 		return
-	if not _state.pending_enter_play_effect.is_empty():
-		return  # wait for the enters-play target choice (Bhenn, Taz'dingo…)
-	if _state.pending_discard_count > 0:
-		return  # wait for discard resolution before advancing
-	if _state.pending_pet_sacrifice_player != "":
-		return  # wait for pet sacrifice before advancing
-	if _state.pending_equip_sacrifice_player != "":
-		return  # wait for equipment sacrifice before advancing
-	if _state.pending_unique_sacrifice_player != "":
-		return  # wait for the Unique-duplicate sacrifice before advancing
-	if _state.pending_form_sacrifice_player != "":
-		return  # wait for the Form (1) sacrifice choice before advancing
-	if _state.pending_form_return_player != "" or _in_form_return_mode:
-		return  # wait for the Form pay-return choice before advancing
-	if _state.pending_control_discard_player != "":
-		return  # wait for the discard-or-give-control choice before advancing
-	if _state.pending_resource_place_player != "":
-		return  # wait for Nightbloom's optional resource placement before advancing
-	if _state.pending_hand_play_player != "":
-		return  # wait for Seraph's hand-to-play choice before advancing
-	if _state.pending_reveal_pick_player != "":
-		return  # wait for the reveal-and-pick quest choice before advancing
-	if _state.pending_trigger_target_player != "":
-		return  # wait for the Totem start-of-turn target choice before advancing
-	if _state.pending_death_target_player != "":
-		return  # wait for the Boneshanks death-trigger target choice before advancing
-	if StackResolver._quest_choice_pending(_state) or _in_quest_choice_mode:
-		return  # wait for the quest reward choice / its sub-picks before advancing
-	if _state.pending_scream_player != "":
-		return  # wait for Psychic Scream's bounce picks before advancing
-	if _state.pending_shield_interrupt_player != "":
-		return  # wait for Shield Bash's interrupt choice before advancing
-	if _state.pending_ready_player != "":
-		return  # wait for the ready-on-attack choice (Windseer Tarus) before advancing
-	if _state.pending_strike_ready_player != "" or _in_strike_ready_mode:
-		return  # wait for the ready-on-strike choice (Windfury Weapon) before advancing
-	if _state.pending_whelp_bounce_player != "":
-		return  # wait for the Green Whelp Armor bounce choice before advancing
-	if _state.pending_vestia_return_player != "" or _gy_vestia_mode:
-		return  # wait for Vestia Abiectus' return-an-ability choice before advancing
-	if _state.pending_ready_choice_player != "" or _in_ready_choice_mode:
-		return  # wait for Helwen's optional-ready choice before advancing
-	if _state.pending_track_look_player != "" or _in_track_look_mode:
-		return  # wait for Track Humanoids' top/bottom choice before advancing
-	if _state.pending_fk_pick_player != "" or _gy_fk_mode:
-		return  # wait for Forbidden Knowledge's replaced-draw pick before advancing
-	if _state.pending_gy_return_player != "" or _in_gy_return_mode:
-		return  # wait for Wisp's pay/decline offer before advancing
-	if _state.pending_trigger_order_player != "" or _in_trigger_order_mode:
-		return  # 708.1b: nobody acts until every waiting trigger is on the chain
-	if _state.pending_upkeep_player != "" or _in_upkeep_mode:
-		return  # wait for the upkeep pay-or-destroy choice (Rain of Fire)
-	if _state.pending_weapon_ready_player != "":
-		return  # wait for Galway Steamwhistle's weapon pick before advancing
-	if _state.pending_prevention_player != "" or _in_prevention_mode:
-		return  # wait for the armor-prevention choice (717.2c) before advancing
-	if _in_ally_exhaust_mode:
-		return  # wait for the quest ally-exhaust cost picker (The Love Potion)
+	if DecisionRequests.is_blocked(_state) or _choice_ui_open():
+		return  # somebody owes an answer: its handler re-schedules once given
 	var pid := _state.priority_player
 	var pid_type := _p1_type if pid == "p1" else _p2_type
 	# Auto-drive AI players AND, in hotseat, the off-screen human (auto-pass).
 	var auto_driven := pid_type != "human" or (_hotseat and pid != _local_player)
-	if auto_driven \
-			and not _ai_timer.time_left > 0 \
-			and not _state.in_protect_point \
-			and not _in_protect_mode \
-			and _state.pending_strike_player == "" \
-			and not _in_strike_mode \
-			and _state.pending_ready_player == "" \
-			and not _in_ready_mode \
-			and _state.pending_strike_ready_player == "" \
-			and not _in_strike_ready_mode:
+	if auto_driven and not _ai_timer.time_left > 0:
 		_ai_timer.start()
 
 
@@ -9635,41 +9586,8 @@ func _trace_drain(what: String) -> void:
 func _trace_pending_reason() -> String:
 	if not _state:
 		return "no state"
-	var flags := {
-		"protect_point": _state.in_protect_point, "strike": _state.pending_strike_player != "",
-		"ready": _state.pending_ready_player != "", "strike_ready": _state.pending_strike_ready_player != "",
-		"prevention": _state.pending_prevention_player != "",
-		"enter_play": not _state.pending_enter_play_effect.is_empty(),
-		"discard": _state.pending_discard_count > 0,
-		"pet_sac": _state.pending_pet_sacrifice_player != "",
-		"equip_sac": _state.pending_equip_sacrifice_player != "",
-		"unique_sac": _state.pending_unique_sacrifice_player != "",
-		"form_sac": _state.pending_form_sacrifice_player != "",
-		"form_return": _state.pending_form_return_player != "",
-		"control_discard": _state.pending_control_discard_player != "",
-		"resource_place": _state.pending_resource_place_player != "",
-		"hand_play": _state.pending_hand_play_player != "",
-		"reveal_pick": _state.pending_reveal_pick_player != "",
-		"trigger_target": _state.pending_trigger_target_player != "",
-		"death_target": _state.pending_death_target_player != "",
-		"quest_choice": StackResolver._quest_choice_pending(_state),
-		"scream": _state.pending_scream_player != "",
-		"shield_interrupt": _state.pending_shield_interrupt_player != "",
-		"whelp": _state.pending_whelp_bounce_player != "",
-		"vestia": _state.pending_vestia_return_player != "",
-		"ready_choice": _state.pending_ready_choice_player != "",
-		"gy_return": _state.pending_gy_return_player != "",
-		"forbidden_pick": _state.pending_fk_pick_player != "",
-		"trigger_order": _state.pending_trigger_order_player != "",
-		"upkeep": _state.pending_upkeep_player != "",
-		"track_look": _state.pending_track_look_player != "",
-		"weapon_ready": _state.pending_weapon_ready_player != "",
-	}
-	var on: Array[String] = []
-	for k: String in flags:
-		if bool(flags[k]):
-			on.append(k)
-	return ", ".join(on) if not on.is_empty() else "ui mode only"
+	var kind := DecisionRequests.open_kind(_state)
+	return kind if kind != "" else "ui mode only"
 
 
 func _drain_passes() -> void:
@@ -9687,39 +9605,12 @@ func _drain_passes() -> void:
 		if _handoff_pending or _in_ambush_mode:
 			_trace_drain("break: handoff/ambush")
 			break
-		if _game_over or _state.in_protect_point or _in_protect_mode \
-				or _state.pending_strike_player != "" or _in_strike_mode \
-				or _state.pending_ready_player != "" or _in_ready_mode \
-				or _state.pending_strike_ready_player != "" or _in_strike_ready_mode \
-				or _state.pending_prevention_player != "" or _in_prevention_mode \
-				or _in_ally_exhaust_mode:
+		var owed := DecisionRequests.open_kind(_state)
+		if _game_over or owed in COMBAT_POINTS or owed == "choose_prevention" \
+				or _combat_point_ui_open():
 			_trace_drain("break: point (%s)" % _trace_pending_reason())
 			break
-		if not _state.pending_enter_play_effect.is_empty() \
-				or _state.pending_discard_count > 0 or _state.pending_pet_sacrifice_player != "" \
-				or _state.pending_equip_sacrifice_player != "" \
-				or _state.pending_unique_sacrifice_player != "" \
-				or _state.pending_form_sacrifice_player != "" \
-				or _state.pending_form_return_player != "" or _in_form_return_mode \
-				or _state.pending_control_discard_player != "" \
-				or _state.pending_resource_place_player != "" \
-				or _state.pending_hand_play_player != "" \
-				or _state.pending_reveal_pick_player != "" \
-				or _state.pending_trigger_target_player != "" \
-				or _state.pending_death_target_player != "" \
-				or StackResolver._quest_choice_pending(_state) \
-				or _in_quest_choice_mode \
-				or _state.pending_scream_player != "" \
-				or _state.pending_shield_interrupt_player != "" \
-				or _state.pending_whelp_bounce_player != "" \
-				or _state.pending_vestia_return_player != "" or _gy_vestia_mode \
-				or _state.pending_ready_choice_player != "" \
-				or _state.pending_gy_return_player != "" or _in_gy_return_mode \
-				or _state.pending_fk_pick_player != "" or _gy_fk_mode \
-				or _state.pending_trigger_order_player != "" or _in_trigger_order_mode \
-				or _state.pending_upkeep_player != "" or _in_upkeep_mode \
-				or _state.pending_track_look_player != "" or _in_track_look_mode \
-				or _state.pending_weapon_ready_player != "":
+		if DecisionRequests.is_blocked(_state) or _choice_ui_open():
 			_trace_drain("break: choice (%s)" % _trace_pending_reason())
 			_wrap_up_active = false
 			break
@@ -9848,40 +9739,11 @@ func _maybe_turbo_pass() -> void:
 	if _draining or _handoff_pending or not (_turbo_mode or _wrap_up_active) \
 			or not _state or not _router:
 		return
-	if _in_protect_mode:
+	if _combat_point_ui_open():
 		return
-	if _state.pending_discard_count > 0:
-		_wrap_up_active = false
-		return
-	if _state.pending_pet_sacrifice_player != "":
-		_wrap_up_active = false
-		return
-	if _state.pending_unique_sacrifice_player != "":
-		_wrap_up_active = false
-		return
-	if _state.pending_control_discard_player != "":
-		_wrap_up_active = false
-		return
-	if _state.pending_resource_place_player != "":
-		_wrap_up_active = false
-		return
-	if _state.pending_hand_play_player != "":
-		_wrap_up_active = false
-		return
-	if _state.pending_track_look_player != "" or _in_track_look_mode:
-		_wrap_up_active = false
-		return
-	if _state.pending_fk_pick_player != "" or _gy_fk_mode:
-		return  # wait for Forbidden Knowledge's replaced-draw pick before advancing
-	if _state.pending_gy_return_player != "" or _in_gy_return_mode:
-		return  # wait for Wisp's pay/decline offer before advancing
-	if _state.pending_trigger_order_player != "" or _in_trigger_order_mode:
-		return  # 708.1b: nobody acts until every waiting trigger is on the chain
-	if _state.pending_upkeep_player != "" or _in_upkeep_mode:
-		_wrap_up_active = false
-		return
-	if _state.pending_weapon_ready_player != "":
-		_wrap_up_active = false
+	if DecisionRequests.is_blocked(_state) or _choice_ui_open():
+		if DecisionRequests.open_kind(_state) not in COMBAT_POINTS:
+			_wrap_up_active = false
 		return
 	# Rule 600.2: a refused pass would spin the burst — end it and let the player
 	# make the attack the engine is waiting for.

@@ -264,6 +264,10 @@ func _test_codec() -> void:
 			var value: Variant = _changed(old, old.get_typed_builtin() if old is Array else 0)
 			if is_objects:
 				value = [Buff.make("b", "src", "atk", 2, "turns", 1)]
+				if old.get_typed_script() == GameEvent:
+					value = [GameEvent.card_exhausted("c")]
+				elif old.get_typed_script() == MatchCommand:
+					value = [MatchCommand.make("choose_strike", "p1", "w")]
 			if old is Array:
 				var typed: Array = old.duplicate()
 				typed.assign(value)

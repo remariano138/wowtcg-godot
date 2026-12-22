@@ -25,6 +25,7 @@ static var CLASSES: Dictionary = {
 	"GameState": GameState, "PlayerState": PlayerState, "Zone": Zone,
 	"CardInstance": CardInstance, "Buff": Buff, "PendingAction": PendingAction,
 	"GameEvent": GameEvent, "MatchCommand": MatchCommand,
+	"MatchView": MatchView,
 }
 static var _schema := ""
 static var _field_cache: Dictionary = {}   # Script → Array[String]

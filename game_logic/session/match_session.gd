@@ -39,6 +39,8 @@ var command_log: Array[MatchCommand] = []
 var last_error := ""
 # An AI seat could not move: the loop stops instead of spinning.
 var stalled := false
+# player_id (or a spectator's name) → MatchView. Each is told of every event.
+var views: Dictionary = {}
 
 var _ais: Dictionary = {}      # player_id → BaseAI, AI seats only
 var _seats_record: Array = []  # what record() needs to rebuild the table
@@ -90,7 +92,23 @@ func start(first_player: String = "") -> Array[GameEvent]:
 	phase = "mulligan"
 	_first_choice = first_player if first_player in state.seats() else ""
 	var first := _first_choice if _first_choice != "" else state.random_seat()
-	return TurnManager.start_game(state, first, db)
+	var events := TurnManager.start_game(state, first, db)
+	_show(events)
+	return events
+
+
+# ── Who sees what ─────────────────────────────────────────────────────────────
+
+# Follow the match through `viewer`'s eyes, from now on. See MatchView.
+func open_view(viewer: String) -> MatchView:
+	if not views.has(viewer):
+		views[viewer] = MatchView.make(viewer)
+	return views[viewer]
+
+
+func _show(events: Array[GameEvent]) -> void:
+	for viewer in views:
+		(views[viewer] as MatchView).show(events, state, db)
 
 
 # ── Who has to move ───────────────────────────────────────────────────────────
@@ -204,6 +222,7 @@ func apply(cmd: MatchCommand) -> Array[GameEvent]:
 			events = MatchCommands.apply(state, cmd, db)
 	command_log.append(logged)
 	_settle(events)
+	_show(events)
 	return events
 
 

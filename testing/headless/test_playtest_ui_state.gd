@@ -56,7 +56,7 @@ func _test_wrap_up_burst_ends_with_the_turn(pt: Node) -> void:
 	var decks := DeckManager.get_available_decks().all()
 	pt._prompt_first_player = true
 	pt._launch_game("human", decks[0], "ai_generic", decks[1])
-	pt._p2_ai = QuietAI.new()
+	pt._session.set_ai("p2", QuietAI.new())
 	pt._on_first_player_chosen("p1")
 	await get_tree().process_frame
 	var s: GameState = pt._state
@@ -134,7 +134,7 @@ func _test_rematch_reset(pt: Node) -> void:
 	# Ones it did reset, still covered.
 	pt._draining = true
 	pt._in_protect_mode = true
-	pt._mulligan_queue.append("p2")
+	pt._deferred_choice_events.append(null)
 	# Session choices that must survive.
 	pt._turbo_mode = true
 	pt._hotseat = true
@@ -150,7 +150,7 @@ func _test_rematch_reset(pt: Node) -> void:
 	ok(pt._modal_nodes.is_empty(), "modal node list reset")
 	ok(pt._window_generation == 0 and pt._last_seen_window_gen == 0, "window counters reset together")
 	ok(pt._pending_exhaust.is_empty(), "pending log state reset")
-	ok(not pt._draining and not pt._in_protect_mode and pt._mulligan_queue.is_empty(),
+	ok(not pt._draining and not pt._in_protect_mode and pt._deferred_choice_events.is_empty(),
 		"what the old list reset is still reset")
 	ok(pt._turbo_mode and pt._hotseat and pt._p2_type == "recommended",
 		"session choices (KEEP_ACROSS_GAMES) survive")
@@ -163,10 +163,10 @@ func _test_rematch_reset(pt: Node) -> void:
 func _test_defaults_are_copied(pt: Node) -> void:
 	print("-- defaults are copies: mutating the live value never edits the default")
 	pt._reset_game_ui_state()
-	pt._mulligan_queue.append("p1")
+	pt._deferred_choice_events.append(null)
 	pt._played_this_action_phase["x"] = true
 	pt._reset_game_ui_state()
-	ok(pt._mulligan_queue.is_empty(), "an Array default stays empty")
+	ok(pt._deferred_choice_events.is_empty(), "an Array default stays empty")
 	ok(pt._played_this_action_phase.is_empty(), "a Dictionary default stays empty")
 
 

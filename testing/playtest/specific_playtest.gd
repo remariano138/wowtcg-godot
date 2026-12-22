@@ -46,11 +46,11 @@ func _setup_specific_scenario() -> void:
 	_db.load_all()
 
 	# ── Base game (heroes, decks, 7-card hands) via GameManager ──────────────
-	_gm = GameManager.new()
-	_gm.setup(_db)
-	_gm.add_player("p1", GameManager.HUMAN, DeckManager.get_runtime_deck(P1_DECK))
-	_gm.add_player("p2", GameManager.AI,    DeckManager.get_runtime_deck(P2_DECK))
-	_state = _gm.build_state()
+	var gm := GameManager.new()
+	gm.setup(_db)
+	gm.add_player("p1", GameManager.HUMAN, DeckManager.get_runtime_deck(P1_DECK))
+	gm.add_player("p2", GameManager.AI,    DeckManager.get_runtime_deck(P2_DECK))
+	_state = gm.build_state()
 
 	# ── Transform into the scenario BEFORE any card nodes are spawned ────────
 	# 1. Empty both hands (into their decks) so no hand card is a legal play.
@@ -112,6 +112,8 @@ func _setup_specific_scenario() -> void:
 	_renderer.relayout_zone("p2_ally_row")
 	_renderer.relayout_zone("p1_resource_row")
 
+	_session = MatchSession.adopt(_state, _db, {"p2": _p2_ai})
+	_router.session = _session
 	_router.setup(_state, _db, "p1")
 
 	# ── Fabricate the combat state: P2's attacker is mid-attack on P1's hero,

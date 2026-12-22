@@ -1,17 +1,22 @@
 class_name InputRouter
 extends Node
 
-# Translates human input into PendingActions submitted to StackResolver.
-# The ONLY place that calls submit_action / pass_priority for a human player.
+# Translates human input into MatchCommands applied by the MatchSession.
 #
 # Responsibilities:
 #   - Spacebar / Enter → pass_priority
-#   - Card click → build PendingAction → submit_action
+#   - Card click → build PendingAction → _submit
 #   - Emit highlights_updated so BoardRenderer can tint playable cards
 #
 # Never mutates GameState directly.
 # Never touches card visual nodes — BoardRenderer owns those.
-# Both human and AI call the same StackResolver entry points (spec §7.1).
+# Humans and AIs both play through the session (spec §7.1, network plan A6).
+
+# Every move goes through it. The scene sets its own before the first setup();
+# without one, setup() wraps the state it is given.
+var session: MatchSession
+# The chain link our last _submit() added, null when it added none.
+var _own_link: PendingAction
 
 signal highlights_updated(playable_ids: Array, color: Color)
 signal conditional_highlights_updated(orange_ids: Array)
@@ -257,6 +262,39 @@ func setup(p_state: GameState, p_db, p_player: String) -> void:
 	state        = p_state
 	db           = p_db
 	local_player = p_player
+	if session == null or session.state != p_state:
+		session = MatchSession.adopt(p_state, p_db)
+
+
+# ── Moves ─────────────────────────────────────────────────────────────────────
+# The three ways a click changes the game, all of them commands to the session.
+# A refused one returns no events; the caller emits the rest.
+
+func _send(kind: String, player: String, value: Variant = null) -> Array[GameEvent]:
+	return session.apply(MatchCommand.make(kind, player, value))
+
+
+# The answer to an open decision, from whoever owes it.
+func _decide(kind: String, value: Variant = null) -> Array[GameEvent]:
+	return _send(kind, MatchCommands.owner_of(state, kind), value)
+
+
+func _submit(action: PendingAction) -> Array[GameEvent]:
+	var links := state.pending_actions.size()
+	var events: Array[GameEvent]
+	if action.action_type == "choose_enter_play_target":
+		events = _decide(action.action_type, action.params.get("target_id", ""))
+	else:
+		# "_needs_target" and the like are the menus' notes to this router; the
+		# session takes no such parameter from a player.
+		var params := {}
+		for key: String in action.params:
+			if not key.begins_with("_"):
+				params[key] = action.params[key]
+		events = _send("submit_action", action.source_player,
+				{"action_type": action.action_type, "params": params})
+	_own_link = state.pending_actions.back() if state.pending_actions.size() > links else null
+	return events
 
 
 # Highlight color override — the playtest ambush mode paints the off-screen
@@ -414,7 +452,7 @@ func handle_card_click(instance_id: String) -> void:
 					return
 				var quest_action := PendingAction.make("use_quest", local_player,
 					{"quest_id": instance_id})
-				var quest_events := StackResolver.submit_action(state, quest_action, db)
+				var quest_events := _submit(quest_action)
 				if not quest_events.is_empty():
 					EventBus.emit_events(quest_events)
 					_pass_own_proposal(quest_action)
@@ -435,7 +473,7 @@ func handle_card_click(instance_id: String) -> void:
 		return
 	var action := PendingAction.make(action_type, local_player,
 			_params_for(instance_id, action_type))
-	var events := StackResolver.submit_action(state, action, db)
+	var events := _submit(action)
 	if events.is_empty():
 		return
 	EventBus.emit_events(events)
@@ -595,15 +633,17 @@ func _handle_discard_click(instance_id: String) -> void:
 	var zone := state.zones.get(card.zone_id) as Zone
 	if not zone or zone.zone_type != "hand":
 		return
-	var events := MatchCommands.decide(state, "choose_discard", instance_id, db)
+	var events := _decide("choose_discard", instance_id)
 	if events.is_empty():
 		return
-	EventBus.emit_events(events)
-	# Stay in discard mode if more cards still need to be discarded.
-	if state.pending_discard_count <= 0:
+	# Leave the mode before emitting: the last discard of a turn's wrap-up also
+	# brings the next turn, whose events may open a mode of their own. While more
+	# cards are owed the engine's reminder re-opens this one.
+	if state.pending_discard_count <= 0 or state.pending_discard_player != local_player:
 		_in_discard_mode = false
 		_highlight_color = Palette.HIGHLIGHT_LEGAL
 		discard_mode_ended.emit()
+	EventBus.emit_events(events)
 	refresh_highlights()
 
 
@@ -623,7 +663,7 @@ func _handle_control_discard_click(instance_id: String) -> void:
 	var zone := state.zones.get(card.zone_id) as Zone
 	if not zone or zone.zone_type != "hand":
 		return
-	var events := MatchCommands.decide(state, "choose_control_discard", instance_id, db)
+	var events := _decide("choose_control_discard", instance_id)
 	if events.is_empty():
 		return
 	EventBus.emit_events(events)
@@ -634,7 +674,7 @@ func _handle_control_discard_click(instance_id: String) -> void:
 func decline_control_discard() -> void:
 	if not _in_control_discard_mode:
 		return
-	var events := MatchCommands.decide(state, "decline_control_discard", null, db)
+	var events := _decide("decline_control_discard")
 	if events.is_empty():
 		return
 	EventBus.emit_events(events)
@@ -669,7 +709,7 @@ func _handle_resource_place_click(instance_id: String) -> void:
 	var zone := state.zones.get(card.zone_id) as Zone
 	if not zone or zone.zone_type != "hand":
 		return
-	var events := MatchCommands.decide(state, "choose_hand_resource", instance_id, db)
+	var events := _decide("choose_hand_resource", instance_id)
 	if events.is_empty():
 		return
 	EventBus.emit_events(events)
@@ -680,7 +720,7 @@ func _handle_resource_place_click(instance_id: String) -> void:
 func decline_hand_resource() -> void:
 	if not _in_resource_place_mode:
 		return
-	var events := MatchCommands.decide(state, "decline_hand_resource", null, db)
+	var events := _decide("decline_hand_resource")
 	if events.is_empty():
 		return
 	EventBus.emit_events(events)
@@ -711,7 +751,7 @@ func _handle_hand_play_click(instance_id: String) -> void:
 	var card := state.get_card(instance_id)
 	if not card or card.controller != local_player:
 		return
-	var events := MatchCommands.decide(state, "choose_hand_play", instance_id, db)
+	var events := _decide("choose_hand_play", instance_id)
 	if events.is_empty():
 		return
 	EventBus.emit_events(events)
@@ -743,7 +783,7 @@ func start_graveyard_selection(quest_id: String) -> void:
 	if candidates.is_empty() and int(req.get("min_count", 1)) == 0:
 		var complete := PendingAction.make("use_quest", local_player,
 				{"quest_id": quest_id})
-		var complete_events := StackResolver.submit_action(state, complete, db)
+		var complete_events := _submit(complete)
 		if not complete_events.is_empty():
 			EventBus.emit_events(complete_events)
 			_pass_own_proposal(complete)
@@ -979,7 +1019,7 @@ func confirm_graveyard_selection(selected_ids: Array) -> void:
 		_gy_select_quest_id = ""
 		var action := PendingAction.make("use_quest", local_player,
 				{"quest_id": quest_id, "target_ids": selected_ids})
-		var events := StackResolver.submit_action(state, action, db)
+		var events := _submit(action)
 		if events.is_empty():
 			refresh_highlights()
 			return
@@ -992,7 +1032,7 @@ func confirm_graveyard_selection(selected_ids: Array) -> void:
 		var target_id: String = selected_ids[0] if not selected_ids.is_empty() else ""
 		var action := PendingAction.make("activate_power", local_player,
 				{"hero_id": hero_id, "target_id": target_id})
-		var events := StackResolver.submit_action(state, action, db)
+		var events := _submit(action)
 		if events.is_empty():
 			refresh_highlights()
 			return
@@ -1019,7 +1059,7 @@ func confirm_graveyard_selection(selected_ids: Array) -> void:
 			rz_params["x_value"] = ability_x
 		var rz_action := PendingAction.make(_action_type_for(ability_id),
 				local_player, rz_params)
-		var rz_events := StackResolver.submit_action(state, rz_action, db)
+		var rz_events := _submit(rz_action)
 		if rz_events.is_empty():
 			refresh_highlights()
 			return
@@ -1038,7 +1078,7 @@ func confirm_graveyard_selection(selected_ids: Array) -> void:
 					{"card_id": ally_id, "target_id": ap_target})
 			if not StackResolver.can_submit(state, ap_action, db):
 				break
-			var ap_events := StackResolver.submit_action(state, ap_action, db)
+			var ap_events := _submit(ap_action)
 			if ap_events.is_empty():
 				break
 			EventBus.emit_events(ap_events)
@@ -1093,7 +1133,7 @@ func confirm_ally_exhaust_selection(selected_ids: Array) -> void:
 	_ally_exhaust_quest_id = ""
 	var action := PendingAction.make("use_quest", local_player,
 			{"quest_id": quest_id, "ally_ids": selected_ids})
-	var events := StackResolver.submit_action(state, action, db)
+	var events := _submit(action)
 	if events.is_empty():
 		refresh_highlights()
 		return
@@ -1122,7 +1162,7 @@ func start_pet_sacrifice_mode(candidate_ids: Array) -> void:
 func _handle_pet_sacrifice_click(instance_id: String) -> void:
 	if instance_id not in _pet_sacrifice_candidates:
 		return
-	var events := MatchCommands.decide(state, "choose_pet_sacrifice", instance_id, db)
+	var events := _decide("choose_pet_sacrifice", instance_id)
 	if events.is_empty():
 		return
 	EventBus.emit_events(events)
@@ -1153,7 +1193,7 @@ func start_equipment_sacrifice_mode(candidate_ids: Array) -> void:
 func _handle_equip_sacrifice_click(instance_id: String) -> void:
 	if instance_id not in _equip_sacrifice_candidates:
 		return
-	var events := MatchCommands.decide(state, "choose_equipment_sacrifice", instance_id, db)
+	var events := _decide("choose_equipment_sacrifice", instance_id)
 	if events.is_empty():
 		return
 	EventBus.emit_events(events)
@@ -1182,7 +1222,7 @@ func start_unique_sacrifice_mode(candidate_ids: Array) -> void:
 func _handle_unique_sacrifice_click(instance_id: String) -> void:
 	if instance_id not in _unique_sacrifice_candidates:
 		return
-	var events := MatchCommands.decide(state, "choose_unique_sacrifice", instance_id, db)
+	var events := _decide("choose_unique_sacrifice", instance_id)
 	if events.is_empty():
 		return
 	EventBus.emit_events(events)
@@ -1215,7 +1255,7 @@ func start_form_sacrifice_mode(candidate_ids: Array) -> void:
 func _handle_form_sacrifice_click(instance_id: String) -> void:
 	if instance_id not in _form_sacrifice_candidates:
 		return
-	var events := MatchCommands.decide(state, "choose_form_sacrifice", instance_id, db)
+	var events := _decide("choose_form_sacrifice", instance_id)
 	if events.is_empty():
 		return
 	EventBus.emit_events(events)
@@ -1362,7 +1402,7 @@ func start_scream_bounce_mode(candidate_ids: Array) -> void:
 func _handle_scream_bounce_click(instance_id: String) -> void:
 	if instance_id not in _scream_bounce_candidates:
 		return
-	var events := MatchCommands.decide(state, "choose_scream_bounce", instance_id, db)
+	var events := _decide("choose_scream_bounce", instance_id)
 	if events.is_empty():
 		return
 	_in_scream_bounce_mode = false
@@ -1376,7 +1416,7 @@ func _handle_scream_bounce_click(instance_id: String) -> void:
 func _handle_plague_destroy_click(instance_id: String) -> void:
 	if instance_id not in _plague_destroy_candidates:
 		return
-	var events := MatchCommands.decide(state, "choose_plague_destroy", instance_id, db)
+	var events := _decide("choose_plague_destroy", instance_id)
 	if events.is_empty():
 		return
 	_in_plague_destroy_mode = false
@@ -1403,7 +1443,7 @@ func start_quest_facedown_mode(candidate_ids: Array) -> void:
 func _handle_quest_facedown_click(instance_id: String) -> void:
 	if instance_id not in _quest_facedown_candidates:
 		return
-	var events := MatchCommands.decide(state, "choose_quest_facedown", instance_id, db)
+	var events := _decide("choose_quest_facedown", instance_id)
 	if events.is_empty():
 		return
 	_in_quest_facedown_mode = false
@@ -1550,7 +1590,7 @@ func choose_alt_cost(shield_id: String) -> void:
 	var action := PendingAction.make(action_type, local_player,
 			_params_for(card_id, action_type))
 	_alt_cost_id = ""
-	var events := StackResolver.submit_action(state, action, db)
+	var events := _submit(action)
 	if events.is_empty():
 		return
 	EventBus.emit_events(events)
@@ -1616,7 +1656,7 @@ func choose_modal_mode(mode_index: int) -> void:
 		var act := PendingAction.make(_action_type_for(card_id), local_player,
 			{"card_id": card_id, "mode": mode_index})
 		_targeting_mode = -1
-		var events := StackResolver.submit_action(state, act, db)
+		var events := _submit(act)
 		if events.is_empty():
 			return
 		EventBus.emit_events(events)
@@ -1724,7 +1764,7 @@ func _submit_multi_modal() -> void:
 	if not StackResolver.can_submit(state, action, db):
 		refresh_highlights()
 		return
-	var events := StackResolver.submit_action(state, action, db)
+	var events := _submit(action)
 	if events.is_empty():
 		return
 	EventBus.emit_events(events)
@@ -1866,7 +1906,7 @@ func _handle_combat_targeting_click(instance_id: String) -> void:
 		})
 		_targeting_source = ""
 		targeting_cancelled.emit()
-		var events := StackResolver.submit_action(state, action, db)
+		var events := _submit(action)
 		if events.is_empty():
 			return
 		EventBus.emit_events(events)
@@ -1881,7 +1921,7 @@ func _handle_enter_play_targeting_click(instance_id: String) -> void:
 		"source_card_id": _targeting_source, "target_id": instance_id,
 	})
 	if StackResolver.can_submit(state, action, db):
-		var events := StackResolver.submit_action(state, action, db)
+		var events := _submit(action)
 		EventBus.emit_events(events)
 		# cancel_targeting fires targeting_cancelled; playtest._on_targeting_cancelled
 		# checks pending_actions for an existing choose_enter_play_target before restarting.
@@ -1898,7 +1938,7 @@ func _handle_trigger_targeting_click(instance_id: String) -> void:
 	# chain and opens a priority window (the emitted action_proposed drives the
 	# scene's _drain_passes) before the damage resolves (rule 501.1a / 410).
 	if instance_id in StackResolver.get_active_trigger_targets(state, db):
-		var events := MatchCommands.decide(state, "choose_trigger_target", instance_id, db)
+		var events := _decide("choose_trigger_target", instance_id)
 		cancel_targeting()
 		EventBus.emit_events(events)
 		# The scene resumes driving the turn (and handles any next queued totem).
@@ -1909,7 +1949,7 @@ func _handle_death_target_targeting_click(instance_id: String) -> void:
 	# Boneshanks death trigger. Mandatory, direct-call resolution (no chain) —
 	# like the totem choice. Resolving may open the next queued death trigger.
 	if instance_id in StackResolver.get_active_death_target_targets(state, db):
-		var events := MatchCommands.decide(state, "choose_death_target", instance_id, db)
+		var events := _decide("choose_death_target", instance_id)
 		cancel_targeting()
 		EventBus.emit_events(events)
 		death_target_resolved.emit()
@@ -1918,7 +1958,7 @@ func _handle_death_target_targeting_click(instance_id: String) -> void:
 func _handle_quest_ally_grant_targeting_click(instance_id: String) -> void:
 	# Hidden Enemies reward pick. Mandatory, direct-call resolution (no chain).
 	if instance_id in StackResolver.get_quest_ally_grant_targets(state, db):
-		var events := MatchCommands.decide(state, "choose_quest_ally_grant_target", instance_id, db)
+		var events := _decide("choose_quest_ally_grant_target", instance_id)
 		cancel_targeting()
 		EventBus.emit_events(events)
 		quest_flow_resolved.emit()
@@ -1929,7 +1969,7 @@ func _handle_quest_ready_targeting_click(instance_id: String) -> void:
 	# resolution (no chain). The pool depends on which reward opened the point,
 	# so ask the active-pool reader rather than naming a flavour here.
 	if instance_id in StackResolver.get_active_quest_ready_candidates(state, db):
-		var events := MatchCommands.decide(state, "choose_quest_ready_target", instance_id, db)
+		var events := _decide("choose_quest_ready_target", instance_id)
 		cancel_targeting()
 		EventBus.emit_events(events)
 		quest_flow_resolved.emit()
@@ -1940,7 +1980,7 @@ func _handle_weapon_ready_targeting_click(instance_id: String) -> void:
 	# chain) — the power's resolution is already done, this is the last half.
 	if instance_id in StackResolver.get_weapon_ready_candidates(
 			state, state.pending_weapon_ready_player, db):
-		var events := MatchCommands.decide(state, "choose_weapon_ready", instance_id, db)
+		var events := _decide("choose_weapon_ready", instance_id)
 		cancel_targeting()
 		EventBus.emit_events(events)
 		quest_flow_resolved.emit()
@@ -1962,7 +2002,7 @@ func _handle_ability_targeting_click(instance_id: String) -> void:
 		_targeting_source = ""
 		_targeting_x_value = 0
 		targeting_cancelled.emit()
-		var events := StackResolver.submit_action(state, action, db)
+		var events := _submit(action)
 		if not events.is_empty():
 			EventBus.emit_events(events)
 			_pass_own_proposal(action)
@@ -2053,7 +2093,7 @@ func _submit_chain_lightning() -> void:
 	_targeting_source       = ""
 	_chain_lightning_picked = []
 	targeting_cancelled.emit()
-	var events := StackResolver.submit_action(state, action, db)
+	var events := _submit(action)
 	if events.is_empty():
 		return
 	EventBus.emit_events(events)
@@ -2130,7 +2170,7 @@ func _submit_divided() -> void:
 	_divided_picked    = []
 	_targeting_x_value = 0
 	targeting_cancelled.emit()
-	var events := StackResolver.submit_action(state, action, db)
+	var events := _submit(action)
 	if events.is_empty():
 		return
 	EventBus.emit_events(events)
@@ -2217,7 +2257,7 @@ func _submit_expose() -> void:
 	_play_cost_gy_source = ""
 	_play_cost_gy_ids    = []
 	targeting_cancelled.emit()
-	var events := StackResolver.submit_action(state, action, db)
+	var events := _submit(action)
 	if events.is_empty():
 		return
 	EventBus.emit_events(events)
@@ -2407,7 +2447,7 @@ func _handle_power_targeting_click(instance_id: String) -> void:
 				_targeting_source       = ""
 				_targeting_first_target = ""
 				targeting_cancelled.emit()
-				var events := StackResolver.submit_action(state, action, db)
+				var events := _submit(action)
 				if events.is_empty():
 					return
 				EventBus.emit_events(events)
@@ -2443,7 +2483,7 @@ func _handle_power_targeting_click(instance_id: String) -> void:
 				_targeting_source       = ""
 				_targeting_first_target = ""
 				targeting_cancelled.emit()
-				var events := StackResolver.submit_action(state, action, db)
+				var events := _submit(action)
 				if events.is_empty():
 					return
 				EventBus.emit_events(events)
@@ -2462,7 +2502,7 @@ func _handle_power_targeting_click(instance_id: String) -> void:
 	if StackResolver.can_submit(state, action, db):
 		_targeting_source = ""
 		targeting_cancelled.emit()
-		var events := StackResolver.submit_action(state, action, db)
+		var events := _submit(action)
 		if events.is_empty():
 			return
 		EventBus.emit_events(events)
@@ -2476,7 +2516,7 @@ func _handle_power_targeting_click(instance_id: String) -> void:
 func retract_last_action() -> void:
 	if not state or not StackResolver.can_retract(state, local_player):
 		return
-	var events := StackResolver.retract_last(state, local_player, db)
+	var events := _send("retract", local_player)
 	EventBus.emit_events(events)
 	refresh_highlights()
 
@@ -2522,7 +2562,7 @@ func confirm_repeat_count(n: int, then_pass: bool = false) -> void:
 			{"card_id": source, "target_id": target})
 		if not StackResolver.can_submit(state, action, db):
 			break
-		var events := StackResolver.submit_action(state, action, db)
+		var events := _submit(action)
 		if events.is_empty():
 			break
 		EventBus.emit_events(events)
@@ -2533,7 +2573,7 @@ func confirm_repeat_count(n: int, then_pass: bool = false) -> void:
 	# emit), and that version would then have passed for the wrong player, or
 	# silently done nothing.
 	if then_pass and state and state.priority_player == actor:
-		EventBus.emit_events(StackResolver.pass_priority(state, db))
+		EventBus.emit_events(_send("pass_priority", actor))
 	refresh_highlights()
 
 
@@ -2555,9 +2595,9 @@ func _pass_own_proposal(action: PendingAction) -> void:
 	# would spend the responder's priority and resolve the proposal unanswered.
 	if action.source_player != local_player:
 		return
-	if state.pending_actions.is_empty() or state.pending_actions.back() != action:
+	if state.pending_actions.is_empty() or state.pending_actions.back() != _own_link:
 		return
-	var pass_events := StackResolver.pass_priority(state, db)
+	var pass_events := _send("pass_priority", local_player)
 	EventBus.emit_events(pass_events)
 
 
@@ -2575,7 +2615,7 @@ func pass_priority_action() -> void:
 	if _targeting_source != "" and not _chain_lightning_picked.is_empty():
 		_submit_chain_lightning()
 		return
-	var events := StackResolver.pass_priority(state, db)
+	var events := _send("pass_priority", local_player)
 	EventBus.emit_events(events)
 	refresh_highlights()
 
@@ -3653,7 +3693,7 @@ func handle_context_action(action: PendingAction) -> void:
 				_pending_timing_action = act
 				timing_warning_requested.emit(hero_id, warn)
 				return
-			var direct_power_events := StackResolver.submit_action(state, act, db)
+			var direct_power_events := _submit(act)
 			if direct_power_events.is_empty():
 				return
 			EventBus.emit_events(direct_power_events)
@@ -3662,7 +3702,7 @@ func handle_context_action(action: PendingAction) -> void:
 			return
 	if state.priority_player != local_player:
 		return
-	var events := StackResolver.submit_action(state, action, db)
+	var events := _submit(action)
 	if events.is_empty():
 		return
 	EventBus.emit_events(events)
@@ -4313,7 +4353,7 @@ func _finish_choose_destroy() -> void:
 	if not StackResolver.can_submit(state, action, db):
 		refresh_highlights()
 		return
-	var events := StackResolver.submit_action(state, action, db)
+	var events := _submit(action)
 	if events.is_empty():
 		refresh_highlights()
 		return
@@ -4856,7 +4896,7 @@ func confirm_x_value(x_value: int) -> void:
 			var x_params := _params_for(x_card, x_type)
 			x_params["x_value"] = x_value
 			var x_action := PendingAction.make(x_type, local_player, x_params)
-			var x_events := StackResolver.submit_action(state, x_action, db)
+			var x_events := _submit(x_action)
 			if not x_events.is_empty():
 				EventBus.emit_events(x_events)
 				_pass_own_proposal(x_action)
@@ -4933,7 +4973,7 @@ func _handle_x_power_targeting_click(instance_id: String) -> void:
 	_targeting_source  = ""
 	_targeting_x_value = 0
 	targeting_cancelled.emit()
-	var events := StackResolver.submit_action(state, action, db)
+	var events := _submit(action)
 	if events.is_empty():
 		# Restore targeting in case can_submit failed.
 		_targeting_source = src
@@ -5001,7 +5041,7 @@ func _handle_ally_power_targeting_click(instance_id: String) -> void:
 			_targeting_source       = ""
 			_targeting_first_target = ""
 			targeting_cancelled.emit()
-			var events := StackResolver.submit_action(state, action, db)
+			var events := _submit(action)
 			if events.is_empty():
 				return
 			EventBus.emit_events(events)
@@ -5037,7 +5077,7 @@ func _handle_ally_power_targeting_click(instance_id: String) -> void:
 		_targeting_source       = ""
 		_targeting_first_target = ""
 		targeting_cancelled.emit()
-		var sd_events := StackResolver.submit_action(state, sd_action, db)
+		var sd_events := _submit(sd_action)
 		if sd_events.is_empty():
 			return
 		EventBus.emit_events(sd_events)
@@ -5070,7 +5110,7 @@ func _handle_ally_power_targeting_click(instance_id: String) -> void:
 	_targeting_source = ""
 	_targeting_x_value = 0
 	targeting_cancelled.emit()
-	var events := StackResolver.submit_action(state, action, db)
+	var events := _submit(action)
 	if events.is_empty():
 		return
 	EventBus.emit_events(events)
@@ -5116,7 +5156,7 @@ func _submit_play_or_warn(action: PendingAction) -> void:
 
 
 func _submit_play_now(action: PendingAction) -> void:
-	var events := StackResolver.submit_action(state, action, db)
+	var events := _submit(action)
 	if events.is_empty():
 		refresh_highlights()
 		return
@@ -5161,7 +5201,7 @@ func play_from_graveyard(card_id: String) -> void:
 	if card_id == "" or not state:
 		return
 	var action := PendingAction.make("play_ally", local_player, {"card_id": card_id})
-	var events := StackResolver.submit_action(state, action, db)
+	var events := _submit(action)
 	if events.is_empty():
 		refresh_highlights()
 		return
@@ -5225,7 +5265,7 @@ func confirm_timing_warning() -> void:
 	_pending_timing_action = null
 	if act == null or state.priority_player != local_player:
 		return
-	var events := StackResolver.submit_action(state, act, db)
+	var events := _submit(act)
 	if events.is_empty():
 		return
 	EventBus.emit_events(events)

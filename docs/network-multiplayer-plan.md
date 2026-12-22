@@ -161,7 +161,8 @@ partie.
 cibles, surlignages) sur l'état complet. Avec un client en vue masquée, il ne
 peut plus faire ces calculs localement pour tout ce qui dépend de zones cachées.
 
-Solution retenue : l'hôte calcule, avec l'état complet, un
+**Révisé en A9-1** : inutile, l'état masqué suffit (voir § 4.1). Solution envisagée
+au départ : l'hôte calcule, avec l'état complet, un
 `DecisionRequest` / `LegalHints` envoyé au siège actif (cartes jouables, cibles
 légales, options de choix, mode courant) ; `InputRouter` devient un
 consommateur d'indices qui transforme les clics en `MatchCommand`, la
@@ -249,9 +250,11 @@ Chaque action est une PR testable ; le jeu solo fonctionne à chaque étape.
 | A6c-1 ✅ | `playtest.gd` et `InputRouter` branchés sur `MatchSession` : tout coup est une commande, la session avance les phases et joue les IA. `test_playtest_robot` joue des parties entières par l'interface (IA, hotseat, revanche) et les rejoue | M2 |
 | A6c-2 ✅ | Issue #8 : une seule table (`_pass_state`) pour le bouton et le clavier, un seul propriétaire des touches (`_key_owner`) | M2 |
 | A7 ✅ | Sérialisation complète : `StateCodec` écrit toutes les variables d'un objet sans liste à tenir ; `MatchSession.snapshot()` / `restore()` reprennent une partie n'importe où, IA comprises, et refusent une autre version du jeu (`schema`). Environ 10 ms et 5 Ko compressés | M1 |
-| A8 ✅ | `MatchView` : l'état et les événements vus d'un siège (ou d'un spectateur). Aucun `instance_id` ne sort : une carte suivie s'appelle `#12`, une carte de main adverse ou de pioche est seulement comptée. `test_match_view` joue des parties entières à travers les vues. **Reste pour A9** : les coups jouables calculés par l'hôte (§ 3.4), dont les cartes de sa propre pioche à proposer quand on joue une recherche (Premeditation) — la vue les cache. **Reste pour A10** : ne pas renvoyer `last_error` tel quel, il cite les vrais ids | M2 |
-| A9 | Le client lit une vue ; solo via `LoopbackTransport` | M2/M4 |
-| A10 | Transport ENet + protocole + lobby « héberger / rejoindre par IP » | M3/M4 |
+| A8 ✅ | `MatchView` : l'état et les événements vus d'un siège (ou d'un spectateur). Aucun `instance_id` ne sort : une carte suivie s'appelle `#12`, une carte de main adverse ou de pioche est seulement comptée. `test_match_view` joue des parties entières à travers les vues. **Reste pour A10** : ne pas renvoyer `last_error` tel quel, il cite les vrais ids | M2 |
+| A9-1 ✅ | Coups jouables côté client : les règles s'appliquent telles quelles à l'état masqué et donnent les réponses de l'hôte (comparé coup par coup dans `test_match_view`). Seule exception, la recherche dans sa propre pioche : la vue montre alors les cartes trouvables, à leur vraie place | M2 |
+| A9-2 | L'écran (plateau, mains, fenêtres) et `InputRouter` lisent la vue du joueur | M2/M4 |
+| A9-3 | Solo via `LoopbackTransport` : mêmes messages qu'en réseau | M2/M4 |
+| A10 | Transport ENet + protocole + lobby « héberger / rejoindre par IP ». **Recherche dans sa pioche** (Premeditation, The Missing Diplomat) : n'envoyer les cartes trouvables qu'une fois le joueur engagé (message « je lance la recherche », sans retour possible) ; aujourd'hui `MatchView._deck_searches` les montre dès que la recherche est jouable, donc lisibles par un client modifié. **Refus** : ne pas renvoyer `last_error` tel quel (A8) | M3/M4 |
 | A11 | Export Windows, images, VPN | M5 |
 
 ## 5. Fichiers concernés

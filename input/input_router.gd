@@ -3455,7 +3455,7 @@ func get_context_actions(instance_id: String) -> Array:
 				for gid in StackResolver.granted_power_sources(state, instance_id, db):
 					var g_card := state.get_card(gid)
 					var g_def := db.get_def(g_card.card_def_id) as CardDef if g_card else null
-					var g_name: String = g_def.name if g_def else "attachment"
+					var g_name: String = g_def.card_name if g_def else "attachment"
 					var g_action := PendingAction.make("use_ally_power", local_player,
 						{"card_id": instance_id, "granted_by": gid})
 					char_actions.append({"label": "Activate " + g_name,

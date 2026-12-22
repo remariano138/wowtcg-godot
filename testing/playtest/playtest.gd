@@ -292,6 +292,7 @@ var _gy_recomb_mode:   bool = false    # true = Operation Recombobulation fetch 
 var _gy_circle_mode:   bool = false    # true = Circle of Life deck search (choose_circle_of_life; Cancel/Esc = decline — "may", and 413.3 lets a search of a non-public zone fail to find)
 var _gy_herod_mode:    bool = false    # true = Herod's Shoulder enter-play deck search (choose_deck_search_to_top; Cancel/Esc = decline — "may", and 413.3 lets a search of a non-public zone fail to find)
 var _gy_dramla_mode:   bool = false    # true = Dramla Lifebender graveyard play (router.play_from_graveyard; Cancel/Esc = don't play)
+var _gy_search_mode:   bool = false    # true = a deck search picked while announcing it (Premeditation, The Missing Diplomat): no Cancel/Esc once the deck has been seen, though confirming no card is legal (413.3)
 var _gy_jocasta_mode:  bool = false    # true = Dark Cleric Jocasta's enter-play fetch (a choose_enter_play_target chain link; Cancel/Esc = decline — "you may")
 var _gy_selectable:    Dictionary = {}  # reveal-pick: instance_id -> true for cards that pass the filter (others shown red, not pickable). See _gy_filter_active.
 var _gy_reveal_card_type: String = ""   # reveal-pick: required card type, kept so the choice can be re-opened if a pick is refused
@@ -3590,7 +3591,8 @@ func _press_key(key_owner: String, key: String) -> bool:
 				"esc": _cancel_repeat()
 			return is_pass or key == "esc"
 		"warning", "exhaust_picker", "browser":
-			# Nothing was announced or paid behind these: Esc is a free cancel.
+			# Nothing was announced or paid behind these: Esc is a free cancel
+			# (except for a deck search, see _gy_search_mode).
 			if key == "esc":
 				match key_owner:
 					"warning": _on_inert_warn_cancel()
@@ -6277,6 +6279,9 @@ func _on_graveyard_select_requested(quest_id: String, candidate_ids: Array,
 	_open_gy_dialog(candidate_ids, false,
 			"%s — choose %s %s from %s" % [quest_name, count_str, noun, source],
 			min_count, max_count, true, sections, "", quest_id)
+	if gy_req.get("source", "") == "deck":
+		_gy_search_mode = true
+		_gy_cancel_btn.visible = false
 
 
 # Dramla Lifebender: "You can play ally cards from your graveyard." Only the
@@ -6348,6 +6353,9 @@ func _open_gy_dialog(card_ids: Array, view_only: bool, title: String,
 		subtitle = title.substr(cut + 3)
 	if subtitle != "":
 		subtitle = subtitle.substr(0, 1).to_upper() + subtitle.substr(1)
+	# The grid below lists deck cards by position: say what the badges mean.
+	if card_ids.any(func(id: String) -> bool: return _gy_deck_index(_state.get_card(id)) >= 0):
+		subtitle += ("" if subtitle == "" else " ") + "(cards shown in deck order, top card first)"
 	_gy_title.text = head_text
 	_gy_subtitle.text = subtitle
 	_gy_subtitle.visible = subtitle != ""
@@ -6744,8 +6752,8 @@ func _on_gy_cancel_pressed() -> void:
 	if not _gy_confirm_nodes.is_empty():
 		_dismiss_gy_confirm_popup()
 		return
-	if _gy_reveal_mode:
-		return  # mandatory reveal-pick — no cancel
+	if _gy_reveal_mode or _gy_search_mode:
+		return  # mandatory reveal-pick, or a deck already looked through — no cancel
 	if _gy_quest_shuffle_mode:
 		# Mandatory mode, but "any number" includes zero — Esc/Cancel is the
 		# empty pick, which still resolves it (and still shuffles the deck).

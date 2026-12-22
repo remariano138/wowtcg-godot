@@ -20,6 +20,7 @@ func _ready() -> void:
 	_test_gy_mode_flags(pt)
 	_test_choice_modes_table(pt)
 	_test_open_and_answer_choice(pt)
+	_test_keys_before_a_game(pt)
 	_test_tool_window_resize(pt)
 	_test_layer_ladder(pt)
 	_test_ui_theme(pt)
@@ -73,19 +74,97 @@ func _test_wrap_up_burst_ends_with_the_turn(pt: Node) -> void:
 		if s.priority_player != "p1":
 			continue
 		if s.phase != "action":
-			pt._try_pass()
+			_press(KEY_SPACE)
 		elif not pressed:
 			pressed = true
-			pt._wrap_up_active = true   # what Ctrl+Space does
-			pt._try_pass(true)
+			_press(KEY_SPACE)
+			ok(s.phase == "action" and s.priority_player == "p1", "plain Space does not end the turn")
+			_press(KEY_SPACE, true)
 	ok(pressed and s.turn_number == 2, "one press carries the turn to its end")
 	ok(not pt._wrap_up_active, "the burst is over once the turn changes")
 	for _i in 200:
 		await get_tree().process_frame
 	ok(s.turn_number == 2 and s.priority_player == "p1", "the game waits for the player again")
 	_check_pass_button(pt)
+	_check_keys(pt)
 	Engine.time_scale = 1.0
 	GameTiming.animation_speed = speed
+
+
+func _test_keys_before_a_game(pt: Node) -> void:
+	print("-- Keys do nothing before a game")
+	var controls: bool = pt._controls_window.visible
+	for key in [KEY_SPACE, KEY_ESCAPE, KEY_T, KEY_L, KEY_F, KEY_C]:
+		_press(key)
+	_press(KEY_SPACE, true)
+	ok(pt._controls_window.visible == controls and not pt._log_visible and not pt._turbo_mode,
+		"the menu keeps its keys")
+
+
+# Which window gets the keys, and what the pass key does for each decision.
+func _check_keys(pt: Node) -> void:
+	print("-- Keyboard: one owner at a time")
+	var s: GameState = pt._state
+	var moves: int = pt._session.command_log.size()
+	var controls: bool = pt._controls_window.visible
+	_press(KEY_ESCAPE)
+	ok(pt._controls_window.visible != controls, "Esc toggles the Controls window")
+	_press(KEY_ESCAPE)
+	pt._x_dialog.visible = true
+	_press(KEY_T)
+	ok(pt._key_owner() == "x_dialog" and not pt._turbo_mode, "a letter typed in the X dialog stays there")
+	_press(KEY_ESCAPE)
+	ok(not pt._x_dialog.visible and pt._controls_window.visible == controls, "Esc closes the X dialog only")
+	pt._open_gy_dialog(s.zones["p1_hand"].card_ids.duplicate(), true, "look", 0, 0)
+	_press(KEY_SPACE)
+	_press(KEY_SPACE, true)
+	ok(pt._gy_dialog.visible and not pt._wrap_up_active, "Space does nothing under the browser")
+	_press(KEY_ESCAPE)
+	ok(not pt._gy_dialog.visible, "Esc closes the browser")
+	pt._on_modal_choice_opened(s.zones["p1_hand"].card_ids[0], ["one", "two"])
+	_press(KEY_SPACE)
+	pt._clear_modal_buttons()
+	ok(pt._session.command_log.size() == moves, "nor under a mode choice; no move was sent so far")
+
+	var keep := [s.turn_player, s.phase, s.priority_player]
+	s.turn_player = "p1"
+	s.phase = "action"
+	s.priority_player = "p1"
+	pt._router._targeting_source = s.zones["p1_hand"].card_ids[0]
+	pt._router._chain_lightning_picked.append("p2_hero")
+	ok(_label(pt) == "Skip target  [Space]", "Chain Lightning on our own turn: %s" % _label(pt))
+	pt._router._targeting_source = ""
+	pt._router._chain_lightning_picked.clear()
+	s.pending_discard_player = "p1"
+	s.pending_discard_count = 1
+	ok(_label(pt) == "Discard a card" and pt._pass_btn.disabled, "a discard is owed: %s" % _label(pt))
+	_press(KEY_SPACE, true)
+	ok(not pt._wrap_up_active, "Ctrl+Space can't skip it")
+	s.pending_discard_player = ""
+	s.pending_discard_count = 0
+	s.pending_control_discard_player = "p1"
+	ok(_label(pt) == "Give up control  [Ctrl+Space]", "Infernal: %s" % _label(pt))
+	_press(KEY_SPACE)
+	ok(s.pending_control_discard_player == "p1", "plain Space does not give it up")
+	s.pending_control_discard_player = ""
+	s.turn_player = keep[0]
+	s.phase = keep[1]
+	s.priority_player = keep[2]
+	ok(pt._session.command_log.size() == moves, "and none since")
+
+
+func _label(pt: Node) -> String:
+	pt._update_pass_btn()
+	return pt._pass_btn.text
+
+
+# A real key press, through the viewport like the player's.
+func _press(keycode: Key, ctrl: bool = false) -> void:
+	var event := InputEventKey.new()
+	event.keycode = keycode
+	event.ctrl_pressed = ctrl
+	event.pressed = true
+	get_viewport().push_input(event)
 
 
 # The label names the key that works: Ctrl+Space ends the player's own turn,

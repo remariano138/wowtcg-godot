@@ -42,7 +42,7 @@ human can also sit in the p2 seat vs an AI).
   is an alias for Ctrl+Space (wrap up / end turn).
 - **Handoff:** on `turn_changed` to the other human, `_begin_handoff` hides BOTH hands
   (perspective sentinel `"__handoff__"` matches neither hand zone), sets `_handoff_pending`
-  (blocks `_try_pass`, `_schedule_next_turn`, `_drain_passes`, `_maybe_turbo_pass`,
+  (blocks `_schedule_next_turn`, `_drain_passes`, `_maybe_turbo_pass`,
   `_do_ai_turn`, `_do_turbo_pass`, all key input; `CardNode.input_blocked` blocks clicks)
   and shows a fullscreen confirm overlay. Confirming runs `_set_local_player` then resumes.
 - **Mulligan:** humans decide sequentially, each behind their own handoff
@@ -85,7 +85,7 @@ human can also sit in the p2 seat vs an AI).
   `visibility` is `"private"` (a mandatory discard — their hand stays face-down
   with one-card-at-a-time hover peek, gated on `_choice_peek_hides_hand`) or
   `"public"` (The Princess Trapped's reveal — both players are meant to see the
-  cards, so nothing is hidden and no handoff happens). `_try_pass` is hard-blocked
+  cards, so nothing is hidden and no handoff happens). `_pass_state` offers nothing
   while peeking (the seated player's Space must not act through the re-pointed
   router); exits via `_exit_choice_peek_mode` (`_on_discard_mode_ended`, and the
   reveal browser's confirm) — router back to `_local_player`, hand visibility

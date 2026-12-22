@@ -3297,33 +3297,12 @@ func _turn_step_bbcode(pid: String) -> String:
 func _inline_choice_decider() -> String:
 	if not _state:
 		return ""
-	# 602.2 has no pending_*_player field - the decision belongs to the
-	# defender's controller.
-	if _state.in_protect_point or _in_protect_mode:
-		var def_id: String = _protect_defender_id if _protect_defender_id != "" \
-			else _state.combat_defender
-		var defender := _state.get_card(def_id)
-		if defender:
-			return defender.controller
-	for pid: String in [
-			_state.pending_strike_player,
-			_state.pending_ready_player,
-			_state.pending_strike_ready_player,
-			_state.pending_whelp_bounce_player,
-			_state.pending_vestia_return_player,
-			_state.pending_ready_choice_player,
-			_state.pending_feral_rage_player,
-			_state.pending_upkeep_player,
-			_state.pending_form_return_player,
-			_state.pending_track_look_player,
-			_state.pending_prevention_player]:
-		if pid != "":
-			return pid
-	# The Love Potion's cost picker is pre-submission UI, so the engine knows
-	# nothing about it: it is always the seated player's own choice.
-	if _in_ally_exhaust_mode:
-		return _local_player
-	return ""
+	var kind := DecisionRequests.open_kind(_state)
+	if kind != "":
+		return MatchCommands.owner_of(_state, kind)
+	# Still on screen though the engine has its answer, or knows nothing of it:
+	# the Love Potion's cost picker is the seated player's own, before submission.
+	return _local_player if _in_protect_mode or _in_ally_exhaust_mode else ""
 
 
 # Status light: lit while the opponent holds priority (the moment the seated
@@ -3397,133 +3376,126 @@ func _next_combat_step() -> String:
 func _update_pass_btn() -> void:
 	_update_resource_info()
 	_update_turn_steps()
-	if _in_mulligan_ui():
-		_pass_btn.disabled = true
-		_pass_btn.text     = MULLIGAN_BTN_TEXT
-		_pass_btn.modulate = MULLIGAN_BTN_COLOR
-		return
-	# Inline choice point: it renders its own buttons (and usually accepts a
-	# click on the board), so this button is a status readout here - but it
-	# stays PRESENT, since a missing button reads as a broken panel.
-	var choice_owed := _inline_choice_decider()
-	if choice_owed != "":
-		_pass_btn.disabled = true
-		_pass_btn.text     = "Choose" if choice_owed == _local_player else "Waiting"
-		_pass_btn.modulate = Color(1.0, 0.62, 0.2) if choice_owed == _local_player \
-			else Palette.BUTTON_IDLE
-		return
-	var my_turn    := _state.priority_player == _local_player
-	var has_plays  := _router.has_any_legal_play()
-	var chain_busy := not _state.pending_actions.is_empty()
-	# Only the seated player's own action / end window ends a turn, and only that
-	# one needs Ctrl+Space. Same test as the key itself, so they always agree.
-	var wraps_up   := _is_wrap_up_pass()
-	var wrap_text  := "Wrap Up" if _state.phase == "action" else "End Turn"
-	var in_attack  := _state.combat_attack_window
-	var in_defend  := _state.combat_defend_window
-
-	_pass_btn.disabled = not my_turn or _state.pending_pet_sacrifice_player == _local_player \
-		or _state.pending_equip_sacrifice_player == _local_player \
-		or _state.pending_unique_sacrifice_player == _local_player \
-		or _state.pending_form_sacrifice_player == _local_player \
-		or (_state.pending_control_discard_player != "" \
-			and _state.pending_control_discard_player != _local_player) \
-		or (_state.pending_resource_place_player != "" \
-			and _state.pending_resource_place_player != _local_player) \
-		or _state.pending_hand_play_player != "" \
-		or not _state.pending_enter_play_effect.is_empty()
-
-	if not _state.pending_enter_play_effect.is_empty():
-		# An enters-play target choice is owed (Bhenn, Taz'dingo, Sister Rot…).
-		# The engine hard-blocks both submit and pass until it's answered, so the
-		# button only says who it's waiting on — an optional effect is declined
-		# with Esc out of the targeting flow, not from here.
-		var owed := StackResolver.pending_enter_play_controller(_state)
-		_pass_btn.text = ("Choose a target  [Esc to decline]" \
-				if bool(_state.pending_enter_play_effect.get("optional", false)) \
-				else "Choose a target") if owed == _local_player \
-			else "Waiting for %s to choose a target" % _player_name(owed)
-		_pass_btn.modulate = Palette.ATTENTION
-	elif _state.pending_resource_place_player == _local_player:
-		# Nightbloom: the pass button is the DECLINE option. Plain Space is fine
-		# here — unlike Infernal's give-up-control, declining costs nothing.
-		_pass_btn.disabled = false
-		_pass_btn.text     = "Don't place a resource  [Space]"
-		_pass_btn.modulate = Palette.ATTENTION
-	elif _state.pending_control_discard_player == _local_player:
-		# Infernal choice: the pass button is the DECLINE option (give control).
-		_pass_btn.disabled = false
-		_pass_btn.text     = "Give up control  [Ctrl+Space]"
-		_pass_btn.modulate = Palette.ATTENTION
-	elif _state.pending_pet_sacrifice_player == _local_player:
-		_pass_btn.text     = "Sacrifice a pet  [Space]"
-		_pass_btn.modulate = Palette.PASS_INERT
-	elif _state.pending_equip_sacrifice_player == _local_player:
-		_pass_btn.text     = "Destroy equipment  [Space]"
-		_pass_btn.modulate = Palette.PASS_INERT
-	elif _state.pending_unique_sacrifice_player == _local_player:
-		_pass_btn.text     = "Destroy a duplicate  [Space]"
-		_pass_btn.modulate = Palette.PASS_INERT
-	elif _state.pending_form_sacrifice_player == _local_player:
-		_pass_btn.text     = "Destroy a Form  [Space]"
-		_pass_btn.modulate = Palette.PASS_INERT
-	elif _router.is_awaiting_chain_lightning_optional_target():
-		_pass_btn.text     = "Skip target  [Space]"
-		_pass_btn.modulate = Palette.PASS_INERT
-	elif my_turn and StackResolver.must_attack_blocks_pass(_state, _local_player, _db):
-		# Rule 600.2 (Lynda Steele / Mocking Blow): the engine will refuse this
-		# pass while one of our characters must attack and is able to. Say so
-		# rather than letting the button look broken — everything else is still
-		# legal, so the button is the only thing that changes.
-		_pass_btn.disabled = true
-		_pass_btn.text     = "Must attack first  [rule 600.2]"
-		_pass_btn.modulate = Palette.WARNING
-	elif not my_turn:
-		# The button is disabled anyway, so say WHY rather than showing a dead
-		# copy of the action: priority is with the other player. Together with
-		# their button lighting up (yellow "Skip window" during an ambush stop)
-		# this is the whole "they may respond" indication — no prompt needed.
-		_pass_btn.text     = "Waiting for %s" % _player_name(_state.priority_player)
-		_pass_btn.modulate = Palette.PASS_INERT
-	elif not has_plays:
-		# Wrap-up / end-turn passes require Ctrl+Space (plain Space can't end your
-		# turn — prevents accidental skips); other passes stay on Space.
-		if in_attack or in_defend or _combat_proposal_pending():
-			# A pass inside a combat window never wraps up the turn — it only
-			# advances to the next combat step (602.2 / 602.3 / 603). Say which.
-			_pass_btn.text = "No legal play — Pass to %s  [Space]" % _next_combat_step()
-		elif wraps_up:
-			_pass_btn.text = "No legal play — %s  [Ctrl+Space]" % wrap_text
-		else:
-			_pass_btn.text = "No legal play — Pass  [Space]"
-		_pass_btn.modulate = Palette.WARNING
-	elif chain_busy:
-		# A combat proposal is the one link whose resolution is a step rather than
-		# an effect — name the destination like the combat windows below do.
-		_pass_btn.text     = "Pass to Combat  [Space]" if _combat_proposal_pending() \
-				else "Pass Priority  [Space]"
-		_pass_btn.modulate = Color(1.0, 1.0, 1.0)
-	elif in_attack:
-		_pass_btn.text     = "Attack window : fight on!  [Space] · auto-pass [F]"
-		_pass_btn.modulate = Palette.ATTENTION
-	elif in_defend:
-		_pass_btn.text     = "Defense window : fight on!  [Space] · auto-pass [F]"
-		_pass_btn.modulate = Palette.ATTENTION
-	elif wraps_up:
-		_pass_btn.text     = "%s  [Ctrl+Space]" % wrap_text
-		_pass_btn.modulate = Palette.PASS_QUIET
-	elif _state.phase in ["action", "end"]:
-		# The opponent's turn: a chance to respond, nothing of ours is ending.
-		_pass_btn.text     = "Pass Priority  [Space]"
-		_pass_btn.modulate = Color(1.0, 1.0, 1.0)
-	else:
-		# Ready/draw phase, chain empty — passing closes a short mandatory window
-		_pass_btn.text     = "Pass  [Space]"
-		_pass_btn.modulate = Palette.PASS_QUIET
-
+	var pass_state := _pass_state()
+	_pass_btn.disabled = pass_state.action == "" or not pass_state.clickable
+	_pass_btn.text     = pass_state.text if pass_state.key == "" or not pass_state.clickable \
+			else "%s  [%s]%s" % [pass_state.text, pass_state.key,
+				" · auto-pass [F]" if pass_state.has("auto") else ""]
+	_pass_btn.modulate = pass_state.color
 	_centre_in_pass_block(_pass_btn)
 	_centre_in_pass_block(_opp_pass_btn)
 	_centre_in_pass_block(_cancel_btn)
+
+
+# ── What passing does right now ───────────────────────────────────────────────
+# THE answer to "what is the pass button for at this moment". The button shows
+# it and the keyboard obeys it, so a label can't name a key that does something
+# else (issue #8). The first line that applies wins.
+#
+#   action  what _do_pass() runs; "" = nothing to do, only something to say
+#   text    the button's label, without its key
+#   key     "Space", or "Ctrl+Space" where a stray tap would cost something
+#   hint    shown when the wrong key, or a dead one, is pressed
+#   clickable  false: the key works but the button stays a status light
+
+const OWED_TEXT := {
+	"choose_enter_play_target": "Choose a target",
+	"choose_trigger_target": "Choose a target",
+	"choose_death_target": "Choose a target",
+	"choose_pet_sacrifice": "Sacrifice a pet",
+	"choose_equipment_sacrifice": "Destroy equipment",
+	"choose_unique_sacrifice": "Destroy a duplicate",
+	"choose_form_sacrifice": "Destroy a Form",
+	"choose_discard": "Discard a card",
+	"choose_hand_play": "Put an ally into play",
+}
+
+func _pass_state() -> Dictionary:
+	if _in_mulligan_ui():
+		return _pass_info("", MULLIGAN_BTN_TEXT, MULLIGAN_BTN_COLOR)
+	if _in_protect_mode:
+		# The Combat window has the buttons; Space is its "Don't protect".
+		var info := _pass_info("skip_protect", "Choose", Palette.ATTENTION, "Space")
+		info.clickable = false
+		return info
+	var decider := _inline_choice_decider()
+	if decider == _local_player:
+		return _owed_state(DecisionRequests.open_kind(_state))
+	if decider != "":
+		return _pass_info("", "Waiting for %s to choose" % _player_name(decider),
+				Palette.PASS_INERT)
+	if _state.priority_player != _local_player:
+		# Say WHY nothing can be done: priority is with the other player. Together
+		# with their button lighting up (yellow "Skip window" during an ambush
+		# stop) this is the whole "they may respond" indication.
+		var info := _pass_info("nudge", "Waiting for %s" % _player_name(_state.priority_player),
+				Palette.PASS_INERT, "Space")
+		info.clickable = false
+		return info
+	if _type_of(_local_player) != "human":
+		return _pass_info("", "Priority", Palette.PASS_INERT)
+	if _router.is_awaiting_chain_lightning_optional_target():
+		return _pass_info("skip_target", "Skip target", Palette.ATTENTION, "Space")
+	if StackResolver.must_attack_blocks_pass(_state, _local_player, _db):
+		# Rule 600.2 (Lynda Steele / Mocking Blow): the engine refuses this pass
+		# while one of our characters must attack and is able to.
+		return _pass_info("", "Must attack first  [rule 600.2]", Palette.WARNING, "",
+				"A character of yours must attack this turn if able.")
+	return _priority_state()
+
+
+# The seated player owes an answer. Two of them are declined from here.
+func _owed_state(kind: String) -> Dictionary:
+	match kind:
+		"choose_hand_resource":
+			# Nightbloom: declining costs nothing, so plain Space is fine.
+			return _pass_info("decline_resource", "Don't place a resource",
+					Palette.ATTENTION, "Space")
+		"choose_control_discard":
+			# Infernal: a stray Space must not hand the card to the opponent.
+			return _pass_info("give_up_control", "Give up control", Palette.ATTENTION,
+					"Ctrl+Space", "Press Ctrl+Space to give up control, or click a card to discard")
+		"choose_enter_play_target":
+			if _state.pending_enter_play_effect.get("optional", false) \
+					and not _gy_jocasta_mode:
+				return _pass_info("", "Choose a target  [right-click to decline]",
+						Palette.ATTENTION, "", "Choose a target, or right-click to decline.")
+	var text: String = OWED_TEXT.get(kind, "Choose")
+	return _pass_info("", text, Palette.ATTENTION, "", text + " first.")
+
+
+# The seated player holds priority and may pass it.
+func _priority_state() -> Dictionary:
+	var proposal := _combat_proposal_pending()
+	var in_combat := _state.combat_attack_window or _state.combat_defend_window
+	var has_plays := _router.has_any_legal_play()
+	var info: Dictionary
+	if _is_wrap_up_pass():
+		info = _pass_info("wrap_up", "Wrap Up" if _state.phase == "action" else "End Turn",
+				Palette.PASS_QUIET, "Ctrl+Space", "Press Ctrl+Space to wrap up / end your turn")
+	elif proposal or (in_combat and not has_plays):
+		# Inside a combat a pass only advances to the next step (602.2 / 602.3 /
+		# 603). Say which.
+		info = _pass_info("pass", "Pass to %s" % _next_combat_step(), Color.WHITE, "Space")
+	elif in_combat and _state.pending_actions.is_empty():
+		info = _pass_info("pass", "%s window : fight on!" % ("Attack" \
+				if _state.combat_attack_window else "Defense"), Palette.ATTENTION, "Space")
+		info.auto = true
+	elif not _state.pending_actions.is_empty() or _state.phase in ["action", "end"]:
+		info = _pass_info("pass", "Pass Priority", Color.WHITE, "Space")
+	else:
+		# Ready/draw phase, chain empty — passing closes a short mandatory window
+		info = _pass_info("pass", "Pass", Palette.PASS_QUIET, "Space")
+	if not has_plays:
+		info.text = "No legal play — " + info.text.trim_suffix(" Priority")
+		info.color = Palette.WARNING
+	return info
+
+
+func _pass_info(action: String, text: String, color: Color, key: String = "",
+		hint: String = "") -> Dictionary:
+	return {"action": action, "text": text, "color": color, "key": key,
+			"hint": hint, "clickable": true}
 
 
 # The pass button's label changes length a lot ("Pass  [Space]" vs
@@ -3547,170 +3519,133 @@ func _process(_delta: float) -> void:
 		_drag_tool_window()
 
 
+# ── Keyboard ──────────────────────────────────────────────────────────────────
+# Every key goes through here (_input, not _unhandled_input: a focused button
+# would take Space first). One question decides: which window owns the keys?
+
 func _input(event: InputEvent) -> void:
-	# The game is decided — the board takes no keyboard input at all. The dialog
-	# is a Window and gets its own input, so its buttons still work.
-	if _game_over:
+	# No game on, or a finished one: the menu, the deck editor and the game-over
+	# dialog get their own keys.
+	if _game_over or _session == null or _session.phase in ["setup", "game_over"]:
 		return
-	# Handoff overlay owns ALL input except its own confirm button.
+	if event is InputEventMouseButton:
+		if event.pressed and event.button_index == MOUSE_BUTTON_RIGHT \
+				and not _handoff_pending and _right_click():
+			get_viewport().set_input_as_handled()
+	elif event is InputEventKey and event.pressed and not event.echo:
+		if _press_key(_key_owner(), _key_name(event)):
+			get_viewport().set_input_as_handled()
+
+
+func _key_name(event: InputEventKey) -> String:
+	var key := ""
+	match event.keycode:
+		KEY_SPACE: key = "space"
+		KEY_ENTER, KEY_KP_ENTER: key = "enter"
+		KEY_ESCAPE: return "esc"
+		KEY_T: return "t"
+		KEY_L: return "l"
+		KEY_F: return "f"
+		KEY_C: return "c"
+	return "ctrl+" + key if key != "" and event.ctrl_pressed else key
+
+
+# The topmost thing that wants the keyboard.
+func _key_owner() -> String:
 	if _handoff_pending:
-		if event is InputEventKey and event.pressed:
-			get_viewport().set_input_as_handled()
-			# Space / Enter confirms the handoff, same as pressing the button.
-			if event.keycode == KEY_SPACE or event.keycode == KEY_ENTER 					or event.keycode == KEY_KP_ENTER:
+		return "handoff"
+	if not _inert_warn_nodes.is_empty():
+		return "warning"
+	if _x_dialog and _x_dialog.visible:
+		return "x_dialog"
+	if _repeat_dialog and _repeat_dialog.visible:
+		return "repeat_dialog"
+	if _in_ally_exhaust_mode:
+		return "exhaust_picker"
+	if _gy_dialog and _gy_dialog.visible and not _gy_peek_active:
+		return "browser"
+	if not _modal_nodes.is_empty():
+		return "popup"   # choose a mode, a cost, a link to interrupt…
+	return "board"
+
+
+# True when the key is spent. A pass key never reaches the board from under a
+# window; a letter typed into a dialog's field is left to the field.
+func _press_key(key_owner: String, key: String) -> bool:
+	var is_pass := key.ends_with("space") or key.ends_with("enter")
+	match key_owner:
+		"handoff":
+			if is_pass:
 				_confirm_handoff(_handoff_next_player, _handoff_on_confirm)
-		return
-	# Intercept spacebar here (via _input, not _unhandled_input) so we can gate
-	# the pass through _try_pass() before InputRouter's _unhandled_input fires.
-	# Godot 4 processes _unhandled_input children-first, so InputRouter would
-	# consume the event before this scene's _unhandled_input ever ran.
-	# Ctrl+Space is the ONLY way to wrap up / end the turn from the keyboard. Plain
-	# Space never ends the turn (see the wrap-up guard below), so it can't be pressed
-	# by accident. Ctrl+Space is a deliberate two-key combo → skip the confirm dialog.
-	# (A modifier makes the physical event stop matching the plain-Space "ui_accept"
-	# action, so it needs its own branch by keycode.)
-	# The repeat-count dialog owns Enter while it is up: Enter = OK, Ctrl+Enter =
-	# OK and Pass. Handled here rather than on the LineEdit's text_submitted so
-	# it still works when focus has wandered off the field.
-	if event is InputEventKey and event.pressed and _repeat_dialog \
-			and _repeat_dialog.visible \
-			and event.keycode in [KEY_ENTER, KEY_KP_ENTER]:
-		get_viewport().set_input_as_handled()
-		_confirm_repeat(_repeat_input.text, event.ctrl_pressed)
-		return
-	if event is InputEventKey and event.pressed and event.ctrl_pressed \
-			and (event.keycode == KEY_SPACE or event.keycode == KEY_ENTER):
-		if (_x_dialog and _x_dialog.visible) \
-				or (_gy_dialog and _gy_dialog.visible and not _gy_peek_active):
-			get_viewport().set_input_as_handled()
-			return
-		# Infernal: Ctrl+Space gives up control (declines the discard). Gated behind
-		# Ctrl so a stray plain-Space can't hand the card to the opponent by mistake.
-		# Handled on its own (NOT via the wrap-up burst) so giving up control doesn't
-		# also try to end the turn — it's a start-of-turn choice, the turn continues.
-		if _state.pending_control_discard_player == _local_player:
-			_clear_pass_hint()
-			_router.decline_control_discard()
-			_refresh_ui()
-			_schedule_next_turn()
-			get_viewport().set_input_as_handled()
-			return
-		_wrap_up_active = true
-		_try_pass(true)
-		get_viewport().set_input_as_handled()
-		return
-	if event.is_action_pressed("ui_accept"):
-		# If the X dialog is open, Enter confirms it (the LineEdit grabs Enter via text_submitted,
-		# but we also handle it here for the case where focus has drifted to the OK button).
-		if _x_dialog and _x_dialog.visible:
-			_confirm_x_value(_x_input.text)
-			get_viewport().set_input_as_handled()
-			return
-		# Graveyard browser open: Space must not pass priority underneath the modal.
-		if _gy_dialog and _gy_dialog.visible and not _gy_peek_active:
-			get_viewport().set_input_as_handled()
-			return
-		# Plain Space must not end the turn — that requires Ctrl+Space. Absorb it
-		# so an accidental tap can't skip the turn.
-		if _is_wrap_up_pass():
-			_show_pass_hint("Press Ctrl+Space to wrap up / end your turn")
-			get_viewport().set_input_as_handled()
-			return
-		# Same protection for Infernal's give-up-control: plain Space must not
-		# hand the card to the opponent. Ctrl+Space (or clicking the pass
-		# button / a hand card to discard) is required.
-		if _state.pending_control_discard_player == _local_player:
-			_show_pass_hint("Press Ctrl+Space to give up control, or click a card to discard")
-			get_viewport().set_input_as_handled()
-			return
-		# protection point: Space mirrors the "Don't protect" button (skip protecting),
-		# matching the pass button's behavior everywhere else in the window flow.
-		if _in_protect_mode:
-			_resolve_protection("")
-			get_viewport().set_input_as_handled()
-			return
-		_try_pass()
-		get_viewport().set_input_as_handled()
-	elif event.is_action_pressed("ui_cancel"):
-		# Escape: dismiss the inert-play warning. Nothing was announced or
-		# paid, so this is a free cancel and the card stays in hand.
-		if not _inert_warn_nodes.is_empty():
-			_on_inert_warn_cancel()
-			get_viewport().set_input_as_handled()
-			return
-		# Escape: close the X dialog (cancels the whole power use).
-		if _x_dialog and _x_dialog.visible:
-			_cancel_x_dialog()
-			get_viewport().set_input_as_handled()
-			return
-		# Escape: close the repeat-count dialog (Soul Link). Nothing was
-		# submitted, so this is a free cancel.
-		if _repeat_dialog and _repeat_dialog.visible:
-			_cancel_repeat()
-			get_viewport().set_input_as_handled()
-			return
-		# Escape: cancel the quest ally-exhaust cost picker (nothing was paid).
-		if _in_ally_exhaust_mode:
-			_cancel_ally_exhaust()
-			get_viewport().set_input_as_handled()
-			return
-		# Escape: close/cancel the graveyard browser.
-		if _gy_dialog and _gy_dialog.visible and not _gy_peek_active:
-			_on_gy_cancel_pressed()
-			get_viewport().set_input_as_handled()
-			return
-		# Otherwise Escape is the Controls panel — one key, one function. It is
-		# deliberately swallowed here so InputRouter never sees it: Esc used to
-		# also cancel targeting and retract the last chain entry, and those now
-		# have exactly one route each (right-click / the Retract button).
-		_set_window_open(_controls_window, not _controls_window.visible)
-		get_viewport().set_input_as_handled()
-		return
-	# T toggles Turbo ⇄ Tactical. Chaining multiple instants (e.g. two Quick Strikes
-	# against a 4-HP attacker) needs Tactical, since Turbo auto-passes after each of the
-	# human's own chain links. Toggle to Tactical, play the chain, pass manually, then
-	# toggle back. Ignored while the X-value dialog is open (the user may be typing).
-	elif event is InputEventKey and event.pressed and event.keycode == KEY_T \
-			and not (_x_dialog and _x_dialog.visible) \
-			and not (_repeat_dialog and _repeat_dialog.visible):
-		_toggle_speed_mode()
-		get_viewport().set_input_as_handled()
-	# L toggles the game log panel (hidden by default so it doesn't clutter the board).
-	elif event is InputEventKey and event.pressed and event.keycode == KEY_L \
-			and not (_x_dialog and _x_dialog.visible) \
-			and not (_repeat_dialog and _repeat_dialog.visible):
-		_log_visible = not _log_visible
-		_log_bg.visible = _log_visible
-		_log.visible    = _log_visible
-		get_viewport().set_input_as_handled()
-	# F during one of the human's combat windows: auto-pass the attack AND defend
-	# windows in one go, stopping only if the opponent responds. (F, not C — C is
-	# the graveyard-confirm key.)
-	elif event is InputEventKey and event.pressed and event.keycode == KEY_F \
-			and not (_gy_dialog and _gy_dialog.visible) \
-			and not (_x_dialog and _x_dialog.visible) \
-			and _can_auto_pass_combat():
-		_auto_pass_combat = true
-		_set_status("Auto-passing combat — will stop if the opponent responds")
-		_drain_passes()
-		get_viewport().set_input_as_handled()
-	# C confirms the graveyard selection (matches the "Confirm (C)" button).
-	elif event is InputEventKey and event.pressed and event.keycode == KEY_C \
-			and _gy_dialog and _gy_dialog.visible and not _gy_peek_active:
-		if not _gy_view_only and not _gy_confirm_btn.disabled:
-			_on_gy_confirm_pressed()
-		get_viewport().set_input_as_handled()
-	# Right-click outside the graveyard dialog → cancel/close it.
-	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT \
-			and event.pressed and _gy_dialog and _gy_dialog.visible and not _gy_peek_active:
-		if not _gy_dialog.get_global_rect().has_point(get_viewport().get_mouse_position()):
-			_on_gy_cancel_pressed()
-			get_viewport().set_input_as_handled()
-	# Right-click on empty space while targeting → cancel targeting.
-	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT \
-			and event.pressed and _router and _router._targeting_source != "":
+			return true
+		"x_dialog":
+			match key:
+				"space", "enter": _confirm_x_value(_x_input.text)
+				"esc": _cancel_x_dialog()
+			return is_pass or key == "esc"
+		"repeat_dialog":
+			match key:
+				"enter": _confirm_repeat(_repeat_input.text, false)
+				"ctrl+enter": _confirm_repeat(_repeat_input.text, true)   # OK and Pass
+				"esc": _cancel_repeat()
+			return is_pass or key == "esc"
+		"warning", "exhaust_picker", "browser":
+			# Nothing was announced or paid behind these: Esc is a free cancel.
+			if key == "esc":
+				match key_owner:
+					"warning": _on_inert_warn_cancel()
+					"exhaust_picker": _cancel_ally_exhaust()
+					"browser": _on_gy_cancel_pressed()
+				return true
+			if key == "c" and key_owner == "browser":
+				if not _gy_view_only and not _gy_confirm_btn.disabled:
+					_on_gy_confirm_pressed()
+				return true
+			if is_pass:
+				return true
+		"popup":
+			if is_pass:
+				return true
+		"board":
+			if is_pass:
+				_press_pass_key(key.begins_with("ctrl+"))
+				return true
+			# F (not C, the browser's confirm): auto-pass the attack AND defend
+			# windows in one go, stopping only if the opponent responds.
+			if key == "f" and _can_auto_pass_combat():
+				_auto_pass_combat = true
+				_set_status("Auto-passing combat — will stop if the opponent responds")
+				_drain_passes()
+				return true
+	match key:
+		"esc":
+			# One key, one function: cancelling a target is right-click, taking
+			# back a chain link is the Retract button.
+			_set_window_open(_controls_window, not _controls_window.visible)
+		"t":
+			# Chaining several instants needs Tactical: Turbo auto-passes after
+			# each of the player's own links.
+			_toggle_speed_mode()
+		"l":
+			_log_visible = not _log_visible
+			_log_bg.visible = _log_visible
+			_log.visible    = _log_visible
+		_:
+			return false
+	return true
+
+
+# Right-click beside the browser closes it; anywhere while targeting, cancels.
+func _right_click() -> bool:
+	if _gy_dialog and _gy_dialog.visible and not _gy_peek_active:
+		if _gy_dialog.get_global_rect().has_point(get_viewport().get_mouse_position()):
+			return false
+		_on_gy_cancel_pressed()
+		return true
+	if _router._targeting_source != "":
 		_router.cancel_targeting()
-		get_viewport().set_input_as_handled()
+		return true
+	return false
 
 
 func _on_cancel_btn_pressed() -> void:
@@ -3718,98 +3653,77 @@ func _on_cancel_btn_pressed() -> void:
 
 
 func _on_pass_btn_pressed() -> void:
-	_try_pass()
-
-
-# Gate for human passing: shows a confirmation if they'd end their action phase
-# without having played a single card or instant this turn.
-func _try_pass(skip_confirm: bool = false) -> void:
-	if not _state or _handoff_pending or _type_of(_local_player) != "human":
-		return
-	# Discard peek: the router temporarily acts for the OFF-SCREEN discarding
-	# player — the seated player's Space must not pass (or discard) for them.
-	if _in_choice_peek:
-		return
-	# The quest ally-exhaust picker is modal: answer it (Confirm/Cancel) first.
-	if _in_ally_exhaust_mode:
-		return
-	# An enters-play target choice is owed (Bhenn, Taz'dingo…). The engine blocks
-	# the pass anyway; absorb the key here so it doesn't look like a dead button.
-	# An optional effect is declined with Esc out of the targeting flow.
-	if not _state.pending_enter_play_effect.is_empty():
-		_show_transient_notice("Choose a target for the entering ally first.",
-			Palette.ATTENTION)
-		return
-	# Nightbloom's optional placement: Space/pass declines it. No Ctrl gate —
-	# declining gives nothing away, unlike Infernal's give-up-control below.
-	if _state.pending_resource_place_player == _local_player:
-		_clear_pass_hint()
-		_router.decline_hand_resource()
-		_refresh_ui()
-		_schedule_next_turn()
-		return
-	# Infernal choice pending for the human: Space/pass = decline the discard
-	# and give the opponent control of the source.
-	if _state.pending_control_discard_player == _local_player:
-		_clear_pass_hint()
-		_router.decline_control_discard()
-		_refresh_ui()
-		_schedule_next_turn()
-		return
-	if _state.priority_player != _local_player:
-		# Priority is the OTHER seat's. Normally the drain loop has already dealt
-		# with that — auto-passing an off-screen hotseat human with no legal
-		# response, or stopping in ambush mode and arming their own pass button.
-		# If neither happened the game is parked: their button reads the inert
-		# "Priority", ours reads "Waiting for …", and this key was a silent no-op
-		# with nothing left to re-drive the loop. (Seen with an orphaned chain
-		# link — an enters-play trigger whose target was sacrificed in response —
-		# where the drain was not re-entered after the responder's own link
-		# resolved.) Kick the drain here: it either hands them the window properly
-		# or passes for them, and it is re-entrancy guarded, so a redundant call
-		# during normal play does nothing.
-		_drain_passes()
-		var still_parked := _state.priority_player != _local_player
-		if still_parked and not _in_ambush_mode and not _handoff_pending:
-			_show_transient_notice("Wait - not your window to pass",
-				Palette.ATTENTION)
-		return
-	# Rule 600.2 (Lynda Steele / Mocking Blow): the engine refuses this pass while
-	# one of our characters must attack and is able to. The pass button says so;
-	# absorb the keyboard shortcut here too rather than firing a pass that does
-	# nothing.
-	if StackResolver.must_attack_blocks_pass(_state, _local_player, _db):
-		_show_transient_notice("A character of yours must attack this turn if able.",
-			Palette.WARNING)
-		return
-	var needs_confirm: bool = (
-		_state.turn_player == _local_player
-		and _state.phase == "action"
-		and _state.pending_actions.is_empty()
-		and not _played_this_action_phase.get(_local_player, false)
-	)
-	if needs_confirm and not skip_confirm:
+	var pass_state := _pass_state()
+	# Ending a turn without having played anything asks first; from the keyboard
+	# Ctrl+Space is deliberate enough.
+	if pass_state.action == "wrap_up" and _state.phase == "action" \
+			and not _played_this_action_phase.get(_local_player, false):
 		_end_turn_dialog.popup_centered()
 	else:
-		# The pass answers the hint that asked for it — take it back down.
-		_clear_pass_hint()
-		_stop_for_end_window = false   # the held wrap-up window is used up by a pass
-		_router.pass_priority_action()
-		_blink_pass_btn()
-		# The pass may have resolved a chained action (quest, hero/ally power…)
-		# whose resolution events don't include "priority_passed" or a
-		# "card_moved" from the chain — nothing else re-arms the AI timer.
-		_schedule_next_turn()
-		_maybe_turbo_pass()
+		_do_pass(pass_state.action)
+
+
+# Space (or Enter), with or without Ctrl.
+func _press_pass_key(ctrl: bool) -> void:
+	var pass_state := _pass_state()
+	if pass_state.action == "":
+		if pass_state.hint != "":
+			_show_transient_notice(pass_state.hint, pass_state.color)
+		return
+	if pass_state.key == "Ctrl+Space" and not ctrl:
+		_show_pass_hint(pass_state.hint)
+		return
+	# Ctrl+Space on one's own turn is "I'm done": the burst carries it through
+	# the windows that aren't decisions. On the opponent's turn it only passes.
+	if ctrl and pass_state.action in ["pass", "wrap_up"] and _state.turn_player == _local_player:
+		_wrap_up_active = true
+	_do_pass(pass_state.action)
+
+
+func _do_pass(action: String) -> void:
+	_clear_pass_hint()   # the press answers the hint that asked for it
+	match action:
+		"pass", "wrap_up":
+			_pass_priority()
+		"skip_protect":
+			_resolve_protection("")
+		"skip_target":
+			# Chain Lightning goes off with the targets picked so far.
+			_router.pass_priority_action()
+		"decline_resource":
+			_router.decline_hand_resource()
+			_refresh_ui()
+			_schedule_next_turn()
+		"give_up_control":
+			# A start-of-turn choice: the turn goes on, so no wrap-up burst.
+			_router.decline_control_discard()
+			_refresh_ui()
+			_schedule_next_turn()
+		"nudge":
+			# Priority is the other seat's. Normally the drain loop has dealt with
+			# that; if it ever left the game parked on them, this gets it going
+			# again. It is re-entrancy guarded, so otherwise it does nothing.
+			_drain_passes()
+			if _state.priority_player != _local_player and not _in_ambush_mode \
+					and not _handoff_pending:
+				_show_transient_notice("Wait - not your window to pass", Palette.ATTENTION)
+
+
+func _pass_priority() -> void:
+	_stop_for_end_window = false   # the held wrap-up window is used up by a pass
+	_router.pass_priority_action()
+	_blink_pass_btn()
+	# The pass may have resolved a chained action (quest, hero/ally power…)
+	# whose resolution events don't include "priority_passed" or a
+	# "card_moved" from the chain — nothing else re-arms the AI timer.
+	_schedule_next_turn()
+	_maybe_turbo_pass()
 
 
 func _on_end_turn_confirmed() -> void:
-	# Player confirmed they want to pass — do it for them (no need to press again).
-	_clear_pass_hint()
-	_router.pass_priority_action()
-	_blink_pass_btn()
-	_schedule_next_turn()
-	_maybe_turbo_pass()
+	# The dialog may have sat open while things moved on.
+	if _pass_state().action == "wrap_up":
+		_do_pass("wrap_up")
 
 
 func _blink_pass_btn() -> void:
@@ -8364,11 +8278,6 @@ func _end_playing_stage() -> void:
 	_ai_timer.stop()
 	if _router:
 		_router.abort_targeting()
-		# Nothing can be announced, passed or retracted any more, so the router
-		# stops listening entirely: Space and Esc are inert over a finished board
-		# rather than firing pass_priority / retract_last into a dead game. The
-		# rematch builds a fresh router, so this is never re-enabled.
-		_router.set_process_unhandled_input(false)
 	_exit_ambush_mode()
 	_exit_choice_peek_mode()
 	_close_gy_dialog()
@@ -9046,18 +8955,10 @@ func _mark_priority_info_seen() -> void:
 
 # True when a plain-Space pass would END the human's turn (wrap up the action
 # phase or take/end during the end phase). These are gated behind Ctrl+Space so
-# a stray Space tap can't skip the turn. Pending choices (control-discard decline,
-# sacrifices) are NOT wrap-ups — those keep their own Space handling.
+# a stray Space tap can't skip the turn. An owed decision is never a wrap-up.
 func _is_wrap_up_pass() -> bool:
 	if not _state or _state.priority_player != _local_player \
-			or _state.turn_player != _local_player:
-		return false
-	if _state.pending_control_discard_player == _local_player \
-			or _state.pending_resource_place_player == _local_player \
-			or _state.pending_hand_play_player == _local_player \
-			or _state.pending_pet_sacrifice_player == _local_player \
-			or _state.pending_equip_sacrifice_player == _local_player \
-			or _state.pending_unique_sacrifice_player == _local_player:
+			or _state.turn_player != _local_player or DecisionRequests.is_blocked(_state):
 		return false
 	if not _state.pending_actions.is_empty():
 		return false

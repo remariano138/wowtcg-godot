@@ -104,17 +104,28 @@ func _finish_game(pt: Node, mode: String, label: String) -> void:
 
 func _describe(pt: Node) -> String:
 	var s: GameState = pt._state
-	return "        %s %s turn=%s prio=%s waiting=%s open=%s chain=%d seat=%s router=%s ui=%s drain=%s ambush=%s err=%s" % [
+	return "        %s %s turn=%s prio=%s waiting=%s open=%s chain=%d seat=%s router=%s ui=%s drain=%s ambush=%s err=%s keys=%s button=%s modal=%s popups=%d last=%s" % [
 			pt._session.phase, s.phase, s.turn_player, s.priority_player,
 			pt._session.waiting_for(), DecisionRequests.open_kind(s),
 			s.pending_actions.size(), pt._local_player, pt._router.local_player,
-			pt._choice_ui_open(), pt._draining, pt._in_ambush_mode, pt._session.last_error]
+			pt._choice_ui_open(), pt._draining, pt._in_ambush_mode, pt._session.last_error,
+			pt._key_owner(), pt._pass_state(), pt._router._modal_pending_card, pt._modal_nodes.size(),
+			pt._session.command_log.back().to_dict()]
+
+
+# A real key press, through the viewport like the player's.
+func _press(keycode: Key, ctrl: bool = false) -> void:
+	var event := InputEventKey.new()
+	event.keycode = keycode
+	event.ctrl_pressed = ctrl
+	event.pressed = true
+	get_viewport().push_input(event)
 
 
 # One gesture, if there is one to make.
 func _act(pt: Node) -> void:
 	if pt._handoff_pending:
-		pt._confirm_handoff(pt._handoff_next_player, pt._handoff_on_confirm)
+		_press(KEY_SPACE)
 		return
 	if pt._mulligan_panel.visible:
 		var redraw: bool = pt._mulligan_btn.visible and _dice.randf() < 0.5
@@ -127,6 +138,16 @@ func _act(pt: Node) -> void:
 		if pt._type_of(r.player_id) == "human" and _answer(pt, r):
 			_seen[r.kind] = int(_seen.get(r.kind, 0)) + 1
 		return
+	match pt._key_owner():
+		"board":
+			pass
+		"popup":
+			var buttons: Array = pt._modal_nodes[0].find_children("*", "Button", true, false)
+			buttons[_dice.randi() % buttons.size()].pressed.emit()
+			return
+		_:
+			_press(KEY_ENTER if _dice.randf() < 0.5 else KEY_ESCAPE)
+			return
 	var pid: String = pt._state.priority_player
 	if pt._type_of(pid) != "human" or pt._router.local_player != pid:
 		return
@@ -143,7 +164,11 @@ func _act(pt: Node) -> void:
 	if pt._in_ambush_mode:
 		pt._on_skip_pressed()
 	else:
-		pt._try_pass(true)
+		# The key on the button must be the one that works.
+		var ctrl: bool = pt._pass_state().key == "Ctrl+Space"
+		if not ctrl and pt._pass_state().key != "Space":
+			return   # nothing to pass: a stall, unless an attack comes next
+		_press(KEY_SPACE, ctrl)
 
 
 # Answer an open decision with whatever is on screen for it. False: nothing is.
@@ -167,7 +192,7 @@ func _answer(pt: Node, r: DecisionRequest) -> bool:
 		for b: Button in cards:
 			if pt._gy_selected.size() < pt._gy_max and not b.button_pressed:
 				b.button_pressed = true
-		pt._on_gy_confirm_pressed()
+		_press(KEY_C)
 		return true
 	if pt._router.local_player != r.player_id or r.options.is_empty():
 		return false
@@ -197,9 +222,4 @@ func _click_a_card(pt: Node, pid: String) -> bool:
 			pt._router.handle_card_click(id)
 		if pt._router._targeting_source != "" and pt._session.request() == null:
 			pt._router.cancel_targeting()
-	if pt._session.request() == null:
-		if pt._x_dialog.visible:
-			pt._cancel_x_dialog()
-		if pt._gy_dialog.visible:
-			pt._on_gy_cancel_pressed()
-	return pt._session.command_log.size() > before
+	return pt._session.command_log.size() > before or pt._key_owner() != "board"

@@ -1342,7 +1342,7 @@ static func shuffle_hand_into_deck_and_draw(state: GameState,
 	for card in hand:
 		events.append_array(move_card(state, card.instance_id, player_id + "_deck"))
 	# Shuffle the deck in-place.
-	state.zones[player_id + "_deck"].card_ids.shuffle()
+	state.shuffle(state.zones[player_id + "_deck"].card_ids)
 	events.append(GameEvent.make("deck_shuffled", {"player": player_id}))
 	# Draw the same number of cards (a required draw — 410.6b applies).
 	for _i in range(draw_count):
@@ -1363,7 +1363,7 @@ static func shuffle_graveyard_into_deck(state: GameState,
 		events.append_array(move_card(state, card.instance_id, player_id + "_deck"))
 	var deck := state.zones.get(player_id + "_deck") as Zone
 	if deck:
-		deck.card_ids.shuffle()
+		state.shuffle(deck.card_ids)
 	# Emitted even on an empty graveyard: shuffling a deck nobody added to is
 	# still a shuffle, and the order genuinely changes.
 	events.append(GameEvent.make("deck_shuffled", {"player": player_id}))
@@ -1384,7 +1384,7 @@ static func shuffle_cards_into_deck(state: GameState, player_id: String,
 		events.append_array(move_card(state, cid, player_id + "_deck"))
 	var deck := state.zones.get(player_id + "_deck") as Zone
 	if deck:
-		deck.card_ids.shuffle()
+		state.shuffle(deck.card_ids)
 	events.append(GameEvent.make("deck_shuffled", {"player": player_id}))
 	return events
 

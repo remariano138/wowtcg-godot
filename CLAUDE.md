@@ -89,6 +89,7 @@ Détail par sous-système — ouvrir le fichier concerné par la tâche en cours
 - **Zone moves go through `GameLogic.move_card()` only.** Never mutate `zone.card_ids` or `card.zone_id` directly.
 - **Derived stats are never cached on CardInstance.** Call `state.get_atk(id, db)` etc. Caching causes stale-read bugs.
 - **An in-play card's POWERS are read through `state.effective_def(id, db)`, never `db.get_def(...)`.** Rule 700.3 lets a modifier blank a card's text box (Polymorph), so the printed def is the wrong question for anything in play — keywords, activated powers, triggers and continuous auras alike. It returns the printed def unchanged when nothing is silencing the card, so routing a site costs one dictionary lookup. Reads about a card in a HAND, DECK or GRAVEYARD keep using `db.get_def` (700.2 — powers function in play), and so do reads of printed STATS, cost, name and card type, which a blank text box never touches.
+- **No global randomness.** Every draw goes through the state: `state.shuffle(items)` / `state.rng` for rules, `state.ai_rng` for AI choices. `Array.shuffle()`, `randi()` and `randf()` would break replays (one seed + the commands = the same game).
 - **Fold inner events:** `events.append_array(inner_call(...))`.
 
 ### Key files:

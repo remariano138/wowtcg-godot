@@ -17,7 +17,7 @@ func choose_protector(state: GameState, db, _player_id: String) -> String:
 	var pool: Array = StackResolver.get_legal_protectors(
 		state, state.combat_attacker, state.combat_defender, db)
 	pool.append("")   # skip option
-	return pool[randi() % pool.size()]
+	return pool[state.ai_rng.randi() % pool.size()]
 
 
 # Lethal pools (find_lethal) are ranked by card value: FullRandomAI always
@@ -174,7 +174,7 @@ func decide_action(state: GameState, db, player_id: String) -> PendingAction:
 	# Chain empty = own turn to act: always play something (passing wastes resources).
 	if state.pending_actions.is_empty():
 		_responded = false
-		return legal[randi() % legal.size()]
+		return legal[state.ai_rng.randi() % legal.size()]
 
 	# Already played one response this window — pass now and reset.
 	if _responded:
@@ -185,6 +185,6 @@ func decide_action(state: GameState, db, player_id: String) -> PendingAction:
 	# 1 legal action → 50% pass; 3 legal actions → 25% pass; etc.
 	var pool: Array = legal.duplicate()
 	pool.append(null)
-	var choice: PendingAction = pool[randi() % pool.size()]
+	var choice: PendingAction = pool[state.ai_rng.randi() % pool.size()]
 	_responded = (choice != null)
 	return choice

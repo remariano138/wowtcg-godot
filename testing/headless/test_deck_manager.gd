@@ -2004,12 +2004,11 @@ func _no_error_mentioning(errors: Array[String], needle: String) -> bool:
 func _test_ai_profiles() -> void:
 	var fullrandom := DeckManager.load_ai_profile("ai_fullrandom")
 	_check(fullrandom != null and fullrandom.ai_class == "fullrandom", "ai_fullrandom profile loads")
-	var base := DeckManager.load_ai_profile("ai_base")
-	_check(base != null and base.ai_class == "base", "ai_base profile loads")
+	# BaseAI never plays on its own turn: it must not be offered as an opponent.
+	_check(DeckManager.list_ai_profile_ids() == (["ai_fullrandom", "ai_generic"] as Array[String]),
+		"only the playable AIs are listed")
 	if fullrandom != null:
 		_check(fullrandom.make_ai() is FullRandomAI, "ai_fullrandom -> FullRandomAI instance")
-	if base != null:
-		_check(base.make_ai() is BaseAI, "ai_base -> BaseAI instance")
 	var generic := DeckManager.load_ai_profile("ai_generic")
 	_check(generic != null and generic.ai_class == "generic", "ai_generic profile loads")
 	if generic != null:

@@ -1,0 +1,6 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://testing/headless/test_match_session.gd" id="1"]
+
+[node name="TestMatchSession" type="Node"]
+script = ExtResource("1")

@@ -124,6 +124,8 @@ human can also sit in the p2 seat vs an AI).
     that window is the last one in which those can be answered.
   - **The opponent's end-phase window always stops** (via the ambush stop when
     they hold a legal play). That's the one real decision.
+  - **The burst dies when the turn changes** (`turn_changed`): it ends one turn,
+    never the next ones. In hotseat the handoff already cancelled it.
   - **The burst dies the moment the opponent adds a chain link** (`_drain_passes`,
     both the "stop" and the "no legal response" branches): your "I'm done" was a
     statement about the board as it stood, and once their link resolves you get a

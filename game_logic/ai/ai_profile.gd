@@ -7,14 +7,13 @@ extends RefCounted
 # free-form tuning data for that implementation (unused by current AIs).
 
 var ai_id: String = ""
-var ai_class: String = ""        # "base" -> BaseAI, "fullrandom" -> FullRandomAI,
+var ai_class: String = ""        # "fullrandom" -> FullRandomAI,
                                  # "generic" -> GenericAI
 var strategy_data: Dictionary = {}
 
 
 func make_ai() -> Object:
 	match ai_class:
-		"base":       return BaseAI.new()
 		"fullrandom": return FullRandomAI.new()
 		"generic":    return GenericAI.new()
 		_:

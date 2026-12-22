@@ -24,6 +24,8 @@ func _ready() -> void:
 	_test_layer_ladder(pt)
 	_test_ui_theme(pt)
 
+	await _test_wrap_up_burst_ends_with_the_turn(pt)
+
 	pt.queue_free()
 	print("\n=== Results: %d passed  %d failed ===" % [_pass, _fail])
 	get_tree().quit(1 if _fail > 0 else 0)
@@ -36,6 +38,80 @@ func ok(cond: bool, name: String) -> void:
 	else:
 		_fail += 1
 		print("  FAIL  %s" % name)
+
+
+class QuietAI extends BaseAI:
+	func decide_action(_state: GameState, _db, _pid: String) -> PendingAction:
+		return null
+
+
+# One Ctrl+Space ends one turn. Against an AI that does nothing, it used to skip
+# the player's own next turn too, down to the end-of-turn discard. The same game
+# checks that the AI's hand is face down.
+func _test_wrap_up_burst_ends_with_the_turn(pt: Node) -> void:
+	print("-- Ctrl+Space ends one turn only, against a quiet AI")
+	var speed := GameTiming.animation_speed
+	GameTiming.animation_speed = 0.0
+	Engine.time_scale = 10.0
+	var decks := DeckManager.get_available_decks().all()
+	pt._prompt_first_player = true
+	pt._launch_game("human", decks[0], "ai_generic", decks[1])
+	pt._p2_ai = QuietAI.new()
+	pt._on_first_player_chosen("p1")
+	await get_tree().process_frame
+	var s: GameState = pt._state
+	ok(s.zones["p2_hand"].card_ids.all(func(id: String) -> bool:
+		return pt._renderer.card_nodes[id]._is_face_down), "the AI's hand is face down")
+	ok(s.zones["p1_hand"].card_ids.all(func(id: String) -> bool:
+		return not pt._renderer.card_nodes[id]._is_face_down), "the player's own is face up")
+	pt._commit_mulligan(false)
+	var pressed := false
+	for _i in 600:
+		await get_tree().process_frame
+		if s.turn_number > 1:
+			break
+		if s.priority_player != "p1":
+			continue
+		if s.phase != "action":
+			pt._try_pass()
+		elif not pressed:
+			pressed = true
+			pt._wrap_up_active = true   # what Ctrl+Space does
+			pt._try_pass(true)
+	ok(pressed and s.turn_number == 2, "one press carries the turn to its end")
+	ok(not pt._wrap_up_active, "the burst is over once the turn changes")
+	for _i in 200:
+		await get_tree().process_frame
+	ok(s.turn_number == 2 and s.priority_player == "p1", "the game waits for the player again")
+	_check_pass_button(pt)
+	Engine.time_scale = 1.0
+	GameTiming.animation_speed = speed
+
+
+# The label names the key that works: Ctrl+Space ends the player's own turn,
+# plain Space passes everywhere else — the opponent's end phase included.
+func _check_pass_button(pt: Node) -> void:
+	print("-- Pass button: the label matches the key")
+	var s: GameState = pt._state
+	var keep := [s.turn_player, s.phase, s.priority_player]
+	s.priority_player = "p1"
+	for turn in ["p1", "p2"]:
+		for phase in ["ready", "draw", "action", "end"]:
+			s.turn_player = turn
+			s.phase = phase
+			pt._update_pass_btn()
+			var ends_turn: bool = turn == "p1" and phase in ["action", "end"]
+			var text: String = pt._pass_btn.text
+			ok(text.ends_with("[Ctrl+Space]" if ends_turn else "[Space]")
+					and ends_turn == pt._is_wrap_up_pass() and not pt._pass_btn.disabled,
+				"%s's %s phase: %s" % [turn, phase, text])
+	s.priority_player = "p2"
+	pt._update_pass_btn()
+	ok(pt._pass_btn.disabled and pt._pass_btn.text.begins_with("Waiting for"),
+		"priority elsewhere: %s" % pt._pass_btn.text)
+	s.turn_player = keep[0]
+	s.phase = keep[1]
+	s.priority_player = keep[2]
 
 
 func _test_keep_list_names_real_variables(pt: Node) -> void:

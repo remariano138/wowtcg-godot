@@ -2717,7 +2717,7 @@ func _cheapest_sacrifice_ally(state: GameState, db, player_id: String,
 		if own.instance_id == source_id:
 			continue
 		var v := card_value_score(state, db, own.instance_id)
-		if v < sac_val or (v == sac_val and randi() % 2 == 0):
+		if v < sac_val or (v == sac_val and state.ai_rng.randi() % 2 == 0):
 			sac_val = v
 			sac_id = own.instance_id
 	return [sac_id, sac_val]
@@ -3404,7 +3404,7 @@ func _decide_resource_placement(state: GameState, db, player_id: String) -> Pend
 			if def and def.card_type == "Quest":
 				quests.append(card)
 	if not quests.is_empty():
-		var pick := quests[randi() % quests.size()]
+		var pick := quests[state.ai_rng.randi() % quests.size()]
 		var action := PendingAction.make("place_resource", player_id,
 			{"card_id": pick.instance_id, "face_up": true})
 		if StackResolver.can_submit(state, action, db):
@@ -3548,7 +3548,7 @@ func choose_protector(state: GameState, db, player_id: String) -> String:
 		if hp > best_hp:
 			best_hp = hp
 			best_id = protectors[i]
-		elif hp == best_hp and randi() % 2 == 0:
+		elif hp == best_hp and state.ai_rng.randi() % 2 == 0:
 			best_id = protectors[i]
 	return best_id
 
@@ -4598,7 +4598,7 @@ func choose_quest_facedown(state: GameState, db, _player_id: String) -> String:
 	if ids.is_empty():
 		return ""
 	var pool := ids.duplicate()
-	pool.shuffle()   # random tiebreak
+	state.shuffle(pool, state.ai_rng)   # random tiebreak
 	pool.sort_custom(func(a, b) -> bool:
 		var da: CardDef = db.get_def(state.get_card(a).card_def_id) if db else null
 		var db_: CardDef = db.get_def(state.get_card(b).card_def_id) if db else null
@@ -4641,7 +4641,7 @@ func choose_track_placement(state: GameState, db, player_id: String) -> bool:
 	if state.pending_track_look_dest == "graveyard":
 		var def := _card_def(state, db, state.pending_track_look_card_id)
 		return def != null and def.is_ally_card()
-	return randf() < 0.2
+	return state.ai_rng.randf() < 0.2
 
 
 # Do we control (or hold) something that turns a card in our own graveyard back
@@ -5316,7 +5316,7 @@ func _get_ally_power_actions(state: GameState, db, player_id: String) -> Array[P
 				if not StackResolver._destroy_cost_band_ok(state, g_def, enemy.instance_id, db):
 					continue
 				var v := card_value_score(state, db, enemy.instance_id)
-				if v > kill_val or (v == kill_val and randi() % 2 == 0):
+				if v > kill_val or (v == kill_val and state.ai_rng.randi() % 2 == 0):
 					kill_val = v
 					kill_id = enemy.instance_id
 			var sac := _cheapest_sacrifice_ally(state, db, player_id, card.instance_id)
@@ -6496,7 +6496,7 @@ const _RARITY_RANK := {"epic": 4, "rare": 3, "uncommon": 2, "common": 1}
 static func sort_valuable_cards(state: GameState, db,
 		card_ids: Array[String], bonus: Dictionary = {}) -> Array[String]:
 	var result: Array[String] = card_ids.duplicate()
-	result.shuffle()   # random final tiebreak — everything else is deterministic
+	state.shuffle(result, state.ai_rng)   # random final tiebreak — everything else is deterministic
 	result.sort_custom(func(a: String, b: String) -> bool:
 		var ka := _card_value_key(state, db, a)
 		var kb := _card_value_key(state, db, b)
@@ -6607,7 +6607,7 @@ func choose_discard_card(state: GameState, db, player_id: String) -> String:
 		non_resource.sort_custom(func(a, b) -> bool:
 			return _def_cost(state, db, a) < _def_cost(state, db, b))
 		return non_resource[0]
-	return resource_only[randi() % resource_only.size()]
+	return resource_only[state.ai_rng.randi() % resource_only.size()]
 
 
 # Hook: order a find_lethal pool before this AI commits to a target.

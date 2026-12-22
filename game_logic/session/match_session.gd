@@ -1,0 +1,318 @@
+class_name MatchSession
+extends RefCounted
+
+# One match, run by the host: the state, who sits where, and the loop that
+# carries it from the mulligans to the winner (network plan A6, § 3.1). No Node,
+# no timer, no bus — it runs headless, and its callers decide how to show it.
+#
+#   var s := MatchSession.create(db, [
+#       {"id": "p1", "deck": deck1},                       # a human
+#       {"id": "p2", "deck": deck2, "ai": GenericAI.new()},
+#   ], game_seed)
+#   events = s.start()
+#   events = s.advance()        # AI seats play until a human has to
+#   events = s.apply(command)   # a human's move; "" in last_error = accepted
+#
+# Everything a player does is a MatchCommand, AI seats included:
+#   mulligan        bool — true to redraw
+#   submit_action   {"action_type", "params"} — a PendingAction, minus its player
+#   pass_priority   null
+#   retract         null — take back the last link (while still possible)
+#   any DecisionRequest answer (MatchCommands.DECISIONS)
+#
+# Accepted commands are logged in order, so record() — seed, decks, first player
+# and commands — is a complete replay of the match.
+
+const RECORD_VERSION := 1
+const MAX_AI_COMMANDS := 20000   # a real game is around a thousand
+
+var state: GameState
+var db: CardDatabase
+# "setup" → "mulligan" → "playing" → "game_over"
+var phase := "setup"
+# The game_over event's payload (winner, losers, reason, draw).
+var result: Dictionary = {}
+var command_log: Array[MatchCommand] = []
+# Why the last command was refused, "" when it was accepted.
+var last_error := ""
+# An AI seat could not move: the loop stops instead of spinning.
+var stalled := false
+
+var _ais: Dictionary = {}      # player_id → BaseAI, AI seats only
+var _seats_record: Array = []  # what record() needs to rebuild the table
+var _first_choice := ""        # start()'s argument, "" when drawn at random
+var _wrap_up := false          # the discard under way is 503.2a's
+
+
+static func create(p_db: CardDatabase, seats: Array, game_seed: int = 0) -> MatchSession:
+	var s := MatchSession.new()
+	s.db = p_db
+	var gm := GameManager.new()
+	gm.setup(p_db)
+	for seat: Dictionary in seats:
+		var pid: String = seat["id"]
+		var deck: Deck = seat["deck"]
+		var ai: BaseAI = seat.get("ai")
+		if ai:
+			s._ais[pid] = ai
+		gm.add_player(pid, GameManager.AI if ai else GameManager.HUMAN, deck)
+		s._seats_record.append({"id": pid, "hero": deck.hero_def_id,
+				"cards": deck.card_def_ids.duplicate()})
+	s.state = gm.build_state(game_seed)
+	return s
+
+
+# "" draws the first player from the match's own generator.
+func start(first_player: String = "") -> Array[GameEvent]:
+	if phase != "setup":
+		return []
+	phase = "mulligan"
+	_first_choice = first_player if first_player in state.seats() else ""
+	var first := _first_choice if _first_choice != "" else state.random_seat()
+	return TurnManager.start_game(state, first, db)
+
+
+# ── Who has to move ───────────────────────────────────────────────────────────
+
+# The one seat the match is waiting on, "" when it is over.
+func waiting_for() -> String:
+	match phase:
+		"mulligan":
+			return _next_to_mulligan()
+		"playing":
+			var kind := DecisionRequests.open_kind(state)
+			if kind != "":
+				return MatchCommands.owner_of(state, kind)
+			return "" if DecisionRequests.is_blocked(state) else state.priority_player
+	return ""
+
+
+# The question open right now, null when the seat is free to act or pass. For
+# its player_id only — see DecisionRequest.
+func request() -> DecisionRequest:
+	return DecisionRequests.current(state, db) if phase == "playing" else null
+
+
+func is_ai(player_id: String) -> bool:
+	return _ais.has(player_id)
+
+
+# ── Commands ──────────────────────────────────────────────────────────────────
+
+# Why `cmd` can't be played now, "" when it can. A client is never trusted: the
+# host fills cmd.player_id from the connection, and everything else is checked.
+func validate(cmd: MatchCommand) -> String:
+	if phase != "mulligan" and phase != "playing":
+		return "the match is not running"
+	if cmd.seq >= 0 and cmd.seq != command_log.size():
+		return "out of date: written for move %d, now at %d" % [cmd.seq, command_log.size()]
+	var seat := waiting_for()
+	if cmd.player_id != seat:
+		return "waiting for %s, not %s" % [seat, cmd.player_id]
+	if phase == "mulligan" or cmd.kind == "mulligan":
+		if phase != "mulligan" or cmd.kind != "mulligan":
+			return "'%s' has no place in the %s phase" % [cmd.kind, phase]
+		return "" if typeof(cmd.value) == TYPE_BOOL else "'mulligan' expects a bool value"
+	var r := request()
+	if r:
+		return _validate_answer(r, cmd)
+	match cmd.kind:
+		"submit_action":
+			return _validate_action(cmd)
+		"pass_priority":
+			return ""
+		"retract":
+			return "" if StackResolver.can_retract(state, cmd.player_id) \
+					else "nothing to take back"
+	return "'%s' is not open" % cmd.kind
+
+
+func _validate_answer(r: DecisionRequest, cmd: MatchCommand) -> String:
+	if cmd.kind == r.kind:
+		if r.allows(cmd.value):
+			return ""
+		if r.decline_kind == r.kind and cmd.value is String and cmd.value == "":
+			return ""
+		return "%s: '%s' is not on offer" % [r.kind, cmd.value]
+	if r.can_decline() and cmd.kind == r.decline_kind:
+		return ""
+	return "'%s' must be answered first" % r.kind
+
+
+func _validate_action(cmd: MatchCommand) -> String:
+	if typeof(cmd.value) != TYPE_DICTIONARY \
+			or typeof(cmd.value.get("action_type")) != TYPE_STRING \
+			or typeof(cmd.value.get("params", {})) != TYPE_DICTIONARY:
+		return "'submit_action' expects {action_type, params}"
+	for key in cmd.value.get("params", {}):
+		# The engine's own notes ("_from_zone", "_skip_target_check"…): sent by a
+		# client they would bypass a check or fake a refund.
+		if str(key).begins_with("_"):
+			return "reserved parameter '%s'" % key
+	return "" if StackResolver.can_submit(state, _to_action(cmd), db) \
+			else "'%s' is not legal now" % cmd.value["action_type"]
+
+
+# Play one command, whoever it comes from. Refused: no change, [] and last_error.
+func apply(cmd: MatchCommand) -> Array[GameEvent]:
+	last_error = validate(cmd)
+	if last_error != "":
+		return []
+	var logged := MatchCommand.from_dict(cmd.to_dict().duplicate(true))
+	logged.seq = command_log.size()
+	var events: Array[GameEvent] = []
+	match cmd.kind:
+		"mulligan":
+			events = TurnManager.commit_mulligan(state, cmd.player_id, cmd.value, db)
+			events.append_array(TurnManager.finish_mulligan_if_ready(state, db))
+			if state.phase != "mulligan":
+				phase = "playing"
+		"submit_action":
+			events = StackResolver.submit_action(state, _to_action(cmd), db)
+		"pass_priority":
+			events = StackResolver.pass_priority(state, db)
+			if events.is_empty():
+				last_error = "can't pass: an attack is mandatory (600.2)"
+				return events
+		"retract":
+			events = StackResolver.retract_last(state, cmd.player_id, db)
+		_:
+			events = MatchCommands.apply(state, cmd, db)
+	command_log.append(logged)
+	_settle(events)
+	return events
+
+
+# A fresh PendingAction every time: the engine writes into its params.
+func _to_action(cmd: MatchCommand) -> PendingAction:
+	return PendingAction.make(cmd.value["action_type"], cmd.player_id,
+			(cmd.value.get("params", {}) as Dictionary).duplicate(true))
+
+
+# What follows a command without anybody deciding anything: phases advancing as
+# windows close, the end-of-turn discard, dead questions withdrawn. Events are
+# appended to `events` and read in turn.
+func _settle(events: Array[GameEvent]) -> void:
+	var i := 0
+	while phase == "playing":
+		while i < events.size():
+			var e := events[i]
+			i += 1
+			match e.event_type:
+				"game_over":
+					phase = "game_over"
+					result = e.payload.duplicate(true)
+					return
+				"priority_window_closed":
+					events.append_array(TurnManager.advance_phase(state, db))
+				"discard_choice_opened":
+					# Only ever set here: the reminder for a second discard does
+					# not repeat the reason.
+					if e.payload.get("reason", "") == "wrap_up":
+						_wrap_up = true
+		# A death trigger whose last legal target left play is withdrawn (706.2).
+		events.append_array(StackResolver.revalidate_death_trigger(state, db))
+		if i < events.size():
+			continue
+		if not _wrap_up or DecisionRequests.is_blocked(state):
+			return
+		# Hand down to its maximum: the turn passes on, unless a discard put
+		# something on the chain — then the end phase closes again by itself.
+		_wrap_up = false
+		if state.pending_actions.is_empty():
+			events.append_array(TurnManager.advance_phase(state, db))
+
+
+# Rule 101.2: the first player decides, then the others clockwise.
+func _next_to_mulligan() -> String:
+	var pid := state.first_player
+	for _i in state.seats().size():
+		if not state.mulligan_decided.get(pid, false):
+			return pid
+		pid = state.next_player(pid)
+	return ""
+
+
+# ── AI seats ──────────────────────────────────────────────────────────────────
+
+# Play the AI seats until a human has to move or the match is over.
+func advance() -> Array[GameEvent]:
+	var events: Array[GameEvent] = []
+	for _i in MAX_AI_COMMANDS:
+		if not is_ai(waiting_for()) or stalled:
+			return events
+		events.append_array(step())
+	_stall("no human move after %d AI commands" % MAX_AI_COMMANDS)
+	return events
+
+
+# One AI command, for a caller that wants to show the moves one by one.
+# [] when it is not an AI's turn to move.
+func step() -> Array[GameEvent]:
+	var pid := waiting_for()
+	if not is_ai(pid) or stalled:
+		return []
+	var cmd := _ai_command(pid)
+	if cmd == null:
+		_stall("%s has no answer to %s" % [pid, DecisionRequests.open_kind(state)])
+		return []
+	var events := apply(cmd)
+	if last_error != "":
+		_stall("%s: %s refused (%s)" % [pid, cmd.kind, last_error])
+	return events
+
+
+func _ai_command(pid: String) -> MatchCommand:
+	var ai: BaseAI = _ais[pid]
+	if phase == "mulligan":
+		return MatchCommand.make("mulligan", pid, ai.wants_mulligan(state, db, pid))
+	var r := request()
+	if r:
+		return AISeat.answer(state, db, ai, r)
+	# An enters-play target just chosen: let it resolve, don't respond to it.
+	var own_trigger: bool = not state.pending_actions.is_empty() \
+			and state.pending_actions[-1].action_type == "choose_enter_play_target" \
+			and state.pending_actions[-1].source_player == pid
+	var action: PendingAction = null if own_trigger else ai.decide_action(state, db, pid)
+	if action == null:
+		return MatchCommand.make("pass_priority", pid)
+	return MatchCommand.make("submit_action", pid,
+			{"action_type": action.action_type, "params": action.params.duplicate(true)})
+
+
+func _stall(why: String) -> void:
+	stalled = true
+	last_error = why
+	push_error("MatchSession: %s (turn %d, %s, seed %d)" % [
+			why, state.turn_number, state.phase, state.game_seed])
+
+
+# ── Replay ────────────────────────────────────────────────────────────────────
+
+# The whole match as plain data. Host only: the seed and the decks are secrets.
+func record() -> Dictionary:
+	return {
+		"version": RECORD_VERSION,
+		"game_seed": str(state.game_seed),
+		"first_player": _first_choice,
+		"seats": _seats_record.duplicate(true),
+		"commands": command_log.map(func(c: MatchCommand) -> Dictionary: return c.to_dict()),
+	}
+
+
+# Play a record again. The commands are enough: nobody thinks this time.
+# last_error says where it diverged, if it did (cards changed since).
+static func replay(p_db: CardDatabase, rec: Dictionary) -> MatchSession:
+	var seats: Array = []
+	for seat: Dictionary in rec.get("seats", []):
+		var cards: Array[String] = []
+		cards.assign(seat["cards"])
+		seats.append({"id": str(seat["id"]), "deck": Deck.make(str(seat["hero"]), cards)})
+	var s := create(p_db, seats, int(rec["game_seed"]))
+	s.start(str(rec["first_player"]))
+	for d: Dictionary in rec.get("commands", []):
+		s.apply(MatchCommand.from_dict(d))
+		if s.last_error != "":
+			s.last_error = "move %d: %s" % [s.command_log.size(), s.last_error]
+			break
+	return s

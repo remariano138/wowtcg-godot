@@ -49,7 +49,7 @@ static func commit_mulligan(state: GameState, player_id: String,
 		events.append_array(GameLogic.move_card(state, card.instance_id, player_id + "_deck"))
 	var deck := state.zones.get(player_id + "_deck") as Zone
 	if deck:
-		deck.card_ids.shuffle()
+		state.shuffle(deck.card_ids)
 	# Marker: renderer uses this to pause before the draw phase fires.
 	events.append(GameEvent.mulligan_shuffle_done())
 	# Phase 2: always redraw exactly STARTING_HAND_SIZE cards (rule 103.4).

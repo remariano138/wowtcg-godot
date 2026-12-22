@@ -16,6 +16,13 @@ extends RefCounted
 # look at the top card) or revealed to everyone is seen for as long as that
 # lasts.
 #
+# WHAT CAN BE PLAYED. look()["state"] is a real GameState, so a client asks it
+# the ordinary rules questions (StackResolver.can_submit, the target lists…) and
+# gets the host's answers: what a seat may do depends on what it may see. The
+# one exception is a search of one's own deck, whose cards are picked as the
+# search is announced: _deck_searches() shows them while it can be played.
+# test_match_view compares every answer. The host checks each command anyway.
+#
 # CARD IDS. An instance id names its place in the opening shuffle ("p2_deck_17")
 # and follows the card everywhere, so none is ever sent. A card the seat can
 # keep an eye on is called "#12" instead, and loses that name when it goes where
@@ -183,7 +190,7 @@ func _identified(card: CardInstance, state: GameState, shown: Dictionary) -> boo
 func _shown(state: GameState, db) -> Dictionary:
 	var out := {}
 	if not DecisionRequests.is_blocked(state):
-		return out
+		return _deck_searches(state, db)
 	if not state.pending_reveal_pick_private:
 		for id in state.pending_reveal_pick_all:
 			out[id] = true
@@ -191,6 +198,26 @@ func _shown(state: GameState, db) -> Dictionary:
 		if not kind.begins_with("decline_") and MatchCommands.owner_of(state, kind) == viewer:
 			var r := DecisionRequests.answered_by(state, kind, db)
 			_collect_ids([r.options, r.context], state, out)
+	return out
+
+
+# What this seat's own deck holds for the searches it could announce right now
+# (Premeditation, The Missing Diplomat). They keep their places: searching is
+# looking through the whole deck (rule 413.1), and the browser shows them.
+func _deck_searches(state: GameState, db) -> Dictionary:
+	var out := {}
+	if state.priority_player != viewer or DecisionRequests.is_blocked(state):
+		return out
+	for zone in [viewer + "_hand", viewer + "_resource_row"]:
+		for card in state.cards_in_zone(zone):
+			var req := StackResolver.get_graveyard_search_requirement(db.get_def(card.card_def_id))
+			if req.get("source", "") != "deck":
+				continue
+			var id := card.instance_id
+			if StackResolver.can_play_ability_no_target_check(state, id, viewer, db) \
+					or StackResolver.can_use_quest_no_target_check(state, id, viewer, db):
+				for found in StackResolver.get_graveyard_search_candidates(state, viewer, req, db):
+					out[found] = true
 	return out
 
 

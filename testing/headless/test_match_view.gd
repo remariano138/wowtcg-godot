@@ -12,6 +12,8 @@ extends Node
 #   - no event shows the face of a card that seat may not see;
 #   - swapping the cards hidden from a seat for one another, and the seed, does
 #     not change its view by a single character.
+# And before every third move, the InputRouter must light up the same cards, menus
+# and targets on the seat's view as on the full match.
 
 const VIEWERS := ["p1", "p2", "watcher"]
 
@@ -36,6 +38,8 @@ func _ready() -> void:
 	_test_face_down()
 	_test_reveals()
 	_test_answers()
+	_test_deck_search()
+	_test_granted_menu()
 	for g in range(first, first + count):
 		_dice.seed = g
 		_play(g)
@@ -210,6 +214,84 @@ func _test_answers() -> void:
 	eq(s.last_error, "", "answers: a masked id is understood")
 
 
+# Premeditation: its Combo cards are picked from the deck while announcing it.
+func _test_deck_search() -> void:
+	var s := _started()
+	var st := s.state
+	st.cards["search"] = CardInstance.create("search", "azeroth_101", "p1", "p1_hand")
+	st.zones["p1_hand"].card_ids.append("search")
+	var combo := ""
+	for def: CardDef in _db.get_all_defs():
+		if "Combo" in def.tags:
+			combo = def.card_def_id
+	for i in [3, 20, 11]:
+		st.get_card(st.zones["p1_deck"].card_ids[i]).card_def_id = combo
+	var mine: MatchView = s.views["p1"]
+	var found := func(viewer: String) -> Array:
+		return s.views[viewer].look(s)["state"].cards_in_zone("p1_deck").filter(
+				func(c: CardInstance) -> bool: return c.card_def_id != "")
+	eq(found.call("p1").size(), 0, "deck search: nothing shown while it can't be played")
+	for i in 6:
+		var id := "res%d" % i
+		st.cards[id] = CardInstance.create(id, "azeroth_334", "p1", "p1_resource_row")
+		st.cards[id].face_down = true
+		st.zones["p1_resource_row"].card_ids.append(id)
+	# "Subtlety Hero Required" may refuse this deck's hero.
+	if not StackResolver.can_play_ability_no_target_check(st, "search", "p1", _db):
+		for def: CardDef in _db.get_all_defs():
+			if def.card_type == "Hero":
+				st.get_card("p1_hero").card_def_id = def.card_def_id
+				if StackResolver.can_play_ability_no_target_check(st, "search", "p1", _db):
+					break
+	var seen: Array = found.call("p1")
+	eq(seen.size(), 3, "deck search: the cards it can find")
+	var deck: Array = mine.look(s)["state"].zones["p1_deck"].card_ids
+	eq(seen.map(func(c: CardInstance) -> int: return deck.find(c.instance_id)), [3, 11, 20],
+		"deck search: where they lie")
+	eq(deck.size(), st.zones["p1_deck"].card_ids.size(), "deck search: the deck keeps its size")
+	eq(found.call("p2").size() + found.call("watcher").size(), 0, "deck search: nobody else sees them")
+	var hidden := _swapped_look(s, "p2")
+	eq(hidden[0], hidden[1], "deck search: nor can tell that there are any")
+	# The browser the click opens, on the view, and the answer it gives.
+	var router := InputRouter.new()
+	router.setup(mine.look(s)["state"], _db, "p1")
+	var offered: Array = []
+	router.graveyard_select_requested.connect(
+			func(_id: String, ids: Array, _min: int, _max: int) -> void: offered.append_array(ids))
+	router.start_ability_graveyard_selection(mine._names["search"])
+	eq(offered.size(), 3, "deck search: the browser opens on them")
+	router.free()
+	s.apply(mine.to_command({"kind": "submit_action", "value": {"action_type": "play_ability",
+			"params": {"card_id": mine._names["search"], "target_ids": offered.slice(0, 2)}}}, st))
+	eq(s.last_error, "", "deck search: announced from the view")
+	for e: GameEvent in _events_of(s, "p2"):
+		ok(combo not in JSON.stringify(e.to_dict()), "deck search: the picks stay secret until revealed")
+	s.apply(MatchCommand.make("pass_priority", "p1"))
+	s.apply(MatchCommand.make("pass_priority", "p2"))
+	eq(_events_of(s, "p2").filter(func(e: GameEvent) -> bool:
+			return e.event_type == "card_revealed_from_deck").size(), 2, "deck search: then both are revealed")
+
+
+# A power granted by an attachment (Blessing of Wisdom) in the right-click menu.
+func _test_granted_menu() -> void:
+	var s := _started()
+	var blessing := ""
+	for def: CardDef in _db.get_all_defs():
+		if def.card_name == "Blessing of Wisdom":
+			blessing = def.card_def_id
+	var att := CardInstance.create("blessing", blessing, "p1", "attached")
+	att.attached_to = "p1_hero"
+	s.state.cards["blessing"] = att
+	s.state.zones["attached"].card_ids.append("blessing")
+	s.state.get_card("p1_hero").attachments.append("blessing")
+	var router := InputRouter.new()
+	router.setup(s.state, _db, "p1")
+	var labels := router.get_context_actions("p1_hero").map(
+			func(m: Dictionary) -> String: return m["label"])
+	router.free()
+	ok("Activate Blessing of Wisdom" in labels, "menu: a granted power is named %s" % [labels])
+
+
 # ── Whole games ───────────────────────────────────────────────────────────────
 
 func _play(g: int) -> void:
@@ -225,6 +307,8 @@ func _play(g: int) -> void:
 		for v: String in VIEWERS:
 			if not _check(s, v, known[v], where):
 				return
+		if moves % 3 == 0:
+			_check_router(s, where)
 		if not _move(s, ais, where):
 			return
 		moves += 1
@@ -261,6 +345,63 @@ func _move(s: MatchSession, ais: Dictionary, where: String) -> bool:
 		ok(false, "%s: %s %s: %s" % [where, pid, cmd.to_dict(), s.last_error])
 		return false
 	return true
+
+
+# Everything the InputRouter works out for the seat to move, on the full match
+# and on its view: same cards, same menus, same targets.
+func _check_router(s: MatchSession, where: String) -> void:
+	if s.phase != "playing":
+		return
+	var pid := s.waiting_for()
+	var view: MatchView = s.views[pid]
+	var seen: GameState = view.look(s)["state"]
+	var truth := InputRouter.new()
+	truth.session = s
+	truth.setup(s.state, _db, pid)
+	var mine := InputRouter.new()
+	mine.setup(seen, _db, pid)
+	var same := func(a: Variant, b: Variant, what: String) -> void:
+		a = view._mask(a, s.state)
+		if var_to_str(a) != var_to_str(b):
+			ok(false, "%s, %s: %s: %s on the view, %s in truth" % [where, pid, what, b, a])
+		else:
+			_pass += 1
+	same.call(truth.get_playable_card_ids(), mine.get_playable_card_ids(), "playable")
+	same.call(truth.get_graveyard_playable_ids(), mine.get_graveyard_playable_ids(), "from the graveyard")
+	for muted in [false, true]:
+		same.call(truth.has_any_legal_play(muted), mine.has_any_legal_play(muted), "any play")
+	for id: String in s.state.cards:
+		if not view._names.has(id):
+			continue
+		var name: String = view._names[id]
+		var menus: Array = []
+		for router: InputRouter in [truth, mine]:
+			menus.append(router.get_context_actions(id if router == truth else name).map(
+					func(m: Dictionary) -> Array: return [m["label"], m["enabled"],
+							m["action"].params if m.get("action") else {}]))
+		same.call(menus[0], menus[1], "menu of " + s.state.get_card(id).card_def_id)
+		var card := s.state.get_card(id)
+		if card.controller != pid or not (card.zone_id == pid + "_hand" or s.state.is_in_play(id)):
+			continue
+		for type in ["propose_combat", "activate_power", "activate_power_x", "play_instant",
+				"play_ability", "use_ally_power"]:
+			# As start_targeting() would, for the flows this card really has.
+			if type.begins_with("play_") != card.zone_id.ends_with("_hand") \
+					or type.begins_with("play_") and truth._action_type_for(id) != type \
+					or type.begins_with("activate") and id != s.state.players[pid].hero_instance_id \
+					or type == "use_ally_power" and card.zone_id.ends_with("_resource_row"):
+				continue
+			truth._targeting_source = id
+			mine._targeting_source = name
+			truth._targeting_action_type = type
+			mine._targeting_action_type = type
+			var targets := truth.get_playable_card_ids()
+			_seen["targets"] = _seen.get("targets", 0) + targets.size()
+			same.call(targets, mine.get_playable_card_ids(), "%s with %s" % [type, card.card_def_id])
+			truth._targeting_source = ""
+			mine._targeting_source = ""
+	truth.free()
+	mine.free()
 
 
 func _check(s: MatchSession, viewer: String, known: Dictionary, where: String) -> bool:
@@ -305,6 +446,8 @@ func _check_board(s: MatchSession, viewer: String, seen: GameState, where: Strin
 				if hidden and s.request() != null and (s.request().player_id == viewer \
 						or real[i].instance_id in s.state.pending_reveal_pick_all):
 					continue
+				if hidden and zid == viewer + "_deck" and _can_search(s, viewer, mine[i].card_def_id):
+					continue
 				ok(false, "%s: %s[%d] is %s" % [where, zid, i, "shown" if hidden else "hidden"])
 			elif not hidden and s.state.is_in_play(real[i].instance_id):
 				if mine[i].card_def_id != real[i].card_def_id \
@@ -312,6 +455,21 @@ func _check_board(s: MatchSession, viewer: String, seen: GameState, where: Strin
 						or seen.get_current_hp(mine[i].instance_id, _db) != s.state.get_current_hp(real[i].instance_id, _db):
 					ok(false, "%s: %s[%d] reads differently" % [where, zid, i])
 	ok(seen.game_seed == 0 and seen.priority_player == s.state.priority_player, "%s: the rest" % where)
+
+
+# Could `viewer` be searching its deck for this card?
+func _can_search(s: MatchSession, viewer: String, def_id: String) -> bool:
+	if s.waiting_for() != viewer:
+		return false
+	for card in s.state.cards_in_zone(viewer + "_hand") + s.state.cards_in_zone(viewer + "_resource_row"):
+		match card.card_def_id:
+			"azeroth_101":
+				if "Combo" in _db.get_def(def_id).tags:
+					return true
+			"azeroth_342":
+				if not card.face_down and _db.get_def(def_id).is_ally_card():
+					return true
+	return false
 
 
 # The rule, written a second time on purpose: MatchView is what is tested.
@@ -328,6 +486,26 @@ func _check_swap(s: MatchSession, viewer: String, before: String, where: String)
 	if s.request() != null and s.request().player_id == viewer \
 			or not s.state.pending_reveal_pick_all.is_empty():
 		return   # it is being shown some of them
+	for id in s.state.zones.get(viewer + "_deck", Zone.new()).card_ids:
+		if s.views[viewer]._names.has(id):
+			return   # likewise: a search it could make
+	var looks := _swapped_look(s, viewer, before)
+	var after: String = looks[1]
+	_seen["swaps"] = _seen.get("swaps", 0) + 1
+	if after != before:
+		var i := 0
+		while after[i] == before[i]:
+			i += 1
+		ok(false, "%s: the hidden cards show: …%s… / …%s…" % [where,
+				before.substr(maxi(0, i - 80), 140), after.substr(maxi(0, i - 80), 140)])
+	else:
+		_pass += 1
+
+
+# What `viewer` sees before and after the exchange.
+func _swapped_look(s: MatchSession, viewer: String, before := "") -> Array:
+	if before == "":
+		before = _text(s.views[viewer].look(s))
 	var state := s.state
 	var defs := {}
 	for pid in state.players:
@@ -350,12 +528,4 @@ func _check_swap(s: MatchSession, viewer: String, before: String, where: String)
 	state.game_seed = real_seed
 	for card: CardInstance in defs:
 		card.card_def_id = defs[card]
-	_seen["swaps"] = _seen.get("swaps", 0) + 1
-	if after != before:
-		var i := 0
-		while after[i] == before[i]:
-			i += 1
-		ok(false, "%s: the hidden cards show: …%s… / …%s…" % [where,
-				before.substr(maxi(0, i - 80), 140), after.substr(maxi(0, i - 80), 140)])
-	else:
-		_pass += 1
+	return [before, after]

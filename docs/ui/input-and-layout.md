@@ -21,6 +21,10 @@ Les avertissements de timing UI sont dans `data/ui_timing_warnings.md`.
 
 ## Graveyard browser (playtest.gd `_open_gy_dialog`)
 
+- **Deck searches announced with their picks** (Premeditation, The Missing Diplomat:
+  `_gy_search_mode`) can't be cancelled: no Cancel button, Esc and right-click do
+  nothing, or the deck could be read for free. Confirming no card is legal (413.3).
+
 The one modal used by every graveyard/deck search — quest rewards, hero powers
 (Sen'zir), ally powers (Ophelia), hand abilities (Ancestral Spirit,
 Call the Spirit, Cannibalize), the reveal-and-pick quests, and the read-only examine/Alt-peek.

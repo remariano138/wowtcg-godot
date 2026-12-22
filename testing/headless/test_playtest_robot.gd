@@ -11,12 +11,14 @@ extends Node
 # same scene). Default: game 0 of each.
 
 const STALL_FRAMES := 900
+const FAULT_FRAMES := 40
 const MAX_SECONDS := 75
 
 var _pass := 0
 var _fail := 0
 var _dice := RandomNumberGenerator.new()
 var _brain := GenericAI.new()
+var _checks := 0
 var _seen := {}   # decision kinds a human answered through the UI
 
 
@@ -34,7 +36,7 @@ func _ready() -> void:
 	for mode: String in modes:
 		for n: int in games:
 			await _play(mode, n)
-	print("answered through the UI: ", _seen)
+	print("answered through the UI: ", _seen, ", boards checked: ", _checks)
 	print("\n=== Results: %d passed  %d failed ===" % [_pass, _fail])
 	get_tree().quit(0 if _fail == 0 else 1)
 
@@ -75,6 +77,8 @@ func _play(mode: String, n: int) -> void:
 func _finish_game(pt: Node, mode: String, label: String) -> void:
 	var last := ""
 	var still := 0
+	var faulty := 0
+	var last_fault := ""
 	var started := Time.get_ticks_msec()
 	while not pt._game_over and still < STALL_FRAMES \
 			and Time.get_ticks_msec() - started < MAX_SECONDS * 1000:
@@ -87,6 +91,11 @@ func _finish_game(pt: Node, mode: String, label: String) -> void:
 				pt._mulligan_awaiting_ack]
 		still = still + 1 if now == last else 0
 		last = now
+		var fault := _board_fault(pt)
+		faulty = faulty + 1 if fault != "" and fault == last_fault else 0
+		last_fault = fault
+		if faulty == FAULT_FRAMES:   # animations are over by then
+			ok(false, "%s: %s" % [label, fault])
 		if mode != "watch":
 			_act(pt)
 	var s: GameState = pt._state
@@ -100,6 +109,25 @@ func _finish_game(pt: Node, mode: String, label: String) -> void:
 				"%s: replays to the same result %s" % [label, again.last_error])
 	else:
 		print("  (%s cut short at turn %d)" % [label, s.turn_number])
+
+
+# What is wrong with the drawn board, "" when nothing is: a hand has as many cards
+# as in the match, and a node has a face when this screen is told the card.
+func _board_fault(pt: Node) -> String:
+	_checks += 1
+	if pt._redraws_pending > 0 and pt._state.turn_number > 0 and pt._game_start_events.is_empty() \
+			and pt._session.phase == "playing":
+		ok(false, "turn 1 waits for the redrawn hands")
+	for pid in ["p1", "p2"]:
+		var drawn: Array = pt._renderer._zone_cards[pid + "_hand"]
+		var real: int = pt._session.state.zones[pid + "_hand"].card_ids.size()
+		if drawn.size() != real:
+			return "%s's hand shows %d cards of %d %s" % [pid, drawn.size(), real, drawn]
+	for id: String in pt._renderer.card_nodes:
+		var card: CardInstance = pt._state.get_card(id)
+		if pt._renderer.card_nodes[id].has_face() != (card != null and card.card_def_id != ""):
+			return "the face of %s in %s" % [id, card.zone_id if card else "nowhere"]
+	return ""
 
 
 func _describe(pt: Node) -> String:
@@ -133,9 +161,9 @@ func _act(pt: Node) -> void:
 		return
 	if pt._session.phase != "playing" or pt._draining:
 		return
-	var r: DecisionRequest = pt._session.request()
-	if r:
-		if pt._type_of(r.player_id) == "human" and _answer(pt, r):
+	var r: DecisionRequest = pt._client.request()
+	if pt._session.request():
+		if r and pt._type_of(r.player_id) == "human" and _answer(pt, r):
 			_seen[r.kind] = int(_seen.get(r.kind, 0)) + 1
 		return
 	match pt._key_owner():
@@ -211,7 +239,7 @@ func _click_a_card(pt: Node, pid: String) -> bool:
 		return false
 	var before: int = pt._session.command_log.size()
 	pt._router.handle_card_click(ids[_dice.randi() % ids.size()])
-	if pt._router._targeting_source != "" and pt._session.request() == null:
+	if pt._router._targeting_source != "" and pt._client.request() == null:
 		var targets: Array = []
 		for zone in s.zones:
 			if zone.ends_with("_ally_row") or zone.ends_with("_hero_row"):
@@ -220,6 +248,6 @@ func _click_a_card(pt: Node, pid: String) -> bool:
 			if pt._router._targeting_source == "":
 				break
 			pt._router.handle_card_click(id)
-		if pt._router._targeting_source != "" and pt._session.request() == null:
+		if pt._router._targeting_source != "" and pt._client.request() == null:
 			pt._router.cancel_targeting()
 	return pt._session.command_log.size() > before or pt._key_owner() != "board"

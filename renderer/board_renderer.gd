@@ -356,6 +356,102 @@ func register_card(instance_id: String, node: Node2D) -> void:
 	hover.register(node)
 
 
+# ── Hidden hands ──────────────────────────────────────────────────────────────
+# The cards of a hand this screen may not see are only counted (MatchView): they
+# are called "?p2_hand:0", "?p2_hand:1"… whichever they are. So their nodes are
+# interchangeable backs. One takes a card's name and face when that card is
+# played, and a card going into such a hand gives up both.
+
+var _last_back := 0
+
+
+# Give nodes other ids, all at once: {old: new}.
+func _rename_nodes(names: Dictionary) -> void:
+	var nodes := {}
+	for old_id: String in names:
+		nodes[old_id] = card_nodes[old_id]
+		card_nodes.erase(old_id)
+	var tweens := {}
+	for old_id: String in names:
+		tweens[old_id] = _pos_tweens.get(old_id)
+		_pos_tweens.erase(old_id)
+		_death_tweens.erase(old_id)
+		if _pulsing_id == old_id:
+			_pulsing_id = ""
+	for old_id: String in names:
+		var new_id: String = names[old_id]
+		nodes[old_id].instance_id = new_id
+		card_nodes[new_id] = nodes[old_id]
+		if tweens[old_id] != null:
+			_pos_tweens[new_id] = tweens[old_id]
+	for zone_id: String in _zone_cards:
+		_zone_cards[zone_id] = (_zone_cards[zone_id] as Array).map(
+				func(id: String) -> String: return names.get(id, id))
+	hover.on_cards_renamed(names)
+
+
+# A name for a back that stands for no particular card (any more).
+func next_back_name() -> String:
+	_last_back += 1
+	return "?:%d" % _last_back
+
+
+# A card is leaving `zone_id`, where nobody could tell which one it was: pick a
+# back to be it. Returns the id the node goes by, "" when there is none.
+func _take_back(zone_id: String, card_id: String) -> String:
+	var backs: Array = _zone_cards.get(zone_id, []).filter(MatchView.is_unnamed)
+	if backs.is_empty():
+		return card_id
+	var new_id := card_id if card_id != "" else next_back_name()
+	_rename_nodes({backs[backs.size() / 2]: new_id})
+	return new_id
+
+
+# Give a node the face of its card, or none while this screen isn't told what the
+# card is (an opponent's face-down resource, a spent quest included).
+func _dress(card_id: String) -> void:
+	var cn := card_nodes.get(card_id) as CardNode
+	var card = _stack_state.get_card(card_id) if _stack_state != null else null
+	if cn == null or card == null or _stack_db == null:
+		return
+	if card.card_def_id == "":
+		cn.set_face("", "", "")
+		return
+	var def: CardDef = _stack_db.get_def(card.card_def_id)
+	if def and not cn.has_face():
+		cn.set_face(def.card_name, "%d/%d" % [def.printed_atk, def.printed_health], def.image_path)
+
+
+# Match the backs of a hidden hand with the state's list. Returns the ids to lay
+# out: a node the state no longer counts is still there until its own card_moved
+# comes, so it keeps its place.
+func _sync_backs(zone_id: String, true_ids: Array) -> Array:
+	var zc: Array = _zone_cards.get(zone_id, [])
+	var spare: Array = zc.filter(func(id: String) -> bool: return id not in true_ids)
+	var wanted: Array = true_ids.filter(func(id: String) -> bool: return not card_nodes.has(id))
+	var names := {}
+	for i in spare.size():
+		if i < wanted.size():
+			names[spare[i]] = wanted[i]
+		elif not MatchView.is_unnamed(spare[i]):
+			names[spare[i]] = next_back_name()
+	# A card back in hand may still be listed where its last, overtaken move left
+	# it (see card_moved): under a new name nothing would ever clear that.
+	for other: String in _zone_cards:
+		if other != zone_id:
+			for old_id: String in names:
+				_remove_from_zone(old_id, other)
+	if not names.is_empty():
+		_rename_nodes(names)
+	for new_id: String in names.values():
+		var cn := card_nodes[new_id] as CardNode
+		if MatchView.is_unnamed(new_id) and cn and cn.has_face():
+			cn.set_face("", "", "")
+			cn.show_card_back()
+			cn.update_damage(0)
+	return _zone_cards.get(zone_id, []).duplicate()
+
+
 func register_zone(zone_id: String, anchor: Node2D) -> void:
 	zone_anchors[zone_id] = anchor
 	if not _zone_cards.has(zone_id):
@@ -380,7 +476,7 @@ func place_card_in_zone(instance_id: String, zone_id: String) -> void:
 		zc.append(instance_id)
 	var cn := card_nodes.get(instance_id) as CardNode
 	if cn:
-		if _should_show_front(zone_id):
+		if _should_show_front(zone_id) and cn.has_face():
 			cn.show_card_front()
 		else:
 			cn.show_card_back()
@@ -441,6 +537,8 @@ func _on_game_event(event: GameEvent) -> void:
 			var from_z: String = event.payload["from"]
 			var to_z:   String = event.payload["to"]
 			var moved_card: String = event.payload["card"]
+			if not card_nodes.has(moved_card):
+				moved_card = _take_back(from_z, moved_card)
 			hover.on_card_moved(moved_card)
 			if to_z.ends_with("_graveyard") and _death_tweens.has(moved_card):
 				var death_tw: Tween = _death_tweens[moved_card]
@@ -457,6 +555,8 @@ func _on_game_event(event: GameEvent) -> void:
 				# card has moved on, this event is already superseded.
 				if _stack_state != null:
 					var moved_now = _stack_state.get_card(moved_card)
+					if not card_nodes.has(moved_card):
+						return   # into a hidden hand, where its node took another name
 					if moved_now != null and moved_now.zone_id != to_z:
 						var stale_cn := card_nodes.get(moved_card) as CardNode
 						if stale_cn and stale_cn.has_method("update_damage"):
@@ -477,7 +577,7 @@ func _on_game_event(event: GameEvent) -> void:
 				_deck_counts[to_z] = _deck_counts.get(to_z, 0) + 1
 				_refresh_deck_label(to_z)
 			if to_z.ends_with("_graveyard"):
-				var cn := card_nodes.get(event.payload["card"]) as CardNode
+				var cn := card_nodes.get(moved_card) as CardNode
 				if cn and cn.has_method("update_damage"):
 					cn.update_damage(0)
 		"card_attached":
@@ -556,6 +656,7 @@ func _on_game_event(event: GameEvent) -> void:
 			# face-down resource to show, and flipping the graveyard node would
 			# hide a card that is public information there.
 			if cn and _zone_of_card(event.payload.get("quest_id", "")) in RESOURCE_ZONES:
+				_dress(event.payload.get("quest_id", ""))
 				cn.show_card_back()
 			# face_down is part of the pile key, but completing a quest changes no
 			# pose (the cost is paid by OTHER resources), so nothing else regroups
@@ -568,6 +669,7 @@ func _on_game_event(event: GameEvent) -> void:
 			# but no reward was applied.
 			var fd_cn := card_nodes.get(event.payload.get("quest_id", "")) as CardNode
 			if fd_cn:
+				_dress(event.payload.get("quest_id", ""))
 				fd_cn.show_card_back()
 			_res_restack(event.payload.get("quest_id", ""))
 		"hero_power_used":
@@ -740,7 +842,8 @@ func _animate_move(card_id: String, from_zone: String, to_zone: String) -> void:
 	# construction and a card put on the bottom must not flash its face.
 	elif cn and not to_zone.ends_with("_deck"):
 		var moving = _stack_state.get_card(card_id) if _stack_state != null else null
-		if moving != null and moving.face_down:
+		_dress(card_id)
+		if (moving != null and moving.face_down) or not cn.has_face():
 			cn.show_card_back()
 		else:
 			cn.show_card_front()
@@ -1271,6 +1374,9 @@ func sync_zone_with_state(zone_id: String, true_ids: Array) -> void:
 		return
 	# Only ids with a visual node participate in the fan.
 	var filtered: Array = []
+	if zone_id in HAND_ZONES and (true_ids.any(MatchView.is_unnamed)
+			or _zone_cards.get(zone_id, []).any(MatchView.is_unnamed)):
+		true_ids = _sync_backs(zone_id, true_ids)
 	for cid in true_ids:
 		if card_nodes.has(cid):
 			filtered.append(cid)

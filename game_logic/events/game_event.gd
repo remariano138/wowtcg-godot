@@ -27,6 +27,15 @@ var event_type: String
 var payload: Dictionary   # event-specific data; keys vary by event_type
 
 
+func to_dict() -> Dictionary:
+	return StateCodec.save_fields(self)
+
+static func from_dict(d: Dictionary) -> GameEvent:
+	var e := GameEvent.new()
+	StateCodec.load_fields(e, d)
+	return e
+
+
 static func make(p_type: String, p_payload: Dictionary = {}) -> GameEvent:
 	var e := GameEvent.new()
 	e.event_type = p_type

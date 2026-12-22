@@ -30,15 +30,9 @@ static func make(p_type: String, p_player: String,
 
 
 func to_dict() -> Dictionary:
-	return {
-		"action_type":   action_type,
-		"source_player": source_player,
-		"params":        params.duplicate(),
-	}
+	return StateCodec.save_fields(self)
 
 static func from_dict(d: Dictionary) -> PendingAction:
-	return PendingAction.make(
-		d.get("action_type",   ""),
-		d.get("source_player", ""),
-		d.get("params",        {}),
-	)
+	var out := PendingAction.new()
+	StateCodec.load_fields(out, d)
+	return out

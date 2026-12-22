@@ -59,23 +59,9 @@ static func make(
 
 
 func to_dict() -> Dictionary:
-	return {
-		"buff_id":         buff_id,
-		"source_id":       source_id,
-		"stat":            stat,
-		"amount":          amount,
-		"duration_type":   duration_type,
-		"turns_remaining": turns_remaining,
-		"condition":       condition,
-	}
+	return StateCodec.save_fields(self)
 
 static func from_dict(d: Dictionary) -> Buff:
-	return Buff.make(
-		d["buff_id"],
-		d["source_id"],
-		d["stat"],
-		d["amount"],
-		d["duration_type"],
-		d.get("turns_remaining", 0),
-		d.get("condition", "")
-	)
+	var out := Buff.new()
+	StateCodec.load_fields(out, d)
+	return out

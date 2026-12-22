@@ -20,6 +20,8 @@ func _ready() -> void:
 	_test_commands()
 	_test_human_seat()
 	_test_wrap_up()
+	_test_codec()
+	_test_snapshot_refused()
 	_test_games()
 	print("\n=== Results: %d passed  %d failed ===" % [_pass, _fail])
 	get_tree().quit(1 if _fail > 0 else 0)
@@ -232,6 +234,106 @@ func _test_wrap_up() -> void:
 		"wrap-up: down to the maximum")
 
 
+# Another value than the one `value` holds, of the same type.
+func _changed(value: Variant, element: int) -> Variant:
+	match typeof(value):
+		TYPE_BOOL: return not value
+		TYPE_INT: return value + 7
+		TYPE_STRING: return value + "x"
+		TYPE_DICTIONARY: return {"k": [1, "a", null, true], "~odd": {3: 0.5}}
+		TYPE_ARRAY:
+			match element:
+				TYPE_STRING: return ["a", "b"]
+				TYPE_OBJECT: return []   # filled by the caller
+			return [{"ids": ["z"] as Array[String], "args": "1:2".split(":")}, 4]
+		TYPE_NIL: return ["free", 5]
+	return null
+
+
+# Every variable of every saved class, one by one, through real JSON text. A new
+# variable is covered by existing.
+func _test_codec() -> void:
+	for name: String in StateCodec.CLASSES:
+		var script: GDScript = StateCodec.CLASSES[name]
+		var fields := StateCodec.field_names(script.new())
+		ok(fields.size() > 1, "codec: %s has variables" % name)
+		for field in fields:
+			var obj: Object = script.new()
+			var old: Variant = obj.get(field)
+			var is_objects: bool = old is Array and old.get_typed_builtin() == TYPE_OBJECT
+			var value: Variant = _changed(old, old.get_typed_builtin() if old is Array else 0)
+			if is_objects:
+				value = [Buff.make("b", "src", "atk", 2, "turns", 1)]
+			if old is Array:
+				var typed: Array = old.duplicate()
+				typed.assign(value)
+				value = typed
+			obj.set(field, value)
+			var text := JSON.stringify(obj.to_dict())
+			var back: Object = script.from_dict(JSON.parse_string(text))
+			ok(JSON.stringify(script.new().to_dict()) != text or script == GameState,
+				"codec: %s.%s is written" % [name, field])
+			if is_objects:
+				eq(back.get(field)[0].to_dict(), value[0].to_dict(), "codec: %s.%s" % [name, field])
+			else:
+				eq(var_to_str(back.get(field)), var_to_str(value), "codec: %s.%s" % [name, field])
+	# What is left out is left out on purpose.
+	eq(GameState.NOT_SAVED, ["rng", "ai_rng", "_effective_defs"], "codec: GameState's exceptions")
+	for big in [1 << 53, -(1 << 62), 0x7FFFFFFFFFFFFFFF]:
+		eq(StateCodec.decode(JSON.parse_string(JSON.stringify(StateCodec.encode(big)))), big,
+			"codec: integer %d" % big)
+
+
+func _test_snapshot_refused() -> void:
+	var s := _session(null, GenericAI.new(), 5)
+	s.start("p1")
+	var data := s.snapshot()
+	ok(MatchSession.restore(_db, data) == null, "snapshot: refused without its AI")
+	ok(MatchSession.restore(_db, data, {"p2": GenericAI.new()}) != null, "snapshot: accepted with it")
+	data["schema"] = "older"
+	ok(MatchSession.restore(_db, data, {"p2": GenericAI.new()}) == null,
+		"snapshot: refused from another version")
+
+
+# Each AI class in turn, in both seats.
+func _ais_for(g: int) -> Dictionary:
+	return {"p1": FullRandomAI.new() if g % 3 == 1 else GenericAI.new(),
+			"p2": FullRandomAI.new() if g % 3 == 2 else GenericAI.new()}
+
+
+func _data_of(events: Array[GameEvent]) -> Array:
+	return events.map(func(e: GameEvent) -> Dictionary: return e.to_dict())
+
+
+# The game just played, once more, but saved, dropped and rebuilt from JSON text
+# before every move made with something open — a chain, a combat, a question —
+# and one in four of the others. All of it has to come back, AIs included. `played` holds
+# the first game's events, move by move.
+func _test_reloaded_game(g: int, first: MatchSession, played: Array) -> void:
+	var ais := _ais_for(g)
+	var s := _session(ais["p1"], ais["p2"], 1000 + g, g, g * 7 + 3)
+	s.start()
+	var rebuilt := 0
+	for i in played.size():
+		if s.request() != null or not s.state.pending_actions.is_empty() \
+				or s.state.combat_attacker != "" or i % 4 == 0:
+			var data := s.snapshot()
+			s = MatchSession.restore(_db, JSON.parse_string(JSON.stringify(data)), _ais_for(g))
+			rebuilt += 1
+			if s.snapshot() != data:
+				ok(false, "game %d, move %d: the rebuilt match differs" % [g, i])
+				return
+		if _data_of(s.step()) != played[i]:
+			ok(false, "game %d, move %d: %s: other events" % [g, i, first.command_log[i].kind])
+			return
+		for d: Dictionary in played[i]:
+			if GameEvent.from_dict(JSON.parse_string(JSON.stringify(d))).to_dict() != d:
+				ok(false, "game %d, move %d: %s doesn't survive JSON" % [g, i, d["event_type"]])
+				return
+	ok(s.phase == "game_over" and s.snapshot() == first.snapshot(),
+		"game %d: rebuilt %d times in %d moves, same game" % [g, rebuilt, played.size()])
+
+
 func _test_games() -> void:
 	# `-- --games=6:6` plays 6 games from number 6, to split over processes.
 	var first := FIRST_GAME
@@ -242,12 +344,13 @@ func _test_games() -> void:
 			first = int(parts[0])
 			count = int(parts[1])
 	for g in range(first, first + count):
-		# Each AI class in turn, in both seats.
-		var ai1: BaseAI = FullRandomAI.new() if g % 3 == 1 else GenericAI.new()
-		var ai2: BaseAI = FullRandomAI.new() if g % 3 == 2 else GenericAI.new()
-		var s := _session(ai1, ai2, 1000 + g, g, g * 7 + 3)
+		var ais := _ais_for(g)
+		var s := _session(ais["p1"], ais["p2"], 1000 + g, g, g * 7 + 3)
 		s.start()
-		s.advance()
+		var played: Array = []
+		while s.phase != "game_over" and not s.stalled:
+			played.append(_data_of(s.step()))
+		_test_reloaded_game(g, s, played)
 		var where := "game %d, turn %d, %d moves" % [g, s.state.turn_number, s.command_log.size()]
 		ok(s.phase == "game_over", "%s: %s" % [where, s.last_error])
 		ok(s.result.has("winner"), "%s: a result" % where)

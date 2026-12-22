@@ -111,21 +111,9 @@ static func make(p_player_id: String) -> PlayerState:
 
 
 func to_dict() -> Dictionary:
-	return {
-		"player_id":                player_id,
-		"hero_instance_id":         hero_instance_id,
-		"resource_placed_this_turn": resource_placed_this_turn,
-		"has_used_hero_power":      has_used_hero_power,
-		"max_hand_size":            max_hand_size,
-		"pet_capacity":             pet_capacity,
-	}
+	return StateCodec.save_fields(self)
 
 static func from_dict(d: Dictionary) -> PlayerState:
-	var ps := PlayerState.new()
-	ps.player_id                = d["player_id"]
-	ps.hero_instance_id         = d.get("hero_instance_id", "")
-	ps.resource_placed_this_turn = d.get("resource_placed_this_turn", false)
-	ps.has_used_hero_power      = d.get("has_used_hero_power", false)
-	ps.max_hand_size            = d.get("max_hand_size", 7)
-	ps.pet_capacity             = d.get("pet_capacity", 1)
-	return ps
+	var out := PlayerState.new()
+	StateCodec.load_fields(out, d)
+	return out

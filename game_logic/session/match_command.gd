@@ -25,10 +25,10 @@ static func make(p_kind: String, p_player: String, p_value: Variant = null) -> M
 
 
 func to_dict() -> Dictionary:
-	return {"kind": kind, "player_id": player_id, "value": value, "seq": seq}
+	return StateCodec.save_fields(self)
 
 
 static func from_dict(d: Dictionary) -> MatchCommand:
-	var c := make(str(d.get("kind", "")), str(d.get("player_id", "")), d.get("value"))
-	c.seq = int(d.get("seq", -1))
+	var c := MatchCommand.new()
+	StateCodec.load_fields(c, d)
 	return c

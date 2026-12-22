@@ -24,6 +24,8 @@ extends RefCounted
 # and commands — is a complete replay of the match.
 
 const RECORD_VERSION := 1
+# The match itself is rebuilt from these: see snapshot().
+const NOT_SAVED := ["state", "db", "_ais", "last_error"]
 const MAX_AI_COMMANDS := 20000   # a real game is around a thousand
 
 var state: GameState
@@ -337,4 +339,34 @@ static func replay(p_db: CardDatabase, rec: Dictionary) -> MatchSession:
 		if s.last_error != "":
 			s.last_error = "move %d: %s" % [s.command_log.size(), s.last_error]
 			break
+	return s
+
+
+# ── Snapshot ──────────────────────────────────────────────────────────────────
+
+# The match as it stands, as plain data: unlike a record, nothing is played
+# again to get back to it. Host only, like the record.
+func snapshot() -> Dictionary:
+	var ais := {}
+	for pid: String in _ais:
+		ais[pid] = StateCodec.save_fields(_ais[pid])
+	return {"schema": StateCodec.schema(), "match": StateCodec.save_fields(self),
+			"state": state.to_dict(), "ais": ais}
+
+
+# Carry on from a snapshot. `ais` seats the same AIs again (player_id → a new
+# BaseAI). Null when it was made by another version of the game, or when an AI
+# seat has nobody to play it.
+static func restore(p_db, data: Dictionary, ais: Dictionary = {}) -> MatchSession:
+	if data.get("schema") != StateCodec.schema():
+		return null
+	var s := MatchSession.new()
+	s.db = p_db
+	StateCodec.load_fields(s, data["match"])
+	s.state = GameState.from_dict(data["state"])
+	for pid: String in data["ais"]:
+		if ais.get(pid) == null:
+			return null
+		StateCodec.load_fields(ais[pid], data["ais"][pid])
+		s.set_ai(pid, ais[pid])
 	return s

@@ -169,59 +169,9 @@ func decrement_turn_buffs() -> void:
 
 # ── Serialization ──────────────────────────────────────────────────────────────
 func to_dict() -> Dictionary:
-	var buffs_data: Array = []
-	for b in active_buffs:
-		buffs_data.append(b.to_dict())
-	return {
-		"instance_id":      instance_id,
-		"card_def_id":      card_def_id,
-		"owner":            owner,
-		"controller":       controller,
-		"zone_id":          zone_id,
-		"is_token":         is_token,
-		"created_on_turn":  created_on_turn,
-		"attached_to":      attached_to,
-		"attachments":      attachments.duplicate(),
-		"stolen_by":        stolen_by,
-		"stolen_condition": stolen_condition,
-		"stolen_ids":       stolen_ids.duplicate(),
-		"rfg_by":           rfg_by,
-		"is_exhausted":     is_exhausted,
-		"face_down":        face_down,
-		"just_summoned":    just_summoned,
-		"hero_power_used":  hero_power_used,
-		"used_this_turn":   used_this_turn,
-		"damage_taken":     damage_taken,
-		"active_buffs":     buffs_data,
-		"counters":         counters.duplicate(),
-		"chosen_x":         chosen_x,
-		"granted_keywords": granted_keywords.duplicate(),
-	}
+	return StateCodec.save_fields(self)
 
 static func from_dict(d: Dictionary) -> CardInstance:
-	var inst := CardInstance.new()
-	inst.instance_id     = d["instance_id"]
-	inst.card_def_id     = d["card_def_id"]
-	inst.owner           = d["owner"]
-	inst.controller      = d["controller"]
-	inst.zone_id         = d["zone_id"]
-	inst.is_token        = d.get("is_token", false)
-	inst.created_on_turn = d.get("created_on_turn", 0)
-	inst.attached_to     = d.get("attached_to", "")
-	inst.attachments.assign(d.get("attachments", []))
-	inst.stolen_by       = d.get("stolen_by", "")
-	inst.stolen_condition = d.get("stolen_condition", "in_party")
-	inst.stolen_ids.assign(d.get("stolen_ids", []))
-	inst.rfg_by          = d.get("rfg_by", "")
-	inst.is_exhausted    = d.get("is_exhausted", false)
-	inst.face_down       = d.get("face_down", false)
-	inst.just_summoned   = d.get("just_summoned", false)
-	inst.hero_power_used = d.get("hero_power_used", false)
-	inst.used_this_turn  = d.get("used_this_turn", false)
-	inst.damage_taken    = d.get("damage_taken", 0)
-	inst.counters        = d.get("counters", {}).duplicate()
-	inst.chosen_x        = d.get("chosen_x", 0)
-	inst.granted_keywords.assign(d.get("granted_keywords", []))
-	for bd in d.get("active_buffs", []):
-		inst.active_buffs.append(Buff.from_dict(bd))
-	return inst
+	var out := CardInstance.new()
+	StateCodec.load_fields(out, d)
+	return out

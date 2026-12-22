@@ -2037,82 +2037,25 @@ func count_face_up_resources_by_def(player_id: String, card_def_id: String) -> i
 
 
 # ── Serialization ──────────────────────────────────────────────────────────────
+# Every variable of the state, as data JSON can carry (see StateCodec). Host only:
+# it holds the seed and both hands.
+const NOT_SAVED := ["rng", "ai_rng", "_effective_defs"]   # the generators: below; a cache
+
 func to_dict() -> Dictionary:
-	var players_data: Dictionary = {}
-	for pid in players:
-		players_data[pid] = (players[pid] as PlayerState).to_dict()
-
-	var zones_data: Dictionary = {}
-	for zid in zones:
-		zones_data[zid] = (zones[zid] as Zone).to_dict()
-
-	var cards_data: Dictionary = {}
-	for cid in cards:
-		cards_data[cid] = (cards[cid] as CardInstance).to_dict()
-
-	return {
-		"players":           players_data,
-		"zones":             zones_data,
-		"cards":             cards_data,
-		"token_counter":     token_counter,
-		"turn_number":       turn_number,
-		"turn_player":       turn_player,
-		"seat_order":        seat_order.duplicate(),
-		"phase":             phase,
-		"priority_player":   priority_player,
-		"turn_events":       turn_events.duplicate(true),
-		"damage_watch_index": damage_watch_index,
-		"hero_damage_watch_index": hero_damage_watch_index,
-		"ally_destroy_watch_index": ally_destroy_watch_index,
-		"attach_destroy_watch_index": attach_destroy_watch_index,
-		"destroy_discard_marks": destroy_discard_marks,
-		"draws_locked_this_turn": draws_locked_this_turn,
-		"pending_actions":   _serialize_pending_actions(),
-		"consecutive_passes": consecutive_passes,
-		# Strings: 64-bit integers don't survive JSON's floating-point numbers.
-		"game_seed":         str(game_seed),
-		"rng_state":         str(rng.state),
-		"ai_rng_state":      str(ai_rng.state),
-	}
+	var out := StateCodec.save_fields(self)
+	# Strings: 64-bit integers don't survive JSON's floating-point numbers.
+	out["rng_state"] = str(rng.state)
+	out["ai_rng_state"] = str(ai_rng.state)
+	return out
 
 static func from_dict(d: Dictionary) -> GameState:
 	var gs := GameState.new()
-	for pid in d.get("players", {}):
-		gs.players[pid] = PlayerState.from_dict(d["players"][pid])
-	for zid in d.get("zones", {}):
-		gs.zones[zid] = Zone.from_dict(d["zones"][zid])
-	for cid in d.get("cards", {}):
-		gs.cards[cid] = CardInstance.from_dict(d["cards"][cid])
-	gs.token_counter      = d.get("token_counter", 0)
-	gs.turn_number        = d.get("turn_number", 0)
-	gs.turn_player        = d.get("turn_player", "")
-	for pid in d.get("seat_order", []):
-		gs.seat_order.append(str(pid))
-	gs.phase              = d.get("phase", "setup")
-	gs.priority_player    = d.get("priority_player", "")
-	gs.turn_events        = (d.get("turn_events", []) as Array).duplicate(true)
-	gs.damage_watch_index = d.get("damage_watch_index", 0)
-	gs.hero_damage_watch_index = d.get("hero_damage_watch_index", 0)
-	gs.ally_destroy_watch_index = d.get("ally_destroy_watch_index", 0)
-	gs.attach_destroy_watch_index = d.get("attach_destroy_watch_index", 0)
-	for mark in d.get("destroy_discard_marks", []):
-		gs.destroy_discard_marks.append(str(mark))
-	gs.draws_locked_this_turn = d.get("draws_locked_this_turn", false)
-	gs.consecutive_passes = d.get("consecutive_passes", 0)
-	for a in d.get("pending_actions", []):
-		gs.pending_actions.append(PendingAction.from_dict(a))
-	if d.has("game_seed"):
-		gs.seed_random(int(d["game_seed"]))
-		gs.rng.state = int(d.get("rng_state", str(gs.rng.state)))
-		gs.ai_rng.state = int(d.get("ai_rng_state", str(gs.ai_rng.state)))
+	StateCodec.load_fields(gs, d)
+	gs.seed_random(gs.game_seed)
+	if d.has("rng_state"):
+		gs.rng.state = int(d["rng_state"])
+		gs.ai_rng.state = int(d["ai_rng_state"])
 	return gs
-
-
-func _serialize_pending_actions() -> Array:
-	var result: Array = []
-	for a in pending_actions:
-		result.append((a as PendingAction).to_dict())
-	return result
 
 
 # ── Dramla Lifebender (dark_portal_207) ───────────────────────────────────────

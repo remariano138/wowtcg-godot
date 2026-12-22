@@ -51,17 +51,9 @@ static func create_standard_zones(player_ids: Array[String] = ["p1", "p2"]) -> D
 
 
 func to_dict() -> Dictionary:
-	return {
-		"zone_id":   zone_id,
-		"zone_type": zone_type,
-		"owner":     owner,
-		"card_ids":  card_ids.duplicate(),
-	}
+	return StateCodec.save_fields(self)
 
 static func from_dict(d: Dictionary) -> Zone:
-	var z := Zone.new()
-	z.zone_id   = d["zone_id"]
-	z.zone_type = d["zone_type"]
-	z.owner     = d["owner"]
-	z.card_ids.assign(d.get("card_ids", []))
-	return z
+	var out := Zone.new()
+	StateCodec.load_fields(out, d)
+	return out

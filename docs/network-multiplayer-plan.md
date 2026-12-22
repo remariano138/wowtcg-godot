@@ -254,7 +254,7 @@ Chaque action est une PR testable ; le jeu solo fonctionne à chaque étape.
 | A9-1 ✅ | Coups jouables côté client : les règles s'appliquent telles quelles à l'état masqué et donnent les réponses de l'hôte (comparé coup par coup dans `test_match_view`). Seule exception, la recherche dans sa propre pioche : la vue montre alors les cartes trouvables, à leur vraie place | M2 |
 | A9-2 | L'écran (plateau, mains, fenêtres) et `InputRouter` lisent la vue du joueur | M2/M4 |
 | A9-3 | Solo via `LoopbackTransport` : mêmes messages qu'en réseau | M2/M4 |
-| A10 | Transport ENet + protocole + lobby « héberger / rejoindre par IP » | M3/M4 |
+| A10 | Transport ENet + protocole + lobby « héberger / rejoindre par IP ». **Recherche dans sa pioche** (Premeditation, The Missing Diplomat) : n'envoyer les cartes trouvables qu'une fois le joueur engagé (message « je lance la recherche », sans retour possible) ; aujourd'hui `MatchView._deck_searches` les montre dès que la recherche est jouable, donc lisibles par un client modifié. **Refus** : ne pas renvoyer `last_error` tel quel (A8) | M3/M4 |
 | A11 | Export Windows, images, VPN | M5 |
 
 ## 5. Fichiers concernés

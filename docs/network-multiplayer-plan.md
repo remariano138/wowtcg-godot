@@ -104,9 +104,11 @@ Nouveau module `game_logic/session/` (aucun `Node`, aucun timer) qui possède :
   absorbe la boucle aujourd'hui répartie dans `_drain_passes`,
   `_maybe_turbo_pass` et `_do_ai_turn`, et s'arrête à la prochaine décision
   humaine, à une fin de partie ou à un état bloquant ;
-- `get_pending_decision(state) -> {player, kind, payload}` : source unique de
-  vérité pour savoir qui doit décider et quoi (remplace les listes de `pending_*`
-  dupliquées dans `playtest.gd`) ;
+- `DecisionRequests.current(state, db) -> DecisionRequest` (fait, A5) : source
+  unique de vérité pour savoir qui doit décider, quoi, et parmi quelles options
+  (a remplacé les listes de `pending_*` dupliquées dans `playtest.gd` et dans le
+  moteur). Une `DecisionRequest` peut nommer des cartes cachées : elle ne part
+  que vers `player_id` ;
 - la validation de chaque commande : siège émetteur = décideur attendu,
   légalité (`can_submit`), numéro de séquence, type de commande ;
 - `get_view_for(player_id)` et la liste d'événements filtrée par audience ;
@@ -237,11 +239,11 @@ Chaque action est une PR testable ; le jeu solo fonctionne à chaque étape.
 
 | # | Action | Jalon |
 |---|---|---|
-| A1 | Mise à jour de ce plan | M0 |
-| A2 | Sièges génériques : `seat_order`, `next_player`, `opponents_of` ; remplacement des calculs d'adversaire | M0 |
-| A3 | Priorité à N joueurs (« tous ont passé ») | M0 |
-| A4 | Toutes les décisions deviennent des `MatchCommand` | M2 |
-| A5 | `DecisionRequest` (dont choix du joueur ciblé) | M2 |
+| A1 ✅ | Mise à jour de ce plan | M0 |
+| A2 ✅ | Sièges génériques : `seat_order`, `next_player`, `opponents_of` ; remplacement des calculs d'adversaire | M0 |
+| A3 ✅ | Priorité à N joueurs (« tous ont passé ») | M0 |
+| A4 ✅ | Toutes les décisions deviennent des `MatchCommand` | M2 |
+| A5 ✅ | `DecisionRequest` (le choix du joueur ciblé, sans objet à 2 joueurs, s'ajoutera comme une décision de plus) | M2 |
 | A6 | `MatchSession` headless, RNG à graine, issue #8 | M1/M2 |
 | A7 | Sérialisation complète + round-trip | M1 |
 | A8 | `MatchView` + redacteur | M2 |

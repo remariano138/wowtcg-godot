@@ -103,7 +103,8 @@ func _test_match_commands() -> void:
 		names[m["name"]] = true
 	var missing := []
 	for kind in MatchCommands.DECISIONS:
-		if not names.has(kind):
+		# The enters-play target is answered by a chain link (submit_action).
+		if not names.has(kind) and kind != "choose_enter_play_target":
 			missing.append(kind)
 	eq(missing, [], "cmd: every decision kind is a StackResolver call")
 

@@ -19,6 +19,10 @@ extends RefCounted
 
 # kind → [expected value type, who owes it]. The owner is a GameState field
 # name, or an @-rule resolved by owner_of().
+#
+# ORDER MATTERS when several are open at once: DecisionRequests asks the first
+# one. The enters-play target sits near the end because can_submit refuses it
+# while an earlier row is owed; a discard may wait for it.
 const DECISIONS := {
 	"choose_strike": [TYPE_STRING, &"pending_strike_player"],
 	"choose_ready_on_strike": [TYPE_BOOL, &"pending_strike_ready_player"],
@@ -26,15 +30,15 @@ const DECISIONS := {
 	"choose_prevention": [TYPE_STRING, &"pending_prevention_player"],
 	"choose_ready_on_attack": [TYPE_BOOL, &"pending_ready_player"],
 	"choose_protector": [TYPE_STRING, &"@defender"],
-	"choose_weapon_break_pay": [TYPE_BOOL, &"pending_weapon_break_chooser"],
-	"choose_weapon_break": [TYPE_STRING, &"pending_weapon_break_chooser"],
+	"choose_weapon_break_pay": [TYPE_BOOL, &"pending_weapon_break_payer"],
+	"choose_weapon_break": [TYPE_STRING, &"@weapon_break_pick"],
 	"choose_circle_of_life": [TYPE_STRING, &"pending_circle_player"],
 	"choose_deck_search_to_top": [TYPE_STRING, &"pending_deck_search_player"],
 	"choose_recombobulation": [TYPE_STRING, &"pending_recomb_player"],
 	"choose_whelp_bounce": [TYPE_BOOL, &"pending_whelp_bounce_player"],
 	"choose_vestia_return": [TYPE_STRING, &"pending_vestia_return_player"],
 	"choose_feral_rage": [TYPE_BOOL, &"pending_feral_rage_player"],
-	"choose_reveal_pick": [TYPE_STRING, &"pending_reveal_pick_player"],
+	"choose_reveal_pick": [TYPE_STRING, &"pending_reveal_pick_chooser"],
 	"choose_quest_ready_target": [TYPE_STRING, &"pending_quest_ready_player"],
 	"choose_weapon_ready": [TYPE_STRING, &"pending_weapon_ready_player"],
 	"choose_quest_graveyard_shuffle": [TYPE_ARRAY, &"pending_quest_shuffle_player"],
@@ -44,7 +48,6 @@ const DECISIONS := {
 	"choose_shield_interrupt": [TYPE_STRING, &"pending_shield_interrupt_player"],
 	"choose_plague_destroy": [TYPE_STRING, &"pending_plague_destroy_player"],
 	"choose_quest_facedown": [TYPE_STRING, &"pending_quest_facedown_player"],
-	"choose_discard": [TYPE_STRING, &"pending_discard_player"],
 	"choose_control_discard": [TYPE_STRING, &"pending_control_discard_player"],
 	"decline_control_discard": [TYPE_NIL, &"pending_control_discard_player"],
 	"choose_stay_exhausted": [TYPE_BOOL, &"pending_ready_choice_player"],
@@ -65,6 +68,8 @@ const DECISIONS := {
 	"choose_unique_sacrifice": [TYPE_STRING, &"pending_unique_sacrifice_player"],
 	"choose_form_sacrifice": [TYPE_STRING, &"pending_form_sacrifice_player"],
 	"choose_form_return": [TYPE_BOOL, &"pending_form_return_player"],
+	"choose_enter_play_target": [TYPE_STRING, &"@enter_play"],
+	"choose_discard": [TYPE_STRING, &"@discard"],
 }
 
 
@@ -81,6 +86,13 @@ static func owner_of(state: GameState, kind: String) -> String:
 			return defender.controller if defender else ""
 		"@enter_play":
 			return StackResolver.pending_enter_play_controller(state)
+		"@weapon_break_pick":
+			# The chooser is named as soon as the VICTIM is asked to pay; the
+			# pick itself only opens once that payment is refused.
+			return state.pending_weapon_break_chooser \
+					if state.pending_weapon_break_payer == "" else ""
+		"@discard":
+			return state.pending_discard_player if state.pending_discard_count > 0 else ""
 		var field:
 			return str(state.get(field))
 
@@ -109,6 +121,15 @@ static func apply(state: GameState, cmd: MatchCommand, db = null) -> Array[GameE
 	if validate(state, cmd) != "":
 		return []
 	match cmd.kind:
+		"choose_enter_play_target":
+			# The one answer that goes on the chain (410): it is a PendingAction,
+			# and can_submit owns its legality.
+			var act := PendingAction.make(cmd.kind, cmd.player_id, {
+				"source_card_id": state.pending_enter_play_effect.get("card_id", ""),
+				"target_id": str(cmd.value),
+			})
+			return StackResolver.submit_action(state, act, db) \
+					if StackResolver.can_submit(state, act, db) else ([] as Array[GameEvent])
 		"choose_strike":
 			return StackResolver.choose_strike(state, str(cmd.value), db)
 		"choose_ready_on_strike":

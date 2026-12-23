@@ -1,0 +1,126 @@
+{
+  "deck_id": "taiger",
+  "display_name": "tAIger",
+  "hero_card_def_id": "dark_portal_7",
+  "card_entries": [
+    {
+      "card_def_id": "azeroth_342",
+      "count": 1,
+      "_card_name": "The Missing Diplomat"
+    },
+    {
+      "card_def_id": "azeroth_361",
+      "count": 4,
+      "_card_name": "Zapped Giants"
+    },
+    {
+      "card_def_id": "dark_portal_316",
+      "count": 4,
+      "_card_name": "Finkle Einhorn, At Your Service!"
+    },
+    {
+      "card_def_id": "azeroth_360",
+      "count": 4,
+      "_card_name": "Your Fortune Awaits You"
+    },
+    {
+      "card_def_id": "azeroth_350",
+      "count": 4,
+      "_card_name": "Chasing A-Me 01"
+    },
+    {
+      "card_def_id": "dark_portal_289",
+      "count": 2,
+      "_card_name": "Crown of the Earth"
+    },
+    {
+      "card_def_id": "dark_portal_260",
+      "count": 1,
+      "_card_name": "Pads of the Dread Wolf"
+    },
+    {
+      "card_def_id": "azeroth_284",
+      "count": 1,
+      "_card_name": "Devilsaur Leggings"
+    },
+    {
+      "card_def_id": "azeroth_29",
+      "count": 2,
+      "_card_name": "Predatory Strikes"
+    },
+    {
+      "card_def_id": "azeroth_216",
+      "count": 1,
+      "_card_name": "Seva Shadowdancer"
+    },
+    {
+      "card_def_id": "azeroth_215",
+      "count": 1,
+      "_card_name": "Sentry Gwynn"
+    },
+    {
+      "card_def_id": "dark_portal_24",
+      "count": 2,
+      "_card_name": "Nature of the Beast"
+    },
+    {
+      "card_def_id": "azeroth_179",
+      "count": 1,
+      "_card_name": "Braxiss the Sleeper"
+    },
+    {
+      "card_def_id": "azeroth_222",
+      "count": 4,
+      "_card_name": "Warden Tonarin"
+    },
+    {
+      "card_def_id": "dark_portal_170",
+      "count": 4,
+      "_card_name": "Jeleane Nightbreeze"
+    },
+    {
+      "card_def_id": "outland_142",
+      "count": 4,
+      "_card_name": "Savina Greysky"
+    },
+    {
+      "card_def_id": "dark_portal_19",
+      "count": 4,
+      "_card_name": "Cat Form"
+    },
+    {
+      "card_def_id": "azeroth_197",
+      "count": 4,
+      "_card_name": "Latro Abiectus"
+    },
+    {
+      "card_def_id": "azeroth_217",
+      "count": 3,
+      "_card_name": "Sha'lin Nightwind"
+    },
+    {
+      "card_def_id": "dark_portal_196",
+      "count": 4,
+      "_card_name": "Warden Ravella"
+    },
+    {
+      "card_def_id": "azeroth_209",
+      "count": 2,
+      "_card_name": "Moira Darkheart"
+    },
+    {
+      "card_def_id": "outland_133",
+      "count": 2,
+      "_card_name": "Neeka"
+    },
+    {
+      "card_def_id": "azeroth_210",
+      "count": 1,
+      "_card_name": "Nerra Lifeboon"
+    }
+  ],
+  "recommended_ai_id": "ai_generic",
+  "source": "ideas",
+  "metadata": {},
+  "_hero_name": "Telrander"
+}

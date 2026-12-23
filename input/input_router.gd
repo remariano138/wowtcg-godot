@@ -552,7 +552,7 @@ func _begin_play_flow(instance_id: String, action_type: String) -> bool:
 		x_select_requested.emit(instance_id, _max_affordable_x(instance_id))
 		return true
 	if uses_gy:
-		start_ability_graveyard_selection(instance_id)
+		await start_ability_graveyard_selection(instance_id)
 		return true
 	# Eviscerate: the additional cost (exile up to five Combo cards from our own
 	# graveyard) is picked in the graveyard browser BEFORE the board target, so
@@ -758,6 +758,17 @@ func _end_hand_play_mode() -> void:
 
 # ── Graveyard selection (quest rewards that target graveyard cards) ───────────
 
+# A card that looks in its owner's DECK: say so first, and the host shows what is
+# there. No way back after that — the card must be played. True for the others,
+# and once the search is under way.
+func _search_deck(card_id: String, req: Dictionary) -> bool:
+	if req.get("source", "") != "deck":
+		return true
+	var events := await _send("search_deck", local_player, card_id)
+	EventBus.emit_events(events)
+	return not events.is_empty()
+
+
 # Open the browser for a quest whose reward needs graveyard targets.
 func start_graveyard_selection(quest_id: String) -> void:
 	if not state or state.priority_player != local_player:
@@ -765,7 +776,7 @@ func start_graveyard_selection(quest_id: String) -> void:
 	var card := state.get_card(quest_id)
 	var def := db.get_def(card.card_def_id) as CardDef if card and db else null
 	var req := StackResolver.get_graveyard_search_requirement(def)
-	if req.is_empty():
+	if req.is_empty() or not await _search_deck(quest_id, req):
 		return
 	var candidates := StackResolver.get_graveyard_search_candidates(
 			state, local_player, req, db)
@@ -864,7 +875,7 @@ func start_ability_graveyard_selection(card_id: String, x_value: int = 0) -> voi
 		return
 	var def := db.get_def(card.card_def_id) as CardDef
 	var req := StackResolver.get_graveyard_search_requirement(def) if def else {}
-	if req.is_empty():
+	if req.is_empty() or not await _search_deck(card_id, req):
 		return
 	var candidates := StackResolver.get_graveyard_search_candidates(
 			state, local_player, req, db)
@@ -4876,7 +4887,7 @@ func confirm_x_value(x_value: int) -> void:
 		# amount — the graveyard browser opens with that ceiling instead of the
 		# board targeting flow.
 		if _ability_uses_graveyard_browser(_targeting_source):
-			start_ability_graveyard_selection(_targeting_source, x_value)
+			await start_ability_graveyard_selection(_targeting_source, x_value)
 			return
 		# Blood Fury: X is the number of counters the card enters play with, and
 		# nothing is targeted — there is no targeting flow to re-enter, so the

@@ -32,6 +32,7 @@ func _ready() -> void:
 			return
 	_test_packing()
 	_test_garbled_moves()
+	await _test_crossed_answers()
 	for g in range(first * 2, first * 2 + 2):
 		_test_odd_moves(g)
 	await _test_door()
@@ -127,6 +128,57 @@ func _test_packing() -> void:
 	var cards := GameVersion.mine().duplicate()
 	cards["cards"] = "another list"
 	eq(GameVersion.difference(cards), GameVersion.OTHER_CARDS, "version: other cards")
+
+
+# Two seats each owe an answer, and both answer before hearing from the other.
+func _test_crossed_answers() -> void:
+	for late in ["p1", "p2"]:
+		var s := _session(2)
+		var wire := LoopbackTransport.new()
+		var host := MatchHost.open(s, wire)
+		var screens := {"p1": MatchClient.open_local(host, ["p1"]), "p2": MatchClient.open_local(host, ["p2"])}
+		host.start("p1")
+		s.apply(MatchCommand.make("mulligan", "p1", false))
+		s.apply(MatchCommand.make("mulligan", "p2", false))
+		var st := s.state
+		st.pending_gy_return_player = "p2"
+		st.pending_gy_return_card_id = st.zones["p2_deck"].card_ids[0]
+		st.pending_discard_player = "p1"
+		st.pending_discard_count = 1
+		host._update_all()
+		for c: MatchClient in screens.values():
+			while not c._inbox.is_empty():
+				await c.next()
+		wire.delay = 3
+		var answers := {
+			"p1": MatchCommand.make("choose_discard", "p1", screens["p1"].state.zones["p1_hand"].card_ids[0]),
+			"p2": MatchCommand.make("choose_gy_return", "p2", false)}
+		var got := {}
+		var answer := func(pid: String) -> void: got[pid] = await screens[pid].apply(answers[pid])
+		var first := "p2" if late == "p1" else "p1"
+		var waited := []
+		var wait := func() -> void: waited.append(await screens["p1"].next())
+		wait.call()   # p1's screen shows p2 thinking, meanwhile p1 answers too
+		answer.call(first)
+		answer.call(late)
+		for i in 20:
+			host.poll()
+			for c: MatchClient in screens.values():
+				c.poll()
+		eq([s.last_error, st.pending_gy_return_player, st.pending_discard_count], ["", "", 0], "crossed: both answers count")
+		eq(waited, [[]], "crossed: the wait gives way to the answer")
+		for pid: String in screens:
+			var c: MatchClient = screens[pid]
+			ok(got.has(pid) and not got[pid].is_empty() and c.last_error == "", "crossed: %s is answered (%s late)" % [pid, late])
+			if c._inbox.size() > 0:
+				await c.next()
+			eq([c._look["moves"], c.state.pending_discard_count, c.busy], [s.command_log.size(), 0, false],
+					"crossed: %s's screen is up to date" % pid)
+		# A second answer to a question already closed is still refused.
+		var again := MatchCommand.make("choose_gy_return", "p2", false)
+		again.seq = 0
+		s.apply(again)
+		ok(s.last_error != "", "crossed: once is enough")
 
 
 # Moves with anything in place of what belongs there: all refused, none played,

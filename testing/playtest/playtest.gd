@@ -2495,6 +2495,7 @@ func _open_board() -> void:
 	_renderer.set_perspective("__handoff__" if _hotseat else ("" if all_ai and not _is_online() else _local_player))
 
 	_state = _client.state
+	_client.refused.connect(func() -> void: _schedule_next_turn.call_deferred())
 	_router.session = _client
 	# Resource stacking reads pose/name straight from the state (pure rendering).
 	_renderer.set_state_context(_state, _db)
@@ -3397,7 +3398,7 @@ func _inline_choice_decider() -> String:
 func _update_opponent_pass_btn(opp: String) -> void:
 	if not _opp_pass_btn:
 		return
-	if _in_mulligan_ui():
+	if _in_mulligan_ui() or _others_mulligan():
 		_opp_pass_btn.disabled = true
 		_opp_pass_btn.text     = MULLIGAN_BTN_TEXT
 		_opp_pass_btn.modulate = MULLIGAN_BTN_COLOR
@@ -3430,6 +3431,19 @@ const MULLIGAN_BTN_COLOR := Palette.BUTTON_IDLE
 
 func _in_mulligan_ui() -> bool:
 	return _mulligan_panel != null and _mulligan_panel.visible
+
+
+# Somebody out of reach is still deciding on their opening hand.
+func _others_mulligan() -> bool:
+	return _client != null and _client.phase == "mulligan" and _client.is_elsewhere(_client.waiting_for())
+
+
+# Who the pass button says we wait for. Online that is a person, unless their
+# seat was left to an AI.
+func _waited_name(pid: String) -> String:
+	if _type_of(pid) != REMOTE:
+		return _player_name(pid)
+	return "%s (AI)" % _player_name(pid) if _client.is_ai(pid) else "your opponent"
 
 
 ## True while a combat proposal sits on the chain — passing it through starts
@@ -3497,6 +3511,9 @@ const OWED_TEXT := {
 func _pass_state() -> Dictionary:
 	if _in_mulligan_ui():
 		return _pass_info("", MULLIGAN_BTN_TEXT, MULLIGAN_BTN_COLOR)
+	if _others_mulligan():
+		return _pass_info("", "Waiting for %s to keep or redraw" % _waited_name(_client.waiting_for()),
+				Palette.PASS_INERT)
 	if _in_protect_mode:
 		# The Combat window has the buttons; Space is its "Don't protect".
 		var info := _pass_info("skip_protect", "Choose", Palette.ATTENTION, "Space")
@@ -3506,13 +3523,13 @@ func _pass_state() -> Dictionary:
 	if decider == _local_player:
 		return _owed_state(DecisionRequests.open_kind(_state))
 	if decider != "":
-		return _pass_info("", "Waiting for %s to choose" % _player_name(decider),
+		return _pass_info("", "Waiting for %s to choose" % _waited_name(decider),
 				Palette.PASS_INERT)
 	if _state.priority_player != _local_player:
 		# Say WHY nothing can be done: priority is with the other player. Together
 		# with their button lighting up (yellow "Skip window" during an ambush
 		# stop) this is the whole "they may respond" indication.
-		var info := _pass_info("nudge", "Waiting for %s" % _player_name(_state.priority_player),
+		var info := _pass_info("nudge", "Waiting for %s" % _waited_name(_state.priority_player),
 				Palette.PASS_INERT, "Space")
 		info.clickable = false
 		return info
@@ -3937,6 +3954,8 @@ func _log_event(event: GameEvent) -> void:
 			var wants: bool  = event.payload.get("mulligan", false)
 			var msg := "%s %s" % [p, ("mulligans" if wants else "keeps hand")]
 			_log_entry("[color=#888]%s[/color]" % msg)
+		"deck_search_started":
+			_log_entry("[color=#888]%s searches their deck[/color]" % _bb_player(event.payload.get("player", "")))
 		"card_moved":
 			if _log_in_mulligan:
 				return
@@ -4790,6 +4809,8 @@ func _next_mulligan() -> void:
 	while _client.phase == "mulligan" and not _client.stalled and not _client.lost:
 		var pid := _client.waiting_for()
 		if _client.is_elsewhere(pid):
+			_pass_btn.visible = true
+			_refresh_ui()
 			_emit_mulligan_events(await _client.next())
 			continue
 		_mulligan_current = pid

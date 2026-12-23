@@ -215,6 +215,12 @@ func _test_answers() -> void:
 	eq(s.last_error, "", "answers: a masked id is understood")
 
 
+# Stands for a host that has just said yes.
+class Searching:
+	func apply(_cmd: MatchCommand) -> Array[GameEvent]:
+		return [GameEvent.deck_search_started("p1", "")]
+
+
 # Premeditation: its Combo cards are picked from the deck while announcing it.
 func _test_deck_search() -> void:
 	var s := _started()
@@ -244,6 +250,23 @@ func _test_deck_search() -> void:
 				st.get_card("p1_hero").card_def_id = def.card_def_id
 				if StackResolver.can_play_ability_no_target_check(st, "search", "p1", _db):
 					break
+	eq(found.call("p1").size(), 0, "deck search: nor while it only could be")
+	var start := {"kind": "search_deck", "value": mine._names["search"]}
+	s.apply(s.views["p2"].to_command(start, st))
+	ok(s.last_error != "", "deck search: not somebody else's")
+	s.apply(mine.to_command({"kind": "search_deck", "value": mine._names["res0"]}, st))
+	ok(s.last_error != "", "deck search: not with any card")
+	_events_of(s, "p2")
+	var router := InputRouter.new()
+	s.apply(mine.to_command(start, st))
+	eq(s.last_error, "", "deck search: started")
+	eq(_events_of(s, "p2").map(func(e: GameEvent) -> Dictionary: return e.payload), [{"player": "p1", "card": ""}],
+			"deck search: the other seat hears of it, not for which card")
+	for other: MatchCommand in [MatchCommand.make("pass_priority", "p1"), MatchCommand.make("search_deck", "p1", "search"),
+			MatchCommand.make("submit_action", "p1", {"action_type": "place_resource", "params":
+				{"card_id": st.zones["p1_hand"].card_ids[0], "face_up": false}})]:
+		s.apply(other)
+		ok(s.last_error == "the deck search must be finished first", "deck search: no way back (%s)" % other.kind)
 	var seen: Array = found.call("p1")
 	eq(seen.size(), 3, "deck search: the cards it can find")
 	var deck: Array = mine.look(s)["state"].zones["p1_deck"].card_ids
@@ -254,8 +277,8 @@ func _test_deck_search() -> void:
 	var hidden := _swapped_look(s, "p2")
 	eq(hidden[0], hidden[1], "deck search: nor can tell that there are any")
 	# The browser the click opens, on the view, and the answer it gives.
-	var router := InputRouter.new()
 	router.setup(mine.look(s)["state"], _db, "p1")
+	router.session = Searching.new()
 	var offered: Array = []
 	router.graveyard_select_requested.connect(
 			func(_id: String, ids: Array, _min: int, _max: int) -> void: offered.append_array(ids))
@@ -267,6 +290,9 @@ func _test_deck_search() -> void:
 	eq(s.last_error, "", "deck search: announced from the view")
 	for e: GameEvent in _events_of(s, "p2"):
 		ok(combo not in JSON.stringify(e.to_dict()), "deck search: the picks stay secret until revealed")
+	eq(found.call("p1").size(), 0, "deck search: the deck is closed again")
+	s.apply(MatchCommand.make("retract", "p1"))
+	ok(s.last_error != "", "deck search: nor taken back")
 	s.apply(MatchCommand.make("pass_priority", "p1"))
 	s.apply(MatchCommand.make("pass_priority", "p2"))
 	eq(_events_of(s, "p2").filter(func(e: GameEvent) -> bool:

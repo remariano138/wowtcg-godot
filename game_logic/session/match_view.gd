@@ -20,7 +20,9 @@ extends RefCounted
 # the ordinary rules questions (StackResolver.can_submit, the target lists…) and
 # gets the host's answers: what a seat may do depends on what it may see. The
 # one exception is a search of one's own deck, whose cards are picked as the
-# search is announced: _deck_searches() shows them while it can be played.
+# search is announced: they are shown once the seat has started it
+# (MatchSession.searching), never before. A search that MUST find something would
+# therefore look unplayable; every one so far says "up to".
 # test_match_view compares every answer. The host checks each command anyway.
 #
 # CARD IDS. An instance id names its place in the opening shuffle ("p2_deck_17")
@@ -48,6 +50,8 @@ var viewer := "":
 # The seats behind these eyes: just the viewer's, unless one screen serves
 # several (hotseat).
 var seats: Array = [""]
+# MatchSession.searching: who is looking through their deck, and for which card.
+var searching: Dictionary = {}
 # Events not collected yet, oldest first.
 var outbox: Array[GameEvent] = []
 
@@ -77,6 +81,7 @@ static func from_dict(d: Dictionary) -> MatchView:
 # seat is the one asked; `moves` is the seq its next command must carry.
 func look(session: MatchSession) -> Dictionary:
 	var state := session.state
+	searching = session.searching
 	_rename(state, session.db)
 	var r := session.request()
 	return {
@@ -215,24 +220,17 @@ func _shown(state: GameState, db) -> Dictionary:
 	return out
 
 
-# What this seat's own deck holds for the searches it could announce right now
-# (Premeditation, The Missing Diplomat). They keep their places: searching is
-# looking through the whole deck (rule 413.1), and the browser shows them.
+# What this seat's own deck holds for the search it has started (Premeditation,
+# The Missing Diplomat). They keep their places: searching is looking through the
+# whole deck (rule 413.1), and the browser shows them.
 func _deck_searches(state: GameState, db) -> Dictionary:
 	var out := {}
-	var seat := state.priority_player
-	if seat not in seats or DecisionRequests.is_blocked(state):
-		return out
-	for zone in [seat + "_hand", seat + "_resource_row"]:
-		for card in state.cards_in_zone(zone):
-			var req := StackResolver.get_graveyard_search_requirement(db.get_def(card.card_def_id))
-			if req.get("source", "") != "deck":
-				continue
-			var id := card.instance_id
-			if StackResolver.can_play_ability_no_target_check(state, id, seat, db) \
-					or StackResolver.can_use_quest_no_target_check(state, id, seat, db):
-				for found in StackResolver.get_graveyard_search_candidates(state, seat, req, db):
-					out[found] = true
+	for seat: String in searching:
+		if seat in seats:
+			var req := StackResolver.get_graveyard_search_requirement(
+					db.get_def(state.get_card(searching[seat]).card_def_id))
+			for found in StackResolver.get_graveyard_search_candidates(state, seat, req, db):
+				out[found] = true
 	return out
 
 

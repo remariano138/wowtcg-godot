@@ -16,6 +16,9 @@ extends RefCounted
 # is about to show, never ahead of them. Several seats share a screen in hotseat,
 # and when two AIs play for an audience.
 
+# A move was refused: nothing changed, and nobody is waiting for the others any
+# more.
+signal refused()
 # The connection to the host is gone. (Never for a host in this program.)
 signal lost_host()
 signal _arrived()
@@ -42,6 +45,7 @@ var _inbox: Array[Dictionary] = []   # updates not taken yet, oldest first
 var _sent := 0       # moves sent…
 var _answered := 0   # …and answered
 var _refused := false
+var _give_up := false   # next() has to return empty-handed
 # Cards that went where this screen can't follow them, as last seen: events are
 # drawn after the state has moved on, and still speak of them. In state.cards,
 # in no zone.
@@ -70,12 +74,17 @@ func poll() -> void:
 	transport.poll()
 
 
-# [] when the move is refused, or when one is already under way.
+# [] when the move is refused, or when one is already under way. An answer may
+# cross somebody else's move: what they did then comes first in the events.
 func apply(cmd: MatchCommand) -> Array[GameEvent]:
-	last_error = "lost" if lost else ("busy" if busy or not _inbox.is_empty() else "")
+	var behind := not _inbox.is_empty() and not MatchCommands.DECISIONS.has(cmd.kind)
+	last_error = "lost" if lost else ("busy" if busy or behind else "")
 	if last_error != "":
 		return []
 	busy = true
+	if expecting:   # this move takes over from the next() under way
+		_give_up = true
+		_arrived.emit()
 	_sent += 1
 	transport.send(MatchTransport.HOST, {"type": "command", "n": _sent, "command": {
 			"kind": cmd.kind, "player_id": cmd.player_id, "value": cmd.value, "seq": _look["moves"]}})
@@ -84,8 +93,12 @@ func apply(cmd: MatchCommand) -> Array[GameEvent]:
 	busy = false
 	if _refused:
 		last_error = "refused"
+		refused.emit()
 		return []
-	return _take()
+	var events := _take()
+	while not _inbox.is_empty():
+		events.append_array(_take())
+	return events
 
 
 # The next thing done by somebody else: the host starting the match, an AI, a
@@ -99,7 +112,8 @@ func next() -> Array[GameEvent]:
 	if _inbox.is_empty():
 		transport.send(MatchTransport.HOST, {"type": "ready"})
 	expecting = true
-	while _inbox.is_empty() and not lost:
+	_give_up = false
+	while _inbox.is_empty() and not lost and not _give_up:
 		await _arrived
 	expecting = false
 	return _take()

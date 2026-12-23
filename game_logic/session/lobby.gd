@@ -11,8 +11,13 @@ extends RefCounted
 # The host sits at p1, their guest at p2. The host decides: the guest's deck is
 # checked again here, against the host's own card list.
 #
+# A player may leave their seat to an AI (`ai`, a profile id; "" for a human).
+# It runs at the host's, like every AI. Whoever is ready agreed to play against
+# what they saw, so a change of `ai` takes back "ready" on both sides.
+#
 # MESSAGES, before those of MatchHost take over on the same connection
-#   guest → host   {"type": "seat", "hero", "cards": {card_def_id: count}, "ready"}
+#   guest → host   {"type": "seat", "hero", "cards": {card_def_id: count}, "ai",
+#                      "ready", "facing"}   `facing`: the "ai" they see at p1
 #   host → guest   {"type": "lobby", "players", "problem"}   `players` as below;
 #                      `problem` is what is wrong with the guest's deck
 
@@ -29,18 +34,20 @@ const MAX_CARDS := 300   # far beyond any deck; a limit for what a stranger send
 
 var transport: EnetTransport
 var me := HOST_SEAT
+# seat → {"here", "hero", "ai", "ready"}
 var players := {HOST_SEAT: _empty_seat(), GUEST_SEAT: _empty_seat()}
 var problem := ""   # why our deck was turned down
 var is_over := false   # started, or closed
 
 var _db: CardDatabase
 var _decks: Dictionary = {}   # seat → DeckDefinition; on the guest's side, ours only
+var _ai := ""                 # who plays our seat
 var _guest := 0               # the peer at GUEST_SEAT
 var _client: MatchClient      # the guest's; ready to hear the match start
 
 
 static func _empty_seat() -> Dictionary:
-	return {"here": false, "hero": "", "ready": false}
+	return {"here": false, "hero": "", "ai": "", "ready": false}
 
 
 # Null when this computer is already hosting (the port is taken).
@@ -85,17 +92,28 @@ func leave() -> void:
 # Changing deck takes back "ready".
 func set_deck(deck: DeckDefinition) -> void:
 	_decks[me] = deck
-	_sit(me, deck, false)
+	_sit(me, deck, _ai, false)
+
+
+# So does changing who plays: an AI profile id, "" for yourself.
+func set_ai(ai_id: String) -> void:
+	_ai = ai_id
+	if _decks.has(me):
+		_sit(me, _decks[me], _ai, false)
+
+
+func has_ai() -> bool:
+	return players.values().any(func(p: Dictionary) -> bool: return p["ai"] != "")
 
 
 func set_ready(ready: bool) -> void:
 	if _decks.has(me):
-		_sit(me, _decks[me], ready)
+		_sit(me, _decks[me], _ai, ready)
 
 
 # ── Both sides ────────────────────────────────────────────────────────────────
 
-func _sit(seat: String, deck: DeckDefinition, ready: bool) -> void:
+func _sit(seat: String, deck: DeckDefinition, ai: String, ready: bool) -> void:
 	if is_over:
 		return
 	if me == GUEST_SEAT:
@@ -103,11 +121,16 @@ func _sit(seat: String, deck: DeckDefinition, ready: bool) -> void:
 		for entry in deck.card_entries:
 			cards[entry.card_def_id] = int(cards.get(entry.card_def_id, 0)) + entry.count
 		transport.send(MatchTransport.HOST, {"type": "seat",
-				"hero": deck.hero_card_def_id, "cards": cards, "ready": ready})
+				"hero": deck.hero_card_def_id, "cards": cards, "ai": ai,
+				"ready": ready, "facing": players[HOST_SEAT]["ai"]})
 		return
 	var errors := DeckManager.authorize_deck_def(deck, _db)
 	_decks[seat] = deck
 	players[seat]["hero"] = deck.hero_card_def_id if errors.is_empty() else ""
+	if players[seat]["ai"] != ai:
+		players[seat]["ai"] = ai
+		for player: Dictionary in players.values():
+			player["ready"] = false
 	players[seat]["ready"] = ready and errors.is_empty()
 	var text := "\n".join(errors)
 	if seat == HOST_SEAT:
@@ -123,7 +146,7 @@ func _on_joined(peer: int) -> void:
 		players[HOST_SEAT]["here"] = true
 		players[GUEST_SEAT]["here"] = true
 		if _decks.has(me):
-			_sit(me, _decks[me], false)
+			_sit(me, _decks[me], _ai, false)
 	else:
 		_guest = peer
 		players[GUEST_SEAT]["here"] = true
@@ -151,8 +174,10 @@ func _on_received(_peer: int, message: Dictionary) -> void:
 	match [me, message.get("type")]:
 		[HOST_SEAT, "seat"]:
 			var deck := _read_deck(message)
-			if deck:
-				_sit(GUEST_SEAT, deck, is_same(message.get("ready"), true))
+			var ai: Variant = message.get("ai")
+			if deck and ai is String and (ai == "" or ai in DeckManager.list_ai_profile_ids()):
+				_sit(GUEST_SEAT, deck, ai, is_same(message.get("ready"), true)
+						and is_same(message.get("facing"), players[HOST_SEAT]["ai"]))
 		[GUEST_SEAT, "lobby"]:
 			players = message["players"]
 			problem = message["problem"]
@@ -187,10 +212,10 @@ func _read_deck(message: Dictionary) -> DeckDefinition:
 
 func _start() -> void:
 	is_over = true
-	var session := MatchSession.create(_db, [
-		{"id": HOST_SEAT, "deck": DeckManager.get_runtime_deck_from_def(_decks[HOST_SEAT])},
-		{"id": GUEST_SEAT, "deck": DeckManager.get_runtime_deck_from_def(_decks[GUEST_SEAT])},
-	])
+	var session := MatchSession.create(_db, players.keys().map(func(seat: String) -> Dictionary:
+		var ai: String = players[seat]["ai"]
+		return {"id": seat, "deck": DeckManager.get_runtime_deck_from_def(_decks[seat]),
+				"ai": DeckManager.load_ai_profile(ai).make_ai() if ai != "" else null}))
 	var match_host := MatchHost.open(session, transport)
 	var client := MatchClient.open_local(match_host, [HOST_SEAT])
 	match_host.seat(_guest, [GUEST_SEAT])

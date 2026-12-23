@@ -1,7 +1,7 @@
 class_name OnlineScreen
 extends CanvasLayer
 
-# "Play online": pick a deck, host a game or join one by its address, say when
+# "Play online": pick a deck and who plays it (you or an AI), host a game or join one by its address, say when
 # you are ready. It draws a Lobby and nothing else; `started` hands over the
 # match once both players are in it.
 
@@ -15,6 +15,7 @@ const TEXT := {
 	GameVersion.OTHER_GAME: "You don't have the same version of the game.",
 	GameVersion.OTHER_CARDS: "You don't have the same card list.",
 }
+const RECOMMENDED := "recommended"   # the AI the deck asks for
 const NOTE := Color(0.7, 0.7, 0.75)
 
 # The last address and deck.
@@ -29,7 +30,10 @@ var _db: CardDatabase
 var _deck_ids: Array[String] = []
 var _address := ""            # the one we are joining
 
+var _player_types: Array[String] = ["", RECOMMENDED]   # then every AI profile
+
 var _deck_opt: OptionButton
+var _player_opt: OptionButton
 var _choices: Control         # host or join
 var _address_edit: LineEdit
 var _table: Control           # the two seats, once there is a lobby
@@ -37,6 +41,7 @@ var _addresses: VBoxContainer
 var _seats: Dictionary = {}   # "p1" / "p2" → {"art", "name", "state"}
 var _ready_btn: Button
 var _status: Label
+var _confirm: ConfirmationDialog   # "start with an AI?", while it is asked
 
 
 static func open(parent: Node, db: CardDatabase) -> OnlineScreen:
@@ -82,7 +87,24 @@ func join_game() -> void:
 
 
 func toggle_ready() -> void:
-	lobby.set_ready(not lobby.players[lobby.me]["ready"])
+	if lobby.players[lobby.me]["ready"]:
+		lobby.set_ready(false)
+	elif lobby.has_ai():
+		_confirm_ai()
+	else:
+		lobby.set_ready(true)
+
+
+func _confirm_ai() -> void:
+	_confirm = ConfirmationDialog.new()
+	_confirm.title = "AI player"
+	_confirm.dialog_text = "The game is about to start with at least one AI player.\nProceed?"
+	_confirm.ok_button_text = "Proceed"
+	_confirm.confirmed.connect(func() -> void: lobby.set_ready(true))
+	add_child(_confirm)
+	_confirm.popup_centered()
+	# Only now: opening it changes its visibility too.
+	_confirm.visibility_changed.connect(_confirm.queue_free, CONNECT_DEFERRED)
 
 
 func leave() -> void:
@@ -111,8 +133,12 @@ func _enter(new_lobby: Lobby, failure: String) -> void:
 
 
 func _choose_deck() -> void:
-	if lobby and _deck_opt.selected >= 0:
-		lobby.set_deck(DeckManager.load_deck(_deck_ids[_deck_opt.selected]))
+	if lobby == null or _deck_opt.selected < 0:
+		return
+	var deck := DeckManager.load_deck(_deck_ids[_deck_opt.selected])
+	var ai := _player_types[_player_opt.selected]
+	lobby.set_ai(DeckManager.recommended_ai(deck) if ai == RECOMMENDED else ai)
+	lobby.set_deck(deck)
 
 
 func _on_closed(reason: String) -> void:
@@ -130,6 +156,8 @@ func _say(text: String, color: Color = NOTE) -> void:
 # ── What it shows ─────────────────────────────────────────────────────────────
 
 func _show_lobby() -> void:
+	if is_instance_valid(_confirm):
+		_confirm.hide()   # something changed: what it asked may not hold any more
 	_choices.visible = lobby == null
 	_table.visible = lobby != null
 	if lobby == null:
@@ -159,6 +187,7 @@ func _show_seat(seat: String) -> void:
 	widgets["art"].texture = CardArt.tall(hero)
 	widgets["name"].text = hero.card_name if hero else ("…" if player["here"] else "")
 	var who := "You" if seat == lobby.me else "Other player"
+	widgets["ai"].text = "⚠ AI controlled (%s)" % DeckManager.ai_label(player["ai"]) if player["ai"] != "" else ""
 	var state := "not here yet"
 	if player["ready"]:
 		state = "ready"
@@ -234,6 +263,17 @@ func _build() -> void:
 		_deck_ids.append(deck.deck_id)
 		_deck_opt.add_item(deck.display_name)
 	_deck_opt.item_selected.connect(func(_i: int) -> void: _choose_deck())
+	var player_row := _row(inner)
+	_label(player_row, "Played by:")
+	_player_opt = OptionButton.new()
+	_player_opt.custom_minimum_size = Vector2(300, 0)
+	player_row.add_child(_player_opt)
+	_player_opt.add_item("You")
+	_player_opt.add_item("Recommended AI")
+	for id in DeckManager.list_ai_profile_ids():
+		_player_types.append(id)
+		_player_opt.add_item(DeckManager.ai_label(id))
+	_player_opt.item_selected.connect(func(_i: int) -> void: _choose_deck())
 
 	_choices = VBoxContainer.new()
 	_choices.add_theme_constant_override("separation", 14)
@@ -277,7 +317,9 @@ func _build_seat(parent: Node) -> Dictionary:
 	art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	art.custom_minimum_size = Vector2(240, 200)
 	box.add_child(art)
-	return {"art": art, "name": _label(box, "", 16), "state": _label(box, "")}
+	var seat := {"art": art, "name": _label(box, "", 16), "ai": _label(box, ""), "state": _label(box, "")}
+	seat["ai"].add_theme_color_override("font_color", Palette.ATTENTION)
+	return seat
 
 
 func _row(parent: Node) -> HBoxContainer:

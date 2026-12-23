@@ -5,18 +5,27 @@ extends Node
 #
 #   --                  the lobby, then two programs; the host leaves at the end
 #   -- --guest_leaves   the same, but the guest leaves
+#   -- --ai=guest       the guest's seat is an AI's, the host passes for two turns
+#   -- --ai=both        an AI on each side, to the end of the game
 #   -- --shots=DIR      and pictures of every step (not with --headless)
 #   -- --guest=PORT     the second program (started by this one)
 
 const HERE := "127.0.0.1"   # never open to the network, so no firewall question
+
+const STALL_MSEC := 15000   # without a single move
+const THINKING_MSEC := 700  # before the human plays
 
 var _pass := 0
 var _fail := 0
 var _db: CardDatabase
 var _lobbies: Array = []
 var _shots := ""
+var _ai := ""   # whose seat is an AI's: "guest", "both" or nobody's
 var _who := "host"
 var _pt: Node
+var _brain := GenericAI.new()
+var _instants := 0   # played in combat by the human
+var _rounds := 3     # turns to play with a human in it
 
 
 func _ready() -> void:
@@ -28,9 +37,13 @@ func _ready() -> void:
 			_who = "guest"
 		elif arg.begins_with("--shots="):
 			_shots = arg.get_slice("=", 1)
+		elif arg.begins_with("--ai="):
+			_ai = arg.get_slice("=", 1)
+		elif arg.begins_with("--turns="):
+			_rounds = int(arg.get_slice("=", 1))
 		elif arg == "--guest_leaves":
 			guest_leaves = true
-	GameTiming.animation_speed = 0.0
+	# Animations stay on: some mistakes only show while cards are moving.
 	OnlineScreen.listen_on = HERE
 	OnlineScreen.settings = "user://online_test_%d.cfg" % OS.get_process_id()
 	if _who == "guest":
@@ -104,16 +117,32 @@ func _test_lobby() -> void:
 	guest.set_deck(short)
 	guest.set_ready(true)
 	ok(await _until(func() -> bool: return "minimum" in guest.problem), "lobby: a deck too small is turned down")
-	eq([host.players["p2"], host.problem], [{"here": true, "hero": "", "ready": false}, ""], "lobby: and never ready")
+	eq([host.players["p2"], host.problem], [{"here": true, "hero": "", "ai": "", "ready": false}, ""], "lobby: and never ready")
 	for junk: Dictionary in [{}, {"hero": 3, "cards": {}}, {"hero": "x", "cards": []}, {"hero": "x", "cards": {4: 1}},
 			{"hero": "x", "cards": {"a": -1}}, {"hero": "x", "cards": {"a": "2"}}, {"hero": "x", "cards": {"a": 1 << 40}},
-			{"hero": "nobody", "cards": {"nothing": 60}, "ready": [1]}]:
-		guest.transport.send(MatchTransport.HOST, junk.merged({"type": "seat", "ready": true}))
+			{"hero": "nobody", "cards": {"nothing": 60}, "ready": [1]}, {"hero": "x", "cards": {}, "ai": "../ai_generic"},
+			{"hero": "x", "cards": {}, "ai": 3}]:
+		guest.transport.send(MatchTransport.HOST, junk.merged({"type": "seat", "ready": true, "ai": "", "facing": ""}))
 	guest.transport.send(MatchTransport.HOST, {"type": "lobby", "players": 1})
 	guest.transport.send(MatchTransport.HOST, {"type": "command", "n": 1, "command": {}})
 	guest.set_deck(_deck(1))
 	ok(await _until(func() -> bool: return host.players["p2"]["hero"] != "" and guest.problem == ""),
 			"lobby: junk changes nothing, a good deck still gets in")
+
+	# Nobody is made to face an AI they haven't seen.
+	host.set_ready(true)
+	guest.set_ai("ai_generic")
+	ok(await _until(func() -> bool: return host.players["p2"]["ai"] == "ai_generic"), "lobby: the guest leaves their seat to an AI")
+	eq([host.players["p1"]["ready"], host.has_ai()], [false, true], "lobby: the host is asked again")
+	host.set_ai("ai_fullrandom")
+	guest.set_ready(true)   # before the host's change has reached them
+	await _until(func() -> bool: return guest.players["p1"]["ai"] != "")
+	await _until(func() -> bool: return false, 200)
+	eq([host.players["p2"]["ready"], host.is_over], [false, false], "lobby: a ready said too early doesn't count")
+	guest.set_ai("")
+	host.set_ai("")
+	await _until(func() -> bool: return not guest.has_ai() and not host.has_ai())
+	ok(not host.has_ai() and not guest.has_ai(), "lobby: back to two humans")
 
 	host.set_ready(true)
 	guest.leave()
@@ -156,8 +185,37 @@ func _press(text: String) -> void:
 
 
 func _pick_deck(screen: OnlineScreen, n: int) -> void:
+	if _ai == "guest":   # two hunters: cheap instants on both sides
+		n = screen._deck_ids.find("horde_hunter_senzir_beastwalker" if _who == "host" else "alliance_hunter_elendril")
 	screen._deck_opt.selected = n
 	screen._deck_opt.item_selected.emit(n)
+
+
+# "Ready", and what it asks when an AI plays.
+func _say_ready(screen: OnlineScreen) -> void:
+	_press("Ready")
+	if _ai == "":
+		ok(not is_instance_valid(screen._confirm), "two humans: no question")
+		return
+	var me: String = screen.lobby.me
+	await get_tree().create_timer(0.5).timeout   # nobody clicks in the same instant
+	ok(is_instance_valid(screen._confirm) and screen._confirm.visible, "an AI plays: are we sure?")
+	ok(not screen.lobby.players[me]["ready"], "not ready until we are")
+	await _shoot("confirm")
+	if not is_instance_valid(screen._confirm):
+		return
+	screen._confirm.get_cancel_button().pressed.emit()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	ok(not screen.lobby.players[me]["ready"], "no: still not ready")
+	_press("Ready")
+	await get_tree().create_timer(0.5).timeout
+	screen._confirm.get_ok_button().pressed.emit()
+
+
+func _pick_ai(screen: OnlineScreen, n: int) -> void:
+	screen._player_opt.selected = n
+	screen._player_opt.item_selected.emit(n)
 
 
 func _shoot(step: String) -> void:
@@ -184,11 +242,18 @@ func _be_the_host(guest_leaves: bool) -> void:
 		args.append("--shots=" + _shots)
 	if guest_leaves:
 		args.append("--guest_leaves")
+	if _ai != "":
+		args.append_array(["--ai=" + _ai, "--turns=%d" % _rounds])
+	if _ai == "both":
+		_pick_ai(screen, 2)
 	var pid := OS.create_process(OS.get_executable_path(), args)
 	ok(await _until(func() -> bool: return screen.lobby.players["p2"]["ready"], 30000), "the guest is ready")
 	await _shoot("guest_ready")
-	_press("Ready")
-	await _reach_turn_one("p1")
+	await _say_ready(screen)
+	if _ai == "":
+		await _reach_turn_one("p1", guest_leaves)
+	else:
+		await _play_with_ai("p1")
 	if guest_leaves:
 		await _see_them_leave()
 	else:
@@ -210,10 +275,22 @@ func _be_the_guest(port: int, leaves: bool) -> void:
 	_press("Join")
 	ok(await _until(func() -> bool: return _button("Ready") != null), "we are in")
 	_pick_deck(screen, 6)
-	var hero := DeckManager.load_deck(screen._deck_ids[6]).hero_card_def_id
+	var hero := DeckManager.load_deck(screen._deck_ids[screen._deck_opt.selected]).hero_card_def_id
 	ok(await _until(func() -> bool: return screen.lobby.players["p2"]["hero"] == hero), "the host knows our deck")
-	_press("Ready")
-	await _reach_turn_one("p2")
+	if _ai != "":
+		_pick_ai(screen, 1)
+		var known := func() -> bool:
+			var seats: Dictionary = screen.lobby.players
+			return seats["p2"]["ai"] == "ai_generic" and (seats["p1"]["ai"] != "") == (_ai == "both")
+		ok(await _until(known), "the host knows who plays")
+	await _say_ready(screen)
+	if _ai == "":
+		await _reach_turn_one("p2", not leaves)
+	else:
+		await _play_with_ai("p2")
+		if _ai == "both":
+			_pt.queue_free()
+			return
 	if leaves:
 		await get_tree().create_timer(1.0).timeout
 		_pt.queue_free()
@@ -223,8 +300,8 @@ func _be_the_guest(port: int, leaves: bool) -> void:
 
 
 # The board opens by itself; answer the mulligan when our turn comes: the host
-# keeps, the guest draws again.
-func _reach_turn_one(me: String) -> void:
+# keeps, the guest draws again; the other way round when the guest leaves.
+func _reach_turn_one(me: String, redraws: bool) -> void:
 	ok(await _until(func() -> bool: return _pt._client != null and _pt._client.phase != "setup"), "the board opens")
 	await _shoot("board")
 	var other := "p2" if me == "p1" else "p1"
@@ -232,19 +309,109 @@ func _reach_turn_one(me: String) -> void:
 	eq([_pt._host != null, _pt._menu_layer.visible], [me == "p1", false], "hosted at p1's")
 	ok(await _until(func() -> bool: return _pt._mulligan_panel.visible, 15000), "asked about the mulligan")
 	await _shoot("mulligan")
-	(_pt._mulligan_ready_btn if me == "p1" else _pt._mulligan_btn).pressed.emit()
-	if me == "p2":
+	(_pt._mulligan_btn if redraws else _pt._mulligan_ready_btn).pressed.emit()
+	if redraws:
 		ok(await _until(func() -> bool: return _pt._mulligan_awaiting_ack, 15000), "a new hand is shown")
 		_pt._mulligan_ready_btn.pressed.emit()
 	var begun := func() -> bool:
 		return _pt._client.phase == "playing" and _pt._state.turn_number == 1 and not _pt._mulligan_panel.visible
 	ok(await _until(begun, 15000), "turn 1 begins")
-	await _until(func() -> bool: return false, 500)   # cards settle
+	await _until(func() -> bool: return false, 2500)   # cards settle
 	await _shoot("turn_one")
 	for pid in [me, other]:
 		var hand: Array = _pt._state.zones[pid + "_hand"].card_ids
 		var faces: int = hand.filter(func(id: String) -> bool: return _pt._renderer.card_nodes[id].has_face()).size()
-		eq([hand.size(), faces], [7, 7 if pid == me else 0], "the hand of %s" % pid)
+		eq([hand.size(), faces, _pt._renderer._zone_cards[pid + "_hand"].size()], [7, 7 if pid == me else 0, 7],
+				"the hand of %s: held, face up, drawn" % pid)
+
+
+# What a human does with priority: an instant in every combat window if there is
+# one to play, else the generic AI's idea, else pass.
+func _human_move(me: String) -> void:
+	var st: GameState = _pt._state
+	var action: PendingAction = null
+	if (st.combat_attack_window or st.combat_defend_window) and st.pending_actions.is_empty():
+		action = _instant(me)
+	if action == null:
+		action = _brain.decide_action(st, _db, me)
+	if action == null:
+		var event := InputEventKey.new()
+		event.keycode = KEY_SPACE
+		event.ctrl_pressed = _pt._pass_state().key == "Ctrl+Space"
+		event.pressed = true
+		get_viewport().push_input(event)
+		return
+	if st.combat_defend_window or st.combat_attack_window:
+		_instants += 1
+	var events: Array[GameEvent] = await _pt._router._submit(action)
+	if not events.is_empty():
+		EventBus.emit_events(events)
+		await _pt._router._pass_own_proposal(action)
+
+
+func _instant(me: String) -> PendingAction:
+	var st: GameState = _pt._state
+	for id: String in st.zones[me + "_hand"].card_ids:
+		if not _db.get_def(st.get_card(id).card_def_id).is_instant:
+			continue
+		for target: String in ["", st.combat_defender, st.combat_attacker]:
+			var action := PendingAction.make("play_instant", me,
+					{"card_id": id, "target_id": target} if target != "" else {"card_id": id})
+			if StackResolver.can_submit(st, action, _db):
+				return action
+	return null
+
+
+# The AI's seats play by themselves; the human one keeps their hand, passes
+# and discards down to seven.
+func _play_with_ai(me: String) -> void:
+	var opened := await _until(func() -> bool: return _pt._client != null and _pt._client.phase != "setup", 15000)
+	ok(opened, "the board opens")
+	if not opened:
+		return
+	if _ai == "both":
+		GameTiming.animation_speed = 0.0
+		Engine.time_scale = 20.0
+	var human := me == "p1" and _ai == "guest"
+	eq([_pt._type_of(me) == "human", _pt._renderer._perspective_player], [human, me], "who sits here")
+	var last_turn := 100 if _ai == "both" else _rounds
+	var seen := {"moves": -1, "at": 0}
+	var over := func() -> bool:
+		if _pt._client._look["moves"] != seen["moves"]:
+			seen["moves"] = _pt._client._look["moves"]
+			seen["at"] = Time.get_ticks_msec()
+		elif Time.get_ticks_msec() - seen["at"] > STALL_MSEC:
+			return true
+		if human and _pt._mulligan_panel.visible:
+			_pt._mulligan_ready_btn.pressed.emit()
+		elif human and _pt._client.phase == "playing" and _pt._client.waiting_for() == me and not _pt._draining \
+				and Time.get_ticks_msec() - seen["at"] > THINKING_MSEC:   # the other side waits meanwhile
+			if DecisionRequests.open_kind(_pt._state) == "choose_discard":
+				_pt._router.handle_card_click(_pt._state.zones[me + "_hand"].card_ids[0])
+				return false
+			if DecisionRequests.is_blocked(_pt._state):
+				seen["asked"] = true   # a choice on screen: more than this player can do
+				return true
+			_human_move(me)
+		ok(human or not _pt._mulligan_panel.visible, "an AI's seat asks us nothing")
+		return _pt._game_over or _pt._client.lost or _pt._state.turn_number >= last_turn
+	ok(await _until(over, 120000) and Time.get_ticks_msec() - seen["at"] < STALL_MSEC, "the game goes on (turn %d, %s)" % [_pt._state.turn_number, _pt._client.waiting_for()])
+	if Time.get_ticks_msec() - seen["at"] >= STALL_MSEC:
+		var st: GameState = _pt._state
+		print("  waiting for %s, timer=%s hold=%s ready=%s chain=%s" % [_pt._client.waiting_for(), _pt._ai_timer.time_left,
+				_pt._on_hold(), _pt._host._ready if _pt._host else "", st.pending_actions.map(func(a: PendingAction) -> Array: return [a.action_type, a.source_player])])
+		print("  stuck: %s, open=%s, asked=%s, combat=%s/%s, chain=%d, button=%s, keys=%s, choice=%s, protect=%s, drain=%s, ambush=%s, busy=%s, inbox=%d, error=%s" % [
+				st.phase, DecisionRequests.open_kind(st), _pt._client.request(), st.combat_attack_window, st.combat_defend_window,
+				st.pending_actions.size(), _pt._pass_state(), _pt._key_owner(), _pt._choice_ui_open(), _pt._in_protect_mode,
+				_pt._draining, _pt._in_ambush_mode, _pt._client.busy, _pt._client._inbox.size(), _pt._client.last_error])
+	await _shoot("later")
+	var other := "p2" if me == "p1" else "p1"
+	ok(_pt._state.zones[other + "_hand"].card_ids.all(func(id: String) -> bool: return MatchView.is_unnamed(id)),
+			"the other hand stays hidden")
+	if human:
+		print("  instants in combat: %d, turn %d" % [_instants, _pt._state.turn_number])
+	if _ai == "both":
+		ok(_pt._game_over, "to the end")
 
 
 func _see_them_leave() -> void:

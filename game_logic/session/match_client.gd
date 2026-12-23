@@ -30,6 +30,8 @@ var stalled: bool:
 	get: return _look.get("stalled", false)
 # A move is on its way to the host and back; the next one has to wait.
 var busy := false
+# next() is waiting for the others: whoever called it carries on from there.
+var expecting := false
 
 # The host is gone: no answer will come any more.
 var lost := false
@@ -87,19 +89,28 @@ func apply(cmd: MatchCommand) -> Array[GameEvent]:
 
 
 # The next thing done by somebody else: the host starting the match, an AI, a
-# player on another screen.
+# player on another screen. One call waits at a time, the others get []: with two,
+# the first would take the update and the second wait on, never "ready" again.
 func next() -> Array[GameEvent]:
+	if expecting:
+		return []
 	if _inbox.is_empty() and phase != "setup" and (stalled or not is_elsewhere(waiting_for())):
 		return []
 	if _inbox.is_empty():
 		transport.send(MatchTransport.HOST, {"type": "ready"})
+	expecting = true
 	while _inbox.is_empty() and not lost:
 		await _arrived
+	expecting = false
 	return _take()
 
 
 func waiting_for() -> String:
 	return _look.get("waiting_for", "")
+
+
+func is_ai(player_id: String) -> bool:
+	return player_id in _look["ais"]
 
 
 # Does somebody play this seat out of this screen's reach?

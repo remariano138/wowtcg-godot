@@ -397,8 +397,12 @@ func next_back_name() -> String:
 
 
 # A card is leaving `zone_id`, where nobody could tell which one it was: pick a
-# back to be it. Returns the id the node goes by, "" when there is none.
+# back to be it. Returns the id the node goes by, "" when there is none. A deck
+# has no nodes to offer: those listed there are still flying into it, and the
+# scene makes a new one for each card drawn.
 func _take_back(zone_id: String, card_id: String) -> String:
+	if zone_id.ends_with("_deck"):
+		return card_id
 	var backs: Array = _zone_cards.get(zone_id, []).filter(MatchView.is_unnamed)
 	if backs.is_empty():
 		return card_id

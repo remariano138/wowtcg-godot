@@ -980,10 +980,10 @@ func _build_menu() -> void:
 	_p2_ai_types.append_array(ai_ids)
 	var p1_labels: Array[String] = ["Human", "Recommended AI"]
 	for id in ai_ids:
-		p1_labels.append(_ai_profile_label(id))
+		p1_labels.append(DeckManager.ai_label(id))
 	var p2_labels: Array[String] = ["Human (hotseat)", "Recommended AI"]
 	for id in ai_ids:
-		p2_labels.append(_ai_profile_label(id))
+		p2_labels.append(DeckManager.ai_label(id))
 
 	inner.add_child(_player_row("Player 1", p1_labels, 0,
 		CAT_ALL,
@@ -1095,12 +1095,6 @@ func _player_row(label_text: String, type_items: Array, type_default: int,
 	deck_cb.call(deck_opt)
 
 	return row
-
-
-# Display label for an ai_profiles/*.json id, e.g. "ai_generic" -> "Generic AI".
-func _ai_profile_label(ai_id: String) -> String:
-	var stem := ai_id.trim_prefix("ai_")
-	return "%s AI" % stem.capitalize()
 
 
 # Deck ids for one category dropdown value ("Random" sentinel not included).
@@ -1252,8 +1246,9 @@ func _start_online(host: MatchHost, client: MatchClient) -> void:
 	_session = host.session if host else null
 	_client = client
 	_local_player = client.seats[0]
-	_p1_type = "human" if _local_player == "p1" else REMOTE
-	_p2_type = "human" if _local_player == "p2" else REMOTE
+	var mine := "ai" if client.is_ai(_local_player) else "human"
+	_p1_type = mine if _local_player == "p1" else REMOTE
+	_p2_type = mine if _local_player == "p2" else REMOTE
 	_hotseat = false
 	_prompt_first_player = false   # drawn at random, as in a Quick Start
 	client.lost_host.connect(_on_other_player_left)
@@ -2497,7 +2492,7 @@ func _open_board() -> void:
 	# Against an AI, the lone human's seat hides the AI's hand; with two AIs there
 	# is nobody to hide anything from ("" shows both).
 	var all_ai := _p1_type != "human" and _p2_type != "human"
-	_renderer.set_perspective("__handoff__" if _hotseat else ("" if all_ai else _local_player))
+	_renderer.set_perspective("__handoff__" if _hotseat else ("" if all_ai and not _is_online() else _local_player))
 
 	_state = _client.state
 	_router.session = _client
@@ -4220,7 +4215,7 @@ func _on_hold() -> bool:
 
 
 func _do_ai_turn() -> void:
-	if _game_over or _on_hold() or _choice_ui_open() or _is_waiting():
+	if _game_over or _draining or _on_hold() or _choice_ui_open() or _is_waiting() or _client.expecting:
 		return
 	var answering := DecisionRequests.open_kind(_state)
 	var pid := _client.waiting_for()
@@ -8724,7 +8719,7 @@ func _on_rematch(adjust: bool) -> void:
 func _schedule_next_turn() -> void:
 	if _draining or _game_over or _on_hold() or _in_ambush_mode or _is_waiting():
 		return
-	if _client == null or _client.lost or _client.phase != "playing" or _choice_ui_open():
+	if _client == null or _client.lost or _client.expecting or _client.phase != "playing" or _choice_ui_open():
 		return
 	var pid := _client.waiting_for()
 	# Auto-drive AI players AND, in hotseat, the off-screen human (auto-pass). A
@@ -8801,7 +8796,7 @@ func _drain_passes() -> void:
 	if _draining:
 		_trace_drain("skip (already draining)")
 		return
-	if _client == null or not _game_start_events.is_empty() or _is_waiting():
+	if _client == null or _client.expecting or not _game_start_events.is_empty() or _is_waiting():
 		return
 	_draining = true
 	_trace_drain("enter")

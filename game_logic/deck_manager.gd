@@ -286,6 +286,18 @@ static func list_ai_profile_ids() -> Array[String]:
 	return ids
 
 
+# How a menu calls it: "ai_generic" -> "Generic AI".
+static func ai_label(ai_id: String) -> String:
+	return "%s AI" % ai_id.trim_prefix("ai_").capitalize()
+
+
+# The profile a deck asks for, the generic one when it doesn't or it's missing.
+static func recommended_ai(def: DeckDefinition) -> String:
+	if def != null and def.recommended_ai_id in list_ai_profile_ids():
+		return def.recommended_ai_id
+	return GENERIC_AI_PROFILE_ID
+
+
 static func load_ai_profile(ai_id: String) -> AIProfile:
 	var path := "%s/%s.json" % [AI_PROFILES_ROOT, ai_id]
 	if not FileAccess.file_exists(path):

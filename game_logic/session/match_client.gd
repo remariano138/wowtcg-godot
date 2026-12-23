@@ -1,68 +1,104 @@
 class_name MatchClient
 extends RefCounted
 
-# One screen's end of a match (network plan A9-2): the only thing the scene and
+# One screen's end of a match (network plan A9): the only thing the scene and
 # the InputRouter talk to. Everything they are told — `state`, the events, the
-# open question — comes through a MatchView, so a screen can't show, or leak in
-# a tooltip, what its seats may not know.
+# open question — comes from the host as messages (see MatchHost) already
+# stripped of what its seats may not know, whether the host is in the same
+# program or not.
 #
-#   var c := MatchClient.open(session, ["p1"])
-#   c.state                  the match as seen from here; the same object all along
-#   events = c.apply(cmd)    a move from one of these seats
-#   events = c.step()        one AI move
+#   var c := MatchClient.open(transport)
+#   c.state                        the match as seen from here; one object all along
+#   events = await c.apply(cmd)    a move from one of these seats
+#   events = await c.next()        what somebody else does
 #
-# Several seats share a screen in hotseat, and when two AIs play for an audience.
-# The session is still reached directly here; A9-3 puts a transport in between.
+# Updates are taken one at a time, and `state` moves with the events the caller
+# is about to show, never ahead of them. Several seats share a screen in hotseat,
+# and when two AIs play for an audience.
+
+signal _arrived()
 
 var state := GameState.new()
-var view: MatchView
+var transport: MatchTransport
+var seats: Array = []
 var last_error := ""
 var phase: String:
-	get: return _session.phase
+	get: return _look.get("phase", "setup")
 var stalled: bool:
-	get: return _session.stalled
+	get: return _look.get("stalled", false)
+# A move is on its way to the host and back; the next one has to wait.
+var busy := false
 
-var _session: MatchSession
+var _look: Dictionary = {}   # the last update taken: MatchView.look()
 var _asked: DecisionRequest = null
+var _inbox: Array[Dictionary] = []   # updates not taken yet, oldest first
+var _sent := 0       # moves sent…
+var _answered := 0   # …and answered
+var _refused := false
 # Cards that went where this screen can't follow them, as last seen: events are
 # drawn after the state has moved on, and still speak of them. In state.cards,
 # in no zone.
 var _gone: Dictionary = {}
 
 
-static func open(session: MatchSession, seats: Array) -> MatchClient:
+# The host then seats this end; until it does, there is nothing to see.
+static func open(p_transport: MatchTransport) -> MatchClient:
 	var c := MatchClient.new()
-	c._session = session
-	c.view = session.open_view(seats[0])
-	c.view.seats = seats.duplicate()
-	c._refresh([])
+	c.transport = p_transport
+	c.transport.received.connect(c._on_message)
 	return c
 
 
-func start(first_player: String = "") -> Array[GameEvent]:
-	_session.start(first_player)
-	return _collect()
+# Both ends in this program: a screen for `seats`, already up to date.
+static func open_local(host: MatchHost, p_seats: Array) -> MatchClient:
+	var end := (host.transport as LoopbackTransport).join()
+	var c := open(end)
+	host.seat(end._id, p_seats)
+	c._take()
+	return c
 
 
+func poll() -> void:
+	transport.poll()
+
+
+# [] when the move is refused, or when one is already under way.
 func apply(cmd: MatchCommand) -> Array[GameEvent]:
-	_session.apply(view.to_command({"kind": cmd.kind, "player_id": cmd.player_id,
-			"value": cmd.value, "seq": cmd.seq}, _session.state))
-	last_error = "" if _session.last_error == "" else "refused"
-	return _collect()
+	last_error = "busy" if busy or not _inbox.is_empty() else ""
+	if last_error != "":
+		return []
+	busy = true
+	_sent += 1
+	cmd.seq = _look["moves"]
+	transport.send(MatchTransport.HOST, {"type": "command", "n": _sent, "command": cmd.to_dict()})
+	while _answered < _sent:
+		await _arrived
+	busy = false
+	if _refused:
+		last_error = "refused"
+		return []
+	return _take()
 
 
-# One AI move: the host's business, until it runs on its own (A9-3).
-func step() -> Array[GameEvent]:
-	_session.step()
-	return _collect()
+# The next thing done by somebody else: the host starting the match, an AI, a
+# player on another screen.
+func next() -> Array[GameEvent]:
+	if _inbox.is_empty() and phase != "setup" and (stalled or not is_elsewhere(waiting_for())):
+		return []
+	if _inbox.is_empty():
+		transport.send(MatchTransport.HOST, {"type": "ready"})
+	while _inbox.is_empty():
+		await _arrived
+	return _take()
 
 
 func waiting_for() -> String:
-	return _session.waiting_for()
+	return _look.get("waiting_for", "")
 
 
-func is_ai(player_id: String) -> bool:
-	return _session.is_ai(player_id)
+# Does somebody play this seat out of this screen's reach?
+func is_elsewhere(player_id: String) -> bool:
+	return player_id != "" and (player_id in _look["ais"] or player_id not in seats)
 
 
 # The question one of these seats owes an answer to, null when there is none.
@@ -70,9 +106,23 @@ func request() -> DecisionRequest:
 	return _asked
 
 
-func _collect() -> Array[GameEvent]:
-	var events: Array[GameEvent] = view.outbox.duplicate()
-	view.outbox.clear()
+func _on_message(_peer: int, message: Dictionary) -> void:
+	_answered = maxi(_answered, message["answers"])
+	if message["answers"] > 0:
+		_refused = message["type"] == "refused"
+	if message["type"] == "update":
+		_inbox.append(message)
+	_arrived.emit()
+
+
+func _take() -> Array[GameEvent]:
+	var events: Array[GameEvent] = []
+	if _inbox.is_empty():
+		return events
+	var update: Dictionary = _inbox.pop_front()
+	events.assign(update["events"].map(StateCodec.decode))
+	_look = StateCodec.decode(update["look"])
+	seats = _look["seats"]
 	_refresh(events)
 	return events
 
@@ -80,9 +130,9 @@ func _collect() -> Array[GameEvent]:
 # Bring `state` up to date in place: the router, the renderer and pending
 # callbacks all hold on to it.
 func _refresh(events: Array[GameEvent]) -> void:
-	var now := view.look(_session)
-	var fresh: GameState = now["state"]
-	_asked = DecisionRequest.from_dict(now["request"]) if now["request"] != null else null
+	var fresh: GameState = _look["state"]
+	_look.erase("state")   # `state` is the one to read
+	_asked = DecisionRequest.from_dict(_look["request"]) if _look["request"] != null else null
 	_remember(events, fresh)
 	_keep_links(fresh)
 	for field in StateCodec.field_names(state):

@@ -8,10 +8,12 @@ extends Node
 #   godot --headless --path . res://testing/headless/test_playtest_robot.tscn -- --games=0:2 --mode=ai
 #
 # --mode: ai (human vs AI), hotseat, watch (AI vs AI), rematch (ai, twice in the
-# same scene). Default: game 0 of each.
+# same scene). Default: game 0 of each. "_far" after a mode makes every message
+# between the screen and the host arrive FAR_DELAY frames late.
 
 const STALL_FRAMES := 900
 const FAULT_FRAMES := 40
+const FAR_DELAY := 3
 const MAX_SECONDS := 75
 
 var _pass := 0
@@ -19,6 +21,8 @@ var _fail := 0
 var _dice := RandomNumberGenerator.new()
 var _brain := GenericAI.new()
 var _checks := 0
+var _delay := 0
+var _acting := false   # a gesture is waiting for the host's answer
 var _seen := {}   # decision kinds a human answered through the UI
 
 
@@ -26,7 +30,7 @@ func _ready() -> void:
 	GameTiming.animation_speed = 0.0
 	Engine.time_scale = 20.0
 	var games := [0]
-	var modes := ["ai", "hotseat", "watch", "rematch"]
+	var modes := ["ai", "hotseat", "watch", "rematch", "ai_far", "hotseat_far"]
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--games="):
 			var span := arg.get_slice("=", 1).split(":")
@@ -47,7 +51,9 @@ func ok(cond: bool, name: String) -> void:
 	print("  %s  %s" % ["PASS" if cond else "FAIL", name])
 
 
-func _play(mode: String, n: int) -> void:
+func _play(p_mode: String, n: int) -> void:
+	var mode := p_mode.trim_suffix("_far")
+	_delay = FAR_DELAY if mode != p_mode else 0
 	seed(n + 1)
 	_dice.seed = n + 1
 	var pt: Node = load("res://playtest.tscn").instantiate()
@@ -61,7 +67,7 @@ func _play(mode: String, n: int) -> void:
 	pt._turbo_mode = n % 2 == 1
 	pt._launch_game(kinds[mode][0], decks[n % decks.size()],
 			kinds[mode][1], decks[(n * 5 + 2) % decks.size()])
-	await _finish_game(pt, mode, "%s game %d" % [mode, n])
+	await _finish_game(pt, mode, "%s game %d" % [p_mode, n])
 	if mode == "rematch" and pt._game_over:
 		var old: MatchSession = pt._session
 		pt._on_rematch(false)
@@ -69,13 +75,14 @@ func _play(mode: String, n: int) -> void:
 			await get_tree().process_frame
 			if pt._first_player_layer:
 				pt._on_first_player_chosen("")
-		await _finish_game(pt, mode, "%s game %d, second round" % [mode, n])
+		await _finish_game(pt, mode, "%s game %d, second round" % [p_mode, n])
 	pt.queue_free()
 	await get_tree().process_frame
 
 
 func _finish_game(pt: Node, mode: String, label: String) -> void:
 	var last := ""
+	_acting = false
 	var still := 0
 	var faulty := 0
 	var last_fault := ""
@@ -87,6 +94,7 @@ func _finish_game(pt: Node, mode: String, label: String) -> void:
 			pt._on_first_player_chosen("")
 		if pt._session == null:
 			continue
+		pt._host.transport.delay = _delay
 		var now := "%d %s %s" % [pt._session.command_log.size(), pt._handoff_pending,
 				pt._mulligan_awaiting_ack]
 		still = still + 1 if now == last else 0
@@ -96,8 +104,9 @@ func _finish_game(pt: Node, mode: String, label: String) -> void:
 		last_fault = fault
 		if faulty == FAULT_FRAMES:   # animations are over by then
 			ok(false, "%s: %s" % [label, fault])
-		if mode != "watch":
-			_act(pt)
+		if mode != "watch" and not _acting and not pt._client.busy:
+			_acting = true
+			_act_and_wait(pt)
 	var s: GameState = pt._state
 	ok(still < STALL_FRAMES, "%s never stalls (turn %d)%s" % [label, s.turn_number,
 			"" if still < STALL_FRAMES else "\n" + _describe(pt)])
@@ -150,6 +159,11 @@ func _press(keycode: Key, ctrl: bool = false) -> void:
 	get_viewport().push_input(event)
 
 
+func _act_and_wait(pt: Node) -> void:
+	await _act(pt)
+	_acting = false
+
+
 # One gesture, if there is one to make.
 func _act(pt: Node) -> void:
 	if pt._handoff_pending:
@@ -163,7 +177,7 @@ func _act(pt: Node) -> void:
 		return
 	var r: DecisionRequest = pt._client.request()
 	if pt._session.request():
-		if r and pt._type_of(r.player_id) == "human" and _answer(pt, r):
+		if r and pt._type_of(r.player_id) == "human" and await _answer(pt, r):
 			_seen[r.kind] = int(_seen.get(r.kind, 0)) + 1
 		return
 	match pt._key_owner():
@@ -179,14 +193,14 @@ func _act(pt: Node) -> void:
 	var pid: String = pt._state.priority_player
 	if pt._type_of(pid) != "human" or pt._router.local_player != pid:
 		return
-	if _dice.randf() < 0.3 and _click_a_card(pt, pid):
+	if _dice.randf() < 0.3 and await _click_a_card(pt, pid):
 		return
 	var action := _brain.decide_action(pt._state, pt._db, pid)
 	if action:
-		var events: Array[GameEvent] = pt._router._submit(action)
+		var events: Array[GameEvent] = await pt._router._submit(action)
 		if not events.is_empty():
 			EventBus.emit_events(events)
-			pt._router._pass_own_proposal(action)
+			await pt._router._pass_own_proposal(action)
 			pt._router.refresh_highlights()
 			return
 	if pt._in_ambush_mode:
@@ -225,7 +239,7 @@ func _answer(pt: Node, r: DecisionRequest) -> bool:
 	if pt._router.local_player != r.player_id or r.options.is_empty():
 		return false
 	var before: int = pt._session.command_log.size()
-	pt._router.handle_card_click(str(r.options[_dice.randi() % r.options.size()]))
+	await pt._router.handle_card_click(str(r.options[_dice.randi() % r.options.size()]))
 	return pt._session.command_log.size() > before
 
 
@@ -238,7 +252,7 @@ func _click_a_card(pt: Node, pid: String) -> bool:
 	if ids.is_empty():
 		return false
 	var before: int = pt._session.command_log.size()
-	pt._router.handle_card_click(ids[_dice.randi() % ids.size()])
+	await pt._router.handle_card_click(ids[_dice.randi() % ids.size()])
 	if pt._router._targeting_source != "" and pt._client.request() == null:
 		var targets: Array = []
 		for zone in s.zones:
@@ -247,7 +261,7 @@ func _click_a_card(pt: Node, pid: String) -> bool:
 		for id: String in targets:
 			if pt._router._targeting_source == "":
 				break
-			pt._router.handle_card_click(id)
+			await pt._router.handle_card_click(id)
 		if pt._router._targeting_source != "" and pt._client.request() == null:
-			pt._router.cancel_targeting()
+			await pt._router.cancel_targeting()
 	return pt._session.command_log.size() > before or pt._key_owner() != "board"

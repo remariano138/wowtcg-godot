@@ -81,6 +81,9 @@ func look(session: MatchSession) -> Dictionary:
 	var r := session.request()
 	return {
 		"viewer": viewer,
+		"seats": seats.duplicate(),
+		"ais": session.state.seats().filter(session.is_ai),
+		"stalled": session.stalled,
 		"phase": session.phase,
 		"result": _mask(session.result, state),
 		"moves": session.command_log.size(),

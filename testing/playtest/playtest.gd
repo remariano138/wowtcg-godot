@@ -40,7 +40,8 @@ var _state:  GameState
 var _db:     CardDatabase
 # The match itself: every move goes through it, it advances the phases and plays
 # the AI seats. _state is its state, read here for display only.
-var _session: MatchSession   # the host: created here, then only reached through _client
+var _session: MatchSession   # the match itself: created here, then the host's
+var _host: MatchHost
 var _client: MatchClient     # what this screen may know and do; _state is its state
 var _renderer: BoardRenderer
 var _router: InputRouter
@@ -1729,7 +1730,7 @@ func _on_skip_pressed() -> void:
 		return
 	var skipper := _ambush_player
 	_exit_ambush_mode()
-	var events := _pass_for(skipper)
+	var events := await _pass_for(skipper)
 	EventBus.emit_events(events)
 	_refresh_ui()
 	_drain_passes()
@@ -2418,7 +2419,8 @@ func _setup_game_state(deck_p1: Deck, deck_p2: Deck) -> void:
 	])
 	# This screen sees what its human sees. Two seats share it in hotseat, and an
 	# all-AI match hides nothing from its audience.
-	_client = MatchClient.open(_session, [_local_player] if not _hotseat and not all_ai
+	_host = MatchHost.open(_session, LoopbackTransport.new())
+	_client = MatchClient.open_local(_host, [_local_player] if not _hotseat and not all_ai
 			else ["p1", "p2"])
 	_state = _client.state
 	_router.session = _client
@@ -2546,7 +2548,8 @@ func _on_first_player_chosen(choice: String) -> void:
 
 # Start the game — fires phase_changed (ready) which sets up the first window.
 func _begin_game(first_player: String) -> void:
-	var events := _client.start(first_player)
+	_host.start(first_player)
+	var events := await _client.next()
 	EventBus.emit_events(events)
 	_refresh_ui()
 	_schedule_next_turn()
@@ -3523,6 +3526,9 @@ func _centre_in_pass_block(btn: Button) -> void:
 # ── Button handlers ────────────────────────────────────────────────────────────
 
 func _process(_delta: float) -> void:
+	if _host:
+		_host.poll()
+		_client.poll()
 	if _dragging_window:
 		_drag_tool_window()
 
@@ -3651,7 +3657,7 @@ func _right_click() -> bool:
 			return false
 		_on_gy_cancel_pressed()
 		return true
-	if _router._targeting_source != "":
+	if _router._targeting_source != "" and not _is_waiting():
 		_router.cancel_targeting()
 		return true
 	return false
@@ -3690,6 +3696,8 @@ func _press_pass_key(ctrl: bool) -> void:
 
 
 func _do_pass(action: String) -> void:
+	if _is_waiting():
+		return
 	_clear_pass_hint()   # the press answers the hint that asked for it
 	match action:
 		"pass", "wrap_up":
@@ -3700,12 +3708,12 @@ func _do_pass(action: String) -> void:
 			# Chain Lightning goes off with the targets picked so far.
 			_router.pass_priority_action()
 		"decline_resource":
-			_router.decline_hand_resource()
+			await _router.decline_hand_resource()
 			_refresh_ui()
 			_schedule_next_turn()
 		"give_up_control":
 			# A start-of-turn choice: the turn goes on, so no wrap-up burst.
-			_router.decline_control_discard()
+			await _router.decline_control_discard()
 			_refresh_ui()
 			_schedule_next_turn()
 		"nudge":
@@ -3720,7 +3728,7 @@ func _do_pass(action: String) -> void:
 
 func _pass_priority() -> void:
 	_stop_for_end_window = false   # the held wrap-up window is used up by a pass
-	_router.pass_priority_action()
+	await _router.pass_priority_action()
 	_blink_pass_btn()
 	# The pass may have resolved a chained action (quest, hero/ally power…)
 	# whose resolution events don't include "priority_passed" or a
@@ -4097,18 +4105,18 @@ func _log_event(event: GameEvent) -> void:
 
 # The answer to an open decision, from whoever owes it.
 func _decide(kind: String, value: Variant = null) -> Array[GameEvent]:
-	return _client.apply(MatchCommand.make(
+	return await _client.apply(MatchCommand.make(
 			kind, MatchCommands.owner_of(_state, kind), value))
 
 
 func _pass_for(pid: String) -> Array[GameEvent]:
-	return _client.apply(MatchCommand.make("pass_priority", pid))
+	return await _client.apply(MatchCommand.make("pass_priority", pid))
 
 
 # Is the match waiting on an AI's answer to a question (not on its next play)?
 func _ai_owes_answer() -> bool:
 	return _client != null and DecisionRequests.is_blocked(_state) \
-			and _client.is_ai(_client.waiting_for())
+			and _client.is_elsewhere(_client.waiting_for())
 
 
 # For the handlers of a decision event: true when `player` is an AI, which the
@@ -4120,6 +4128,12 @@ func _ai_decides(player: String) -> bool:
 	return true
 
 
+# One of our moves is still on its way to the host. What it causes will get the
+# game going again, so everything that would do so in the meantime stands down.
+func _is_waiting() -> bool:
+	return _client != null and _client.busy
+
+
 # The game must not move: a hand-off is up, or the last redrawn hand is still
 # being looked at (see _start_play).
 func _on_hold() -> bool:
@@ -4127,13 +4141,13 @@ func _on_hold() -> bool:
 
 
 func _do_ai_turn() -> void:
-	if _game_over or _on_hold() or _choice_ui_open():
+	if _game_over or _on_hold() or _choice_ui_open() or _is_waiting():
 		return
 	var answering := DecisionRequests.open_kind(_state)
 	var pid := _client.waiting_for()
 	var events: Array[GameEvent]
-	if _client.is_ai(pid):
-		events = _client.step()
+	if _client.is_elsewhere(pid):
+		events = await _client.next()
 	else:
 		# Hotseat: the OFF-SCREEN human's priority windows auto-pass (their hand
 		# is hidden; protect/strike points are handled separately and still stop)
@@ -4144,7 +4158,7 @@ func _do_ai_turn() -> void:
 		if _offscreen_has_play(pid) and not _wrap_up_skippable_window(pid):
 			_enter_ambush_mode(pid)
 			return
-		events = _pass_for(pid)
+		events = await _pass_for(pid)
 	await EventBus.emit_events(events)
 	_refresh_ui()
 	_schedule_next_turn()
@@ -4701,8 +4715,8 @@ func _handle_mulligan_started(payload: Dictionary) -> void:
 func _next_mulligan() -> void:
 	while _client.phase == "mulligan" and not _client.stalled:
 		var pid := _client.waiting_for()
-		if _client.is_ai(pid):
-			_emit_mulligan_events(_client.step())
+		if _client.is_elsewhere(pid):
+			_emit_mulligan_events(await _client.next())
 			continue
 		_mulligan_current = pid
 		if _hotseat:
@@ -4753,8 +4767,10 @@ func _show_mulligan_panel() -> void:
 
 
 func _commit_mulligan(wants: bool) -> void:
-	_emit_mulligan_events(_client.apply(
-			MatchCommand.make("mulligan", _mulligan_current, wants)))
+	var events := await _client.apply(MatchCommand.make("mulligan", _mulligan_current, wants))
+	if events.is_empty():
+		return   # a second click, while the first was under way
+	_emit_mulligan_events(events)
 	_refresh_ui()
 	if wants:
 		# The redraw is already on its way (the deck→hand half fires after a short
@@ -4810,7 +4826,8 @@ func _emit_mulligan_events(events: Array[GameEvent]) -> void:
 func _on_card_right_clicked(instance_id: String) -> void:
 	# Right-click during targeting always cancels — no context menu mid-targeting.
 	if _router and _router._targeting_source != "":
-		_router.cancel_targeting()
+		if not _is_waiting():
+			_router.cancel_targeting()
 		return
 	# Allowlisted cards during a choice point (armor / weapon / protector) are
 	# clickable ONLY as that choice — no context menu on them either.
@@ -4834,7 +4851,7 @@ func _on_context_menu_id_pressed(id: int) -> void:
 	if id < 0 or id >= _context_actions.size():
 		return
 	var entry: Dictionary = _context_actions[id]
-	_router.handle_context_action(entry["action"])
+	await _router.handle_context_action(entry["action"])
 	_refresh_ui()
 
 
@@ -5179,7 +5196,7 @@ func _resolve_forbidden_pick(pick: String) -> void:
 	if pick == "":
 		return
 	_close_gy_dialog()
-	var events := _decide("choose_forbidden_pick", pick)
+	var events := await _decide("choose_forbidden_pick", pick)
 	_exit_choice_peek_mode()
 	EventBus.emit_events(events)
 	_set_status("")
@@ -5417,7 +5434,7 @@ func _show_quest_choice_popup(quest_id: String, modes: Array, can_both: bool) ->
 func _pick_quest_modes(chosen: Array) -> void:
 	_clear_quest_choice_nodes()
 	_in_quest_choice_mode = false
-	var events := _decide("choose_quest_modes", chosen)
+	var events := await _decide("choose_quest_modes", chosen)
 	EventBus.emit_events(events)   # may open a sub-choice (its handler takes over)
 	_on_quest_flow_resolved()
 
@@ -5500,7 +5517,7 @@ func _handle_shield_interrupt(payload: Dictionary) -> void:
 			"text": "Interrupt %s" % (l_def.card_name if l_def else "ability"),
 			"callback": func() -> void:
 				_clear_modal_buttons()
-				EventBus.emit_events(_decide("choose_shield_interrupt", captured))
+				EventBus.emit_events(await _decide("choose_shield_interrupt", captured))
 				_refresh_ui()
 				_schedule_next_turn(),
 		})
@@ -5508,7 +5525,7 @@ func _handle_shield_interrupt(payload: Dictionary) -> void:
 		"text": "Don't interrupt",
 		"callback": func() -> void:
 			_clear_modal_buttons()
-			EventBus.emit_events(_decide("choose_shield_interrupt", ""))
+			EventBus.emit_events(await _decide("choose_shield_interrupt", ""))
 			_refresh_ui()
 			_schedule_next_turn(),
 	})
@@ -5575,7 +5592,7 @@ func _handle_quest_shuffle(payload: Dictionary) -> void:
 func _resolve_quest_shuffle_choice(picks: Array) -> void:
 	_gy_quest_shuffle_mode = false
 	_close_gy_dialog()
-	var events := _decide("choose_quest_graveyard_shuffle", picks)
+	var events := await _decide("choose_quest_graveyard_shuffle", picks)
 	EventBus.emit_events(events)
 	_on_quest_flow_resolved()
 
@@ -5602,7 +5619,7 @@ func _handle_stoneform_destroy(payload: Dictionary) -> void:
 func _resolve_stoneform_choice(picks: Array) -> void:
 	_gy_stoneform_mode = false
 	_close_gy_dialog()
-	var events := _decide("choose_stoneform_destroy", picks)
+	var events := await _decide("choose_stoneform_destroy", picks)
 	_exit_choice_peek_mode()
 	EventBus.emit_events(events)
 	_set_status("")
@@ -5640,7 +5657,7 @@ func _handle_vestia_return(payload: Dictionary) -> void:
 func _resolve_vestia_choice(pick: String) -> void:
 	_gy_vestia_mode = false
 	_close_gy_dialog()
-	var events := _decide("choose_vestia_return", pick)
+	var events := await _decide("choose_vestia_return", pick)
 	_exit_choice_peek_mode()
 	EventBus.emit_events(events)
 	_set_status("")
@@ -5797,7 +5814,7 @@ func _on_targeting_cancelled() -> void:
 	# restart branches below.
 	if _state and _state.pending_trigger_target_player != "" \
 			and _state.pending_trigger_optional:
-		EventBus.emit_events(_decide("decline_trigger_target"))
+		EventBus.emit_events(await _decide("decline_trigger_target"))
 		_refresh_ui()
 		_drain_passes()
 		return
@@ -5858,7 +5875,7 @@ func _on_targeting_cancelled() -> void:
 			var eff := _state.pending_enter_play_effect
 			# Optional effect (Ghank "you may ...") — Esc means decline.
 			if eff.get("optional", false):
-				EventBus.emit_events(_decide("decline_enter_play_effect"))
+				EventBus.emit_events(await _decide("decline_enter_play_effect"))
 				if _enter_play_peek:
 					_enter_play_peek = false
 					_exit_choice_peek_mode()
@@ -6014,7 +6031,7 @@ func _confirm_repeat(text: String, then_pass: bool) -> void:
 	_close_repeat_dialog()
 	# The pass (if any) happens inside the router call, for the player who used
 	# the power — see confirm_repeat_count.
-	_router.confirm_repeat_count(n, then_pass)
+	await _router.confirm_repeat_count(n, then_pass)
 	_clear_pass_hint()
 	_refresh_ui()
 	_schedule_next_turn()
@@ -6701,7 +6718,7 @@ func _on_gy_confirm_pressed() -> void:
 	if _gy_dramla_mode:
 		var dr_pick: String = _gy_selected[0] if not _gy_selected.is_empty() else ""
 		_close_gy_dialog()
-		_router.play_from_graveyard(dr_pick)
+		await _router.play_from_graveyard(dr_pick)
 		_refresh_ui()
 		return
 	if _gy_jocasta_mode:
@@ -6719,7 +6736,7 @@ func _on_gy_confirm_pressed() -> void:
 			"private": _state.pending_reveal_pick_private,
 		}
 		_close_gy_dialog()
-		var events := _decide("choose_reveal_pick", pick)
+		var events := await _decide("choose_reveal_pick", pick)
 		# Safety net: the engine refuses an illegal pick and leaves the choice
 		# pending — nothing else can resolve it, so re-open rather than stall
 		# the game with a hidden pending choice (see _gy_filter_active).
@@ -6743,7 +6760,7 @@ func _on_gy_confirm_pressed() -> void:
 		return
 	_dismiss_gy_confirm_popup()
 	_close_gy_dialog()
-	_router.confirm_graveyard_selection(_gy_selected.duplicate())
+	await _router.confirm_graveyard_selection(_gy_selected.duplicate())
 	_refresh_ui()
 
 
@@ -6828,7 +6845,7 @@ func _on_gy_cancel_pressed() -> void:
 # hand input back to the seated player and resume driving.
 func _resolve_recomb_choice(pick: String) -> void:
 	_close_gy_dialog()
-	var events := _decide("choose_recombobulation", pick)
+	var events := await _decide("choose_recombobulation", pick)
 	_exit_choice_peek_mode()
 	EventBus.emit_events(events)
 	_set_status("")
@@ -6843,9 +6860,9 @@ func _resolve_recomb_choice(pick: String) -> void:
 func _resolve_jocasta_choice(pick: String) -> void:
 	_close_gy_dialog()
 	if pick == "":
-		EventBus.emit_events(_decide("decline_enter_play_effect"))
+		EventBus.emit_events(await _decide("decline_enter_play_effect"))
 	else:
-		EventBus.emit_events(_decide("choose_enter_play_target", pick))
+		EventBus.emit_events(await _decide("choose_enter_play_target", pick))
 	_exit_choice_peek_mode()
 	_set_status("")
 	_refresh_ui()
@@ -6857,7 +6874,7 @@ func _resolve_jocasta_choice(pick: String) -> void:
 # input back to the seated player and resume driving.
 func _resolve_circle_choice(pick: String) -> void:
 	_close_gy_dialog()
-	var events := _decide("choose_circle_of_life", pick)
+	var events := await _decide("choose_circle_of_life", pick)
 	_exit_choice_peek_mode()
 	EventBus.emit_events(events)
 	_set_status("")
@@ -6869,7 +6886,7 @@ func _resolve_circle_choice(pick: String) -> void:
 # 413.3). One-shot — unlike the Circle/Recomb queues nothing re-opens after.
 func _resolve_deck_search_choice(pick: String) -> void:
 	_close_gy_dialog()
-	var events := _decide("choose_deck_search_to_top", pick)
+	var events := await _decide("choose_deck_search_to_top", pick)
 	_exit_choice_peek_mode()
 	EventBus.emit_events(events)
 	_set_status("")
@@ -7074,7 +7091,7 @@ func _resolve_protection(protector_id: String) -> void:
 	_protect_defender_id = ""
 	_router.refresh_highlights()
 
-	var events := _decide("choose_protector", protector_id)
+	var events := await _decide("choose_protector", protector_id)
 	EventBus.emit_events(events)
 	_refresh_ui()
 	# NOTE: do NOT call _drain_passes() here. choose_protector's emitted events
@@ -7482,7 +7499,7 @@ func _handle_strike_point(payload: Dictionary) -> void:
 		# it instead of prompting again (the weapon was already the player's pick).
 		var weapon_id: String = _router.preferred_strike_weapon
 		_router.preferred_strike_weapon = ""
-		var events := _decide("choose_strike", weapon_id)
+		var events := await _decide("choose_strike", weapon_id)
 		EventBus.emit_events(events)
 		_refresh_ui()
 		_drain_passes()
@@ -7556,7 +7573,7 @@ func _close_choice(mode: String) -> void:
 func _answer_choice(mode: String, resolve: Callable,
 		tail: ChoiceTail = ChoiceTail.RESUME) -> void:
 	_close_choice(mode)
-	EventBus.emit_events(resolve.call())
+	EventBus.emit_events(await resolve.call())
 	_refresh_ui()
 	if tail == ChoiceTail.RESUME:
 		_schedule_next_turn()
@@ -7608,7 +7625,7 @@ func _resolve_strike(weapon_id: String) -> void:
 	# the held window (attack_window_opened / defend_window_opened), whose handler
 	# drains synchronously inside emit_events.
 	_answer_choice("strike",
-		func() -> Array: return _decide("choose_strike", weapon_id),
+		func() -> Array: return await _decide("choose_strike", weapon_id),
 		ChoiceTail.COMBAT_WINDOW)
 
 
@@ -7707,7 +7724,7 @@ func _end_ally_exhaust_mode() -> void:
 func _confirm_ally_exhaust() -> void:
 	var picks := _ally_exhaust_selected.duplicate()
 	_end_ally_exhaust_mode()
-	_router.confirm_ally_exhaust_selection(picks)
+	await _router.confirm_ally_exhaust_selection(picks)
 	_refresh_ui()
 	_drain_passes()
 	_schedule_next_turn()
@@ -7789,7 +7806,7 @@ func _resolve_prevention(armor_id: String) -> void:
 	_prevention_armor_ids = []
 	_close_choice("prevention")
 
-	var events := _decide("choose_prevention", armor_id)
+	var events := await _decide("choose_prevention", armor_id)
 	EventBus.emit_events(events)
 	# Point still open (another armor / the other hero's packet)? The nested
 	# prevention_opened handler already rebuilt the UI inside emit_events.
@@ -7838,7 +7855,7 @@ func _show_ready_inline(payload: Dictionary) -> void:
 func _resolve_ready(pay: bool) -> void:
 	# COMBAT_WINDOW: choose_ready_on_attack opens the held attack window.
 	_answer_choice("ready",
-		func() -> Array: return _decide("choose_ready_on_attack", pay),
+		func() -> Array: return await _decide("choose_ready_on_attack", pay),
 		ChoiceTail.COMBAT_WINDOW)
 
 
@@ -7880,7 +7897,7 @@ func _show_strike_ready_inline(payload: Dictionary) -> void:
 func _resolve_strike_ready(pay: bool) -> void:
 	# COMBAT_WINDOW: choose_ready_on_strike opens the held combat window.
 	_answer_choice("strike_ready",
-		func() -> Array: return _decide("choose_ready_on_strike", pay),
+		func() -> Array: return await _decide("choose_ready_on_strike", pay),
 		ChoiceTail.COMBAT_WINDOW)
 
 
@@ -8022,7 +8039,7 @@ func _show_upkeep_inline(payload: Dictionary) -> void:
 
 func _resolve_upkeep(pay: bool) -> void:
 	_answer_choice("upkeep",
-		func() -> Array: return _decide("choose_upkeep", pay))
+		func() -> Array: return await _decide("choose_upkeep", pay))
 
 
 # ── Wisp's graveyard return (703.3a / 709.2b) ────────────────────────────────
@@ -8071,7 +8088,7 @@ func _show_gy_return_inline(payload: Dictionary) -> void:
 
 func _resolve_gy_return(pay: bool) -> void:
 	_answer_choice("gy_return",
-		func() -> Array: return _decide("choose_gy_return", pay))
+		func() -> Array: return await _decide("choose_gy_return", pay))
 
 
 # ── 708.1a trigger ordering ──────────────────────────────────────────────────
@@ -8111,7 +8128,7 @@ func _show_trigger_order_inline(payload: Dictionary) -> void:
 
 func _resolve_trigger_order(card_id: String) -> void:
 	_answer_choice("trigger_order",
-		func() -> Array: return _decide("choose_trigger_order", card_id))
+		func() -> Array: return await _decide("choose_trigger_order", card_id))
 
 
 # ── Helwen's optional ready (501.1a) ──────────────────────────────────────────
@@ -8156,7 +8173,7 @@ func _show_ready_choice_inline(payload: Dictionary) -> void:
 
 func _resolve_ready_choice(do_ready: bool) -> void:
 	_answer_choice("ready_choice",
-		func() -> Array: return _decide("choose_stay_exhausted", do_ready))
+		func() -> Array: return await _decide("choose_stay_exhausted", do_ready))
 
 
 # Form pay-return choice (Bear/Cat Form death trigger). Board-public like the
@@ -8197,7 +8214,7 @@ func _show_form_return_inline(payload: Dictionary) -> void:
 
 func _resolve_form_return(pay: bool) -> void:
 	_answer_choice("form_return",
-		func() -> Array: return _decide("choose_form_return", pay))
+		func() -> Array: return await _decide("choose_form_return", pay))
 
 
 # Track Humanoids' look. Unlike the whelp bounce this choice is made on PRIVATE
@@ -8269,19 +8286,19 @@ func _show_track_look_inline(payload: Dictionary) -> void:
 
 func _resolve_track_look(to_bottom: bool) -> void:
 	_answer_choice("track_look",
-		func() -> Array: return _decide("choose_track_placement", to_bottom))
+		func() -> Array: return await _decide("choose_track_placement", to_bottom))
 
 
 func _resolve_whelp_bounce(pay: bool) -> void:
 	# Combat already concluded; nothing reopens a window. Resume the normal flow.
 	_answer_choice("whelp_bounce",
-		func() -> Array: return _decide("choose_whelp_bounce", pay))
+		func() -> Array: return await _decide("choose_whelp_bounce", pay))
 
 
 func _resolve_feral_rage(pay: bool) -> void:
 	# Combat already concluded; nothing reopens a window. Resume the normal flow.
 	_answer_choice("feral_rage",
-		func() -> Array: return _decide("choose_feral_rage", pay))
+		func() -> Array: return await _decide("choose_feral_rage", pay))
 
 
 # ── Game over ──────────────────────────────────────────────────────────────────
@@ -8623,14 +8640,14 @@ func _on_rematch(adjust: bool) -> void:
 
 
 func _schedule_next_turn() -> void:
-	if _draining or _game_over or _on_hold() or _in_ambush_mode:
+	if _draining or _game_over or _on_hold() or _in_ambush_mode or _is_waiting():
 		return
 	if _client == null or _client.phase != "playing" or _choice_ui_open():
 		return
 	var pid := _client.waiting_for()
 	# Auto-drive AI players AND, in hotseat, the off-screen human (auto-pass). A
 	# human who owes an answer gives it through its UI, which re-schedules.
-	var auto_driven := _client.is_ai(pid) or (_hotseat and pid != _local_player
+	var auto_driven := _client.is_elsewhere(pid) or (_hotseat and pid != _local_player
 			and not DecisionRequests.is_blocked(_state))
 	if auto_driven and not _ai_timer.time_left > 0:
 		_ai_timer.start()
@@ -8702,7 +8719,7 @@ func _drain_passes() -> void:
 	if _draining:
 		_trace_drain("skip (already draining)")
 		return
-	if _client == null or not _game_start_events.is_empty():
+	if _client == null or not _game_start_events.is_empty() or _is_waiting():
 		return
 	_draining = true
 	_trace_drain("enter")
@@ -8733,8 +8750,8 @@ func _drain_passes() -> void:
 			break
 		var pid := _client.waiting_for()
 		var events: Array[GameEvent] = []
-		if _client.is_ai(pid):
-			events = _client.step()
+		if _client.is_elsewhere(pid):
+			events = await _client.next()
 		elif _hotseat and pid != _local_player:
 			# Hotseat off-screen human: auto-pass (hand hidden), unless they have
 			# a legal instant response — then stop the window for them.
@@ -8742,7 +8759,7 @@ func _drain_passes() -> void:
 				_trace_drain("break: ambush stop for %s" % pid)
 				_enter_ambush_mode(pid)
 				break
-			events = _pass_for(pid)
+			events = await _pass_for(pid)
 		else:
 			# Turbo auto-passes the human's own just-added top chain link even when they
 			# hold a legal instant (LIFO — they'll regain priority if the opponent reacts).
@@ -8763,7 +8780,7 @@ func _drain_passes() -> void:
 					_log_entry("[color=#667]-- F auto-passed %s --[/color]" \
 							% _describe_priority_stop_reason())
 				_mark_priority_info_seen()
-				events = _pass_for(pid)
+				events = await _pass_for(pid)
 			elif LAYER2_NOTHING_CHANGED_AUTOPASS and not owns_top \
 					and not _human_has_new_info(pid):
 				# Layer 2 (mode-independent "nothing changed" auto-pass): the chain
@@ -8772,7 +8789,7 @@ func _drain_passes() -> void:
 				# pass, there's just nothing new to prompt the human about —
 				# so auto-pass regardless of Turbo/Tactical.
 				_mark_priority_info_seen()
-				events = _pass_for(pid)
+				events = await _pass_for(pid)
 			elif not owns_top and (_turbo_mode or _wrap_up_active) \
 					and not _router.has_any_legal_play(true):
 				# Layer 3 (Turbo / wrap-up burst): something changed, but there's
@@ -8791,7 +8808,7 @@ func _drain_passes() -> void:
 					_log_entry("[color=#667]-- Turbo skipped %s (no legal response) --[/color]" \
 							% _describe_priority_stop_reason())
 				_mark_priority_info_seen()
-				events = _pass_for(pid)
+				events = await _pass_for(pid)
 			elif not owns_top:
 				# Something changed AND you have a legal response (or you're in
 				# Tactical mode): stop and hand priority to the human. New opponent
@@ -8807,7 +8824,7 @@ func _drain_passes() -> void:
 				break
 			else:
 				_mark_priority_info_seen()
-				events = _pass_for(pid)
+				events = await _pass_for(pid)
 		if events.is_empty():
 			# THE freeze: a link resolved (or a pass fired) emitting nothing, so
 			# the loop stops with priority possibly parked on the other seat.
@@ -8840,7 +8857,7 @@ func _drain_passes() -> void:
 
 
 func _maybe_turbo_pass() -> void:
-	if _draining or _on_hold() or not (_turbo_mode or _wrap_up_active) \
+	if _draining or _on_hold() or _is_waiting() or not (_turbo_mode or _wrap_up_active) \
 			or not _state or not _router or _ai_owes_answer():
 		return
 	if _combat_point_ui_open():
@@ -9030,7 +9047,8 @@ func _is_opponent_action_window() -> bool:
 
 
 func _do_turbo_pass() -> void:
-	if not (_turbo_mode or _wrap_up_active) or not _state or not _router or _on_hold():
+	if not (_turbo_mode or _wrap_up_active) or not _state or not _router or _on_hold() \
+			or _is_waiting():
 		return
 	if _state.priority_player != _local_player or _type_of(_local_player) != "human":
 		return
@@ -9068,7 +9086,7 @@ func _do_turbo_pass() -> void:
 		_wrap_up_active = false
 		return
 	_mark_priority_info_seen()
-	_router.pass_priority_action()
+	await _router.pass_priority_action()
 	_refresh_ui()
 	_schedule_next_turn()
 
@@ -9188,7 +9206,7 @@ func _show_weapon_break_pay_inline(payload: Dictionary) -> void:
 
 func _resolve_weapon_break_pay(pay: bool) -> void:
 	_answer_choice("weapon_break",
-		func() -> Array: return _decide("choose_weapon_break_pay", pay))
+		func() -> Array: return await _decide("choose_weapon_break_pay", pay))
 
 
 # 2. THE PICK, handed to the STRIKER. Mandatory — the payment window was the only
@@ -9220,7 +9238,7 @@ func _show_weapon_break_choice_inline(payload: Dictionary) -> void:
 
 func _resolve_weapon_break_choice(weapon_id: String) -> void:
 	_answer_choice("weapon_break",
-		func() -> Array: return _decide("choose_weapon_break", weapon_id))
+		func() -> Array: return await _decide("choose_weapon_break", weapon_id))
 
 
 
@@ -9266,7 +9284,7 @@ func _dismiss_inert_warn_popup() -> void:
 
 func _on_inert_warn_confirm() -> void:
 	_dismiss_inert_warn_popup()
-	_router.confirm_inert_play()
+	await _router.confirm_inert_play()
 	_refresh_ui()
 	_drain_passes()
 
@@ -9302,7 +9320,7 @@ func _dismiss_timing_warning() -> void:
 
 func _on_timing_warn_confirm() -> void:
 	_dismiss_timing_warning()
-	_router.confirm_timing_warning()
+	await _router.confirm_timing_warning()
 	_refresh_ui()
 
 

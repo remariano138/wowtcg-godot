@@ -1608,7 +1608,7 @@ func _update_host_z(host_id: String) -> void:
 	var host_cn := card_nodes.get(host_id) as CardNode
 	if host_cn:
 		var n := _attachments_of(host_id).size()
-		host_cn.z_index = n + 1 if n > 0 else 0
+		host_cn.z_index = n + 1 if n > 0 else int(_is_hero_card(host_id))
 
 
 func _kill_pos_tween(card_id: String) -> void:
@@ -1716,6 +1716,31 @@ func reconcile_from_state(state, force := false) -> void:
 			cn.visible = not on_chain
 		cn.facing_degrees = _facing_for_zone(card.zone_id)
 		cn.settle_rotation(card.is_exhausted)
+
+
+# A board joined in the middle of a game: what the events on the way would have
+# drawn, taken from the state instead. Every card already has its node.
+func settle_from_state(state, db) -> void:
+	for card_id: String in card_nodes:
+		var card: CardInstance = state.get_card(card_id)
+		var cn := card_nodes[card_id] as CardNode
+		if card == null or cn == null:
+			continue
+		if card.face_down:
+			cn.show_card_back()
+		if card.zone_id.ends_with("_graveyard"):
+			cn.global_position = (zone_anchors[card.zone_id] as Node2D).global_position
+		elif card_id not in _hero_card_ids.values():
+			cn.update_damage(card.damage_taken)
+		if card.zone_id == "attached":
+			_attachment_hosts[card_id] = card.attached_to
+	for pid: String in _hero_card_ids:
+		var hero: String = _hero_card_ids[pid]
+		(card_nodes[hero] as CardNode).set_power_used(state.players[pid].has_used_hero_power)
+		refresh_hero_bar(pid, hero, state.get_current_hp(hero, db), state.get_max_hp(hero, db))
+	for zone_id: String in _zone_cards:
+		_relayout_zone(zone_id)
+	reconcile_from_state(state, true)
 
 
 # ── Input bridge ───────────────────────────────────────────────────────────────

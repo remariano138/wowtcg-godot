@@ -1025,6 +1025,15 @@ func _build_menu() -> void:
 	btn_box.add_theme_constant_override("separation", 16)
 	inner.add_child(btn_box)
 
+	var saved := SavedGame.peek()
+	if not saved.is_empty():
+		var continue_btn := Button.new()
+		continue_btn.text = "Continue"
+		continue_btn.tooltip_text = str(saved["table"].get("title", ""))
+		continue_btn.custom_minimum_size = Vector2(140, 40)
+		continue_btn.pressed.connect(_on_continue)
+		btn_box.add_child(continue_btn)
+
 	var quick_btn := Button.new()
 	quick_btn.text = "Quick Start"
 	quick_btn.custom_minimum_size = Vector2(140, 40)
@@ -1210,6 +1219,67 @@ func _on_quick_start() -> void:
 	_launch_game("human", resolved[0], "recommended", resolved[1])
 
 
+# ── Saved game ────────────────────────────────────────────────────────────────
+
+# Local games only: online, the match is the host's. A scene run by a test keeps
+# its hands off the player's save.
+func _save_turn() -> void:
+	if get_tree().current_scene != self and SavedGame.path == SavedGame.DEFAULT_PATH:
+		return
+	var written := SavedGame.write(_session, {
+		"title": "%s vs %s, turn %s" % [_p1_name, _p2_name, _turn_label(_session.state.turn_number)],
+		"types": [_p1_type, _p2_type], "decks": [_last_p1_deck_id, _last_p2_deck_id],
+		"as_played": [_p1_deck_def.to_dict(), _p2_deck_def.to_dict()]})
+	if not written:
+		push_warning("The game could not be saved in %s" % SavedGame.path)
+
+
+func _on_continue() -> void:
+	_menu_error_label.visible = false
+	if _db == null:
+		_db = CardDatabase.new()
+		_db.load_all()
+	var save := SavedGame.new()
+	var table: Dictionary = SavedGame.peek().get("table", {})
+	var types: Array = table.get("types", ["", ""])
+	var decks: Array = table.get("decks", ["", ""])
+	var ais := {"p1": _make_ai(types[0], decks[0]), "p2": _make_ai(types[1], decks[1])}
+	var problem := save.open(_db, ais)
+	if problem != "":
+		_show_menu_error(problem)
+		return
+	_prepare_table()
+	_seat_players(types[0], decks[0], types[1], decks[1])
+	_p1_ai = ais["p1"]
+	_p2_ai = ais["p2"]
+	_p1_deck_def = DeckDefinition.from_dict(table["as_played"][0])
+	_p2_deck_def = DeckDefinition.from_dict(table["as_played"][1])
+	_session = save.session
+	_open_table()
+	var opening := _session.phase == "mulligan"
+	_session.apply(save.last_move)   # the screen hears of it below
+	_session.turn_began.connect(_save_turn)
+	if _hotseat:   # hands stay hidden until the player whose turn begins takes the screen
+		_local_player = _session.state.next_player(_session.state.turn_player)
+	if not opening:
+		_draw_board()
+		_renderer.settle_from_state(_state, _db)
+	_host._update_all()
+	var events := await _client.next()
+	if opening:   # turn 1: the hands are final, the last mulligan is not shown again
+		_draw_board()
+		_renderer.settle_from_state(_state, _db)
+		while events[0].event_type != "mulligan_phase_ended":
+			events.pop_front()
+	for e: GameEvent in save.events:
+		_stats.record_event(e)
+	_log_entry("[color=#888]── Game continued ──[/color]")
+	EventBus.emit_events(events)
+	_refresh_ui()
+	_schedule_next_turn()
+	_maybe_turbo_pass()
+
+
 func _on_start_game(adjust: bool) -> void:
 	_menu_error_label.visible = false
 	var resolved := _resolve_matchup(
@@ -1324,18 +1394,22 @@ func _launch_game(p1_type: String, p1_deck_id: String,
 func _start_match(p1_type: String, p1_deck_id: String, p2_type: String, p2_deck_id: String,
 		p1_def: DeckDefinition, p2_def: DeckDefinition) -> void:
 	_prepare_table()
-	_p1_type = p1_type
-	_p2_type = p2_type
-	_hotseat = p1_type == "human" and p2_type == "human"
-	_local_player = "p1" if p1_type == "human" else ("p2" if p2_type == "human" else "p1")
-	_last_p1_deck_id = p1_deck_id
-	_last_p2_deck_id = p2_deck_id
+	_seat_players(p1_type, p1_deck_id, p2_type, p2_deck_id)
 	_p1_ai   = _make_ai(p1_type, p1_deck_id)
 	_p2_ai   = _make_ai(p2_type, p2_deck_id)
 	_p1_deck_def = p1_def
 	_p2_deck_def = p2_def
 	_setup_game_state(DeckManager.get_runtime_deck_from_def(p1_def),
 					  DeckManager.get_runtime_deck_from_def(p2_def))
+
+
+func _seat_players(p1_type: String, p1_deck_id: String, p2_type: String, p2_deck_id: String) -> void:
+	_p1_type = p1_type
+	_p2_type = p2_type
+	_hotseat = p1_type == "human" and p2_type == "human"
+	_local_player = "p1" if p1_type == "human" else ("p2" if p2_type == "human" else "p1")
+	_last_p1_deck_id = p1_deck_id
+	_last_p2_deck_id = p2_deck_id
 
 
 func _prepare_table() -> void:
@@ -2473,17 +2547,29 @@ func _setup_game_state(deck_p1: Deck, deck_p2: Deck) -> void:
 		{"id": "p1", "deck": deck_p1, "ai": _p1_ai},
 		{"id": "p2", "deck": deck_p2, "ai": _p2_ai},
 	])
+	_session.turn_began.connect(_save_turn)
+	_open_table()
+	_open_board()
+
+
+# This program hosts _session, and shows it.
+func _open_table() -> void:
 	# This screen sees what its human sees. Two seats share it in hotseat, and an
 	# all-AI match hides nothing from its audience.
 	var all_ai := _p1_type != "human" and _p2_type != "human"
 	_host = MatchHost.open(_session, LoopbackTransport.new())
 	_client = MatchClient.open_local(_host, [_local_player] if not _hotseat and not all_ai
 			else ["p1", "p2"])
-	_open_board()
 
 
 # Draw the match _client has just joined, wherever it is hosted, and begin.
 func _open_board() -> void:
+	_draw_board()
+	# Who goes first — prompt (normal start / rematch) or autopick random (Quick Start).
+	_choose_first_player()
+
+
+func _draw_board() -> void:
 	_stats.reset()   # fresh match stats before any card_moved/card_played fires
 	_deferred_choice_events.clear()
 
@@ -2510,7 +2596,7 @@ func _open_board() -> void:
 	# Spawn CardNodes for all zones that can contain visible cards.
 	for zone_id in ["p1_hero_row", "p1_hand", "p1_ally_row", "p1_resource_row", "p1_graveyard",
 					"p2_hero_row", "p2_hand", "p2_ally_row", "p2_resource_row", "p2_graveyard",
-					"chain"]:
+					"chain", "attached"]:
 		var color := Palette.SEAT_P1 if zone_id.begins_with("p1") else Palette.SEAT_P2
 		if zone_id == "chain":
 			color = Color(1.0, 1.0, 1.0)
@@ -2538,9 +2624,6 @@ func _open_board() -> void:
 	# call for the rest of the game reads the hero's name.
 	_p1_name = _short_hero_name("p1")
 	_p2_name = _short_hero_name("p2")
-
-	# Who goes first — prompt (normal start / rematch) or autopick random (Quick Start).
-	_choose_first_player()
 
 
 # Display name of a player's hero (for the who-goes-first labels).

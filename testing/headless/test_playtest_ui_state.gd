@@ -87,6 +87,7 @@ func _test_wrap_up_burst_ends_with_the_turn(pt: Node) -> void:
 	ok(s.turn_number == 2 and s.priority_player == "p1", "the game waits for the player again")
 	_check_pass_button(pt)
 	_check_keys(pt)
+	await _check_weapon_click(pt)
 	await _check_protect_label(pt)
 	Engine.time_scale = 1.0
 	GameTiming.animation_speed = speed
@@ -179,6 +180,51 @@ func _check_keys(pt: Node) -> void:
 	s.phase = keep[1]
 	s.priority_player = keep[2]
 	ok(pt._session.command_log.size() == moves, "and none since")
+
+
+# Left-clicking a weapon attacks with its wielder and strikes with it; with Dual
+# Wield the other weapon is then offered.
+func _check_weapon_click(pt: Node) -> void:
+	print("-- Left-click on a weapon: the hero attacks with it")
+	# The screen has its own names for cards (MatchView).
+	var view: MatchView = pt._host._views.values()[0]
+	var a := view._name("blade_a")
+	var b := view._name("blade_b")
+	for st: GameState in [pt._session.state, pt._state]:
+		var ids := ["blade_a", "blade_b"] if st == pt._session.state else [a, b]
+		for id: String in ids:   # Timeslicer: free strike, gives Dual Wield
+			st.cards[id] = CardInstance.create(id, "outland_225", "p1", "p1_hero_row")
+			st.zones["p1_hero_row"].card_ids.append(id)
+		st.turn_player = "p1"
+		st.phase = "action"
+		st.priority_player = "p1"
+		st.consecutive_passes = 0
+	var hero: String = pt._state.players["p1"].hero_instance_id
+	pt._state.get_card(a).is_exhausted = true
+	await pt._router.handle_card_click(a)
+	ok(pt._router._targeting_source == "", "an exhausted weapon does nothing")
+	pt._state.get_card(a).is_exhausted = false
+	await pt._router.handle_card_click(a)
+	ok(pt._router._targeting_source == hero and pt._router.preferred_strike_weapon == a,
+		"a ready one picks a target for the hero")
+	await pt._router.handle_card_click(pt._state.players["p2"].hero_instance_id)
+	for _i in 300:
+		if pt._in_strike_mode:
+			break
+		await get_tree().process_frame
+	ok(pt._state.combat_struck_weapons.get(hero, []) == [a], "it strikes without asking")
+	ok(pt._in_strike_mode and pt._strike_weapon_ids == [b], "then the other weapon is offered")
+	pt._on_card_clicked_scene(b)
+	for _i in 5:
+		await get_tree().process_frame
+	ok(pt._state.combat_struck_weapons.get(hero, []) == [a, b], "and strikes too")
+	for _i in 300:
+		if pt._state.combat_attacker == "":
+			break
+		if pt._state.priority_player == "p1":
+			_press(KEY_SPACE)
+		await get_tree().process_frame
+	ok(pt._state.combat_attacker == "", "the combat ends")
 
 
 # Passing the attack window opens the protect point: the button must follow at

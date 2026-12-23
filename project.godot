@@ -27,6 +27,10 @@ window/size/viewport_width=1920
 window/size/viewport_height=1080
 window/stretch/mode="canvas_items"
 
+[gui]
+
+theme/custom="res://renderer/ui_theme.tres"
+
 [physics]
 
 3d/physics_engine="Jolt Physics"
@@ -36,7 +40,3 @@ window/stretch/mode="canvas_items"
 rendering_device/driver.windows="d3d12"
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
-
-[gui]
-
-theme/custom="res://renderer/ui_theme.tres"

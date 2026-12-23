@@ -108,8 +108,18 @@ func _check_keys(pt: Node) -> void:
 	var moves: int = pt._session.command_log.size()
 	var controls: bool = pt._controls_window.visible
 	_press(KEY_ESCAPE)
-	ok(pt._controls_window.visible != controls, "Esc toggles the Controls window")
+	ok(pt._pause_menu != null and pt._controls_window.visible == controls, "Esc opens the menu")
+	ok(CardNode.input_shields.any(func(r: Rect2) -> bool: return r.encloses(pt.get_viewport_rect())),
+		"which keeps the mouse off the cards")
+	_press(KEY_SPACE)
+	_press(KEY_SPACE, true)
+	ok(pt._session.command_log.size() == moves, "and the keys off the game")
+	pt._pause_menu.settings_wanted.emit()
+	ok(pt._pause_menu == null and pt._controls_window.visible, "its Game Settings open the settings")
 	_press(KEY_ESCAPE)
+	ok(pt._pause_menu != null and not pt._controls_window.visible, "Esc goes back to the menu")
+	_press(KEY_ESCAPE)
+	ok(pt._pause_menu == null and not CardNode.input_shields.has(pt.get_viewport_rect()), "then to the game")
 	pt._x_dialog.visible = true
 	_press(KEY_T)
 	ok(pt._key_owner() == "x_dialog" and not pt._turbo_mode, "a letter typed in the X dialog stays there")
@@ -342,10 +352,10 @@ func _test_tool_window_resize(pt: Node) -> void:
 func _test_layer_ladder(pt: Node) -> void:
 	print("-- Layers: the order the overlays rely on")
 	ok(Layers.HUD < Layers.ENDGAME and Layers.ENDGAME < Layers.INSPECTOR
-		and Layers.INSPECTOR < Layers.MENU and Layers.MENU < Layers.HANDOFF
+		and Layers.INSPECTOR < Layers.MENU and Layers.MENU < Layers.PAUSE and Layers.PAUSE < Layers.HANDOFF
 		and Layers.HANDOFF < Layers.SIDE_DECK_SWAPPER
 		and Layers.SIDE_DECK_SWAPPER < Layers.SWAPPER_INSPECTOR,
-		"screens: HUD < endgame < inspector < menu < handoff < swapper < its inspector")
+		"screens: HUD < endgame < inspector < menu < pause < handoff < swapper < its inspector")
 	ok(Layers.HUD_TOOL_WINDOW < Layers.HUD_TOOL_WINDOW_FRONT
 		and Layers.HUD_TOOL_WINDOW_FRONT < Layers.HUD_CHOICE_POPUP
 		and Layers.HUD_CHOICE_POPUP < Layers.HUD_BROWSER_DIMMER
@@ -353,8 +363,7 @@ func _test_layer_ladder(pt: Node) -> void:
 		and Layers.HUD_BROWSER < Layers.HUD_OVER_BROWSER
 		and Layers.HUD_OVER_BROWSER < Layers.HUD_REPEAT_DIALOG,
 		"HUD: windows < choice popup < browser dimmer < browser < popups over it < repeat dialog")
-	ok(pt._hud.layer == Layers.HUD and pt._menu_layer.layer == Layers.MENU,
-		"the scene builds its layers from the constants")
+	ok(pt._hud.layer == Layers.HUD, "the scene builds its layers from the constants")
 	ok(SideDeckSwapper.HOST_LAYER == Layers.SIDE_DECK_SWAPPER, "the swapper hosts on its rung")
 
 func _test_ui_theme(pt: Node) -> void:

@@ -10,7 +10,7 @@ extends "res://testing/playtest/playtest.gd"
 # so you can verify the power is recognised as a legal play (the window HOLDS and
 # Elder Moorf highlights green) rather than being Turbo-skipped.
 #
-# HOW TO RUN: open specific_playtest.tscn > Play Scene. It skips the menu.
+# HOW TO RUN: open specific_playtest.tscn > Play Scene. It has no menu.
 #
 # WHAT TO LOOK FOR (press L for the game log):
 #   FIXED  → log shows "priority held for you (attack window opened)" and Elder
@@ -28,9 +28,6 @@ const P2_DECK := "horde_mage_tazo"
 
 func _ready() -> void:
 	super._ready()
-	# Skip the menu — jump straight into the scripted scenario.
-	if _menu_layer:
-		_menu_layer.visible = false
 	_p1_type = "human"
 	_p2_type = "recommended"
 	_p1_ai   = null
@@ -38,6 +35,11 @@ func _ready() -> void:
 	_last_p1_deck_id = P1_DECK
 	_last_p2_deck_id = P2_DECK
 	_setup_specific_scenario()
+
+
+# Nothing was asked for: the scenario is the game.
+func _take_request() -> void:
+	pass
 
 
 func _setup_specific_scenario() -> void:

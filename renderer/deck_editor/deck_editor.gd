@@ -20,7 +20,6 @@ extends Control
 # reading aid as the board's Alt inspector, here DeckUiKit.Inspector (shared
 # with the side-deck swapper) because this scene has no BoardRenderer.
 
-const PLAYTEST_SCENE := "res://playtest.tscn"
 const CATEGORY_LABELS := {"battle_ready": "Battle Ready", "ideas": "Ideas"}
 const LIST_LABELS: Array[String] = ["Main Deck", "Side Deck"]
 const TYPE_FILTERS: Array[String] = ["All types", "Ally", "Ability", "Equipment", "Quest"]
@@ -639,7 +638,7 @@ func _on_delete() -> void:
 
 
 func _on_back() -> void:
-	_guard_unsaved(func(): get_tree().change_scene_to_file(PLAYTEST_SCENE))
+	_guard_unsaved(func(): Screens.home(get_tree()))
 
 
 func _report(err: String, ok_msg: String) -> void:

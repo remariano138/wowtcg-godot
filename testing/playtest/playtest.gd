@@ -8,7 +8,7 @@ extends Node2D
 # CONTROLS:
 #   Click a green card in your hand  → plays it
 #   Spacebar / Enter                 → pass priority
-#   Escape                           → open/close the Controls panel
+#   Escape                           → open/close the menu
 #   Right-click (while targeting)    → cancel targeting
 #
 # WHAT THIS PROVES:
@@ -31,10 +31,6 @@ const RECONCILE_TICK      := 0.3
 
 # Deck lists live in res://decks/ and are served by DeckManager — this scene
 # only picks ids.
-const DECK_RANDOM := "random"
-const CAT_ALL           := 0
-const CAT_BATTLE_READY  := 1
-const CATEGORY_LABELS := ["All decks", "Battle Ready"]
 
 var _state:  GameState
 var _db:     CardDatabase
@@ -143,27 +139,13 @@ var _choice_peek_hides_hand: bool = false
 # (_on_targeting_cancelled) instead of through _on_discard_mode_ended.
 var _enter_play_peek: bool = false
 
-# ── Menu ───────────────────────────────────────────────────────────────────────
-var _menu_layer:  CanvasLayer
-var _p1_type_opt: OptionButton
-var _p1_deck_opt: OptionButton
-var _p2_type_opt: OptionButton
-var _p2_deck_opt: OptionButton
-var _p1_cat_opt:  OptionButton
-var _p2_cat_opt:  OptionButton
-var _p1_strategy_label: Label
-var _p2_strategy_label: Label
-var _p1_deck_ids: Array[String] = []   # dropdown index -> deck_id (last entry = DECK_RANDOM)
-var _p2_deck_ids: Array[String] = []
-var _p1_ai_types: Array[String] = []   # dropdown index -> type string ("human", "recommended", or an ai_id)
-var _p2_ai_types: Array[String] = []
-var _avoid_mirror_cb: CheckBox
+# ── Around the game ────────────────────────────────────────────────────────────
+var _pause_menu: PauseMenu
+var _back_to_pause := false   # the settings were opened from the menu
 # Layout aid only: the zone outline rectangles (resource grid, hero/ally rows).
 # Off by default — they exist to work out the board layout, not to play with.
-var _draw_zones_cb: CheckBox
 var _draw_zones := false
 var _zone_frames: Array[Panel] = []
-var _menu_error_label: Label
 var _status:     Label
 var _priority_label: Label
 var _phase_label:    Label
@@ -452,7 +434,7 @@ var _combat_highlight_ids: Array = []
 func _ready() -> void:
 	_snapshot_ui_defaults()   # FIRST: every var still holds its declared value
 	_build_scene()
-	_build_menu()
+	_take_request.call_deferred()
 
 
 # ── Per-game state reset ───────────────────────────────────────────────────────
@@ -472,7 +454,6 @@ func _ready() -> void:
 #     with a toggle, which a rematch must not forget.
 const KEEP_ACROSS_GAMES := [
 	"_p1_type", "_p2_type", "_hotseat",
-	"_p1_deck_ids", "_p2_deck_ids", "_p1_ai_types", "_p2_ai_types",
 	"_last_p1_deck_id", "_last_p2_deck_id",
 	"_draw_zones", "_turbo_mode", "_log_visible",
 ]
@@ -720,7 +701,7 @@ func _build_scene() -> void:
 	var strip_x: float = pass_x + 16.0
 
 	_cancel_btn = Button.new()
-	# Esc now opens the Controls panel, so retracting is this button's job alone.
+	# Esc opens the menu, so retracting is this button's job alone.
 	_cancel_btn.text     = "Retract last"
 	# Just below the block: it only appears while targeting, so giving it a
 	# permanent slot inside a bar would leave a hole the rest of the time.
@@ -816,7 +797,7 @@ func _build_scene() -> void:
 	# ── "Controls" window (was the bar's right third) ──────────────────────────
 	# Contents keep their former relative layout; the whole block is simply
 	# rebased from screen (1320, 960) to the window body's origin.
-	var ctl_body := _make_tool_window("Controls  [Esc]", Vector2(610, 205),
+	var ctl_body := _make_tool_window("Game Settings  [Esc]", Vector2(610, 205),
 		Vector2(1040, BOARD_MID_Y + 66))
 	_controls_window = ctl_body.get_parent() as Panel
 
@@ -859,7 +840,7 @@ func _build_scene() -> void:
 
 	# Control indications: docked at the window's far right, past the speed slider.
 	_mulligan_hint_label = _add_label(
-		"Left-click = play/place\nRight-click = options / cancel targeting\nEsc = this panel\nCtrl+Space/Enter = wrap up / end turn\nF = auto-pass combat windows\nL = game log",
+		"Left-click = play/place\nRight-click = options / cancel targeting\nEsc = menu\nCtrl+Space/Enter = wrap up / end turn\nF = auto-pass combat windows\nL = game log",
 		Vector2(468, 3), 10, Color(0.38, 0.38, 0.38), true, ctl_body)
 	_mulligan_hint_label.size = Vector2(128, 128)
 	_mulligan_hint_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -891,7 +872,7 @@ func _build_scene() -> void:
 	_speed_value_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
 	# No toggle buttons any more: the turn info they used to open is on the two
-	# turn strips, and the Controls panel is bound to Esc (see _input). That frees
+	# turn strips, and the settings are behind the Esc menu. That frees
 	# the whole band between the ally rows.
 	# Both windows start closed; clears any shield left over from a previous game.
 	_refresh_card_input_shields()
@@ -934,289 +915,101 @@ func _build_scene() -> void:
 		EventBus.game_event.connect(_on_game_event)
 
 
-# ── Menu ───────────────────────────────────────────────────────────────────────
-
-func _build_menu() -> void:
-	_menu_layer = CanvasLayer.new()
-	_menu_layer.layer = Layers.MENU
-	add_child(_menu_layer)
-
-	var overlay := ColorRect.new()
-	overlay.color = Color(0.05, 0.07, 0.09, 0.88)
-	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_menu_layer.add_child(overlay)
-
-	var panel := PanelContainer.new()
-	panel.set_anchors_preset(Control.PRESET_CENTER)
-	# Wide enough for the five-button row below ("Adjust decks and start" is the
-	# long one) — the panel grows to fit its content, but `position` is the
-	# hardcoded top-left of a CENTER preset, so it must be half the width.
-	panel.position = Vector2(-420, -170)
-	panel.custom_minimum_size = Vector2(840, 340)
-	_menu_layer.add_child(panel)
-
-	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 18)
-	panel.add_child(vbox)
-
-	var margin := MarginContainer.new()
-	for side in ["left", "right", "top", "bottom"]:
-		margin.add_theme_constant_override("margin_" + side, 24)
-	panel.add_child(margin)
-	var inner := VBoxContainer.new()
-	inner.add_theme_constant_override("separation", 18)
-	margin.add_child(inner)
-
-	var title := Label.new()
-	title.text = "WoW TCG — Match Setup"
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 20)
-	inner.add_child(title)
-
-	var ai_ids := DeckManager.list_ai_profile_ids()
-	_p1_ai_types = ["human", "recommended"]
-	_p1_ai_types.append_array(ai_ids)
-	_p2_ai_types = ["human", "recommended"]
-	_p2_ai_types.append_array(ai_ids)
-	var p1_labels: Array[String] = ["Human", "Recommended AI"]
-	for id in ai_ids:
-		p1_labels.append(DeckManager.ai_label(id))
-	var p2_labels: Array[String] = ["Human (hotseat)", "Recommended AI"]
-	for id in ai_ids:
-		p2_labels.append(DeckManager.ai_label(id))
-
-	inner.add_child(_player_row("Player 1", p1_labels, 0,
-		CAT_ALL,
-		func(opt): _p1_type_opt = opt, func(opt): _p1_cat_opt = opt, func(opt): _p1_deck_opt = opt))
-	_p1_strategy_label = _make_strategy_label()
-	inner.add_child(_p1_strategy_label)
-	# Default match-up is human vs human hotseat (Quick Start stays human vs AI).
-	inner.add_child(_player_row("Player 2", p2_labels, 0,
-		CAT_ALL,
-		func(opt): _p2_type_opt = opt, func(opt): _p2_cat_opt = opt, func(opt): _p2_deck_opt = opt))
-	_p2_strategy_label = _make_strategy_label()
-	inner.add_child(_p2_strategy_label)
-	_p1_cat_opt.item_selected.connect(func(idx): _repopulate_deck_opt("p1", idx))
-	_p2_cat_opt.item_selected.connect(func(idx): _repopulate_deck_opt("p2", idx))
-	_p1_deck_opt.item_selected.connect(func(_idx): _update_strategy_label("p1"))
-	_p2_deck_opt.item_selected.connect(func(_idx): _update_strategy_label("p2"))
-	_repopulate_deck_opt("p1", CAT_ALL)
-	_repopulate_deck_opt("p2", CAT_ALL)
-
-	_avoid_mirror_cb = CheckBox.new()
-	_avoid_mirror_cb.text = "Avoid mirror matches"
-	_avoid_mirror_cb.button_pressed = true
-	inner.add_child(_avoid_mirror_cb)
-
-	_draw_zones_cb = CheckBox.new()
-	_draw_zones_cb.text = "Draw zones"
-	_draw_zones_cb.tooltip_text = "Outline the resource / hero / ally zone rectangles (layout aid)"
-	_draw_zones_cb.button_pressed = _draw_zones
-	inner.add_child(_draw_zones_cb)
-
-	_menu_error_label = Label.new()
-	_menu_error_label.add_theme_color_override("font_color", Color(1.0, 0.4, 0.4))
-	_menu_error_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_menu_error_label.visible = false
-	inner.add_child(_menu_error_label)
-
-	var btn_box := HBoxContainer.new()
-	btn_box.alignment = BoxContainer.ALIGNMENT_CENTER
-	btn_box.add_theme_constant_override("separation", 16)
-	inner.add_child(btn_box)
-
-	var saved := SavedGame.peek()
-	if not saved.is_empty():
-		var continue_btn := Button.new()
-		continue_btn.text = "Continue"
-		continue_btn.tooltip_text = str(saved["table"].get("title", ""))
-		continue_btn.custom_minimum_size = Vector2(140, 40)
-		continue_btn.pressed.connect(_on_continue)
-		btn_box.add_child(continue_btn)
-
-	var quick_btn := Button.new()
-	quick_btn.text = "Quick Start"
-	quick_btn.custom_minimum_size = Vector2(140, 40)
-	quick_btn.pressed.connect(_on_quick_start)
-	btn_box.add_child(quick_btn)
-
-	var start_btn := Button.new()
-	start_btn.text = "Start Game"
-	start_btn.custom_minimum_size = Vector2(140, 40)
-	start_btn.pressed.connect(func(): _on_start_game(false))
-	btn_box.add_child(start_btn)
-
-	# Side-deck swapping is opt-in: "Start Game" locks in the decks as saved,
-	# this one opens the swapper first (see _run_side_deck_phase).
-	var adjust_btn := Button.new()
-	adjust_btn.text = "Adjust decks and start"
-	adjust_btn.custom_minimum_size = Vector2(190, 40)
-	adjust_btn.pressed.connect(func(): _on_start_game(true))
-	btn_box.add_child(adjust_btn)
-
-	var online_btn := Button.new()
-	online_btn.text = "Play online"
-	online_btn.custom_minimum_size = Vector2(140, 40)
-	online_btn.pressed.connect(_on_play_online)
-	btn_box.add_child(online_btn)
-
-	var editor_btn := Button.new()
-	editor_btn.text = "Deck Editor"
-	editor_btn.custom_minimum_size = Vector2(140, 40)
-	editor_btn.pressed.connect(func(): get_tree().change_scene_to_file("res://deck_editor.tscn"))
-	btn_box.add_child(editor_btn)
+# Has each player done anything in this action phase? (_on_pass_btn_pressed asks.)
+func _note_play(event: GameEvent) -> void:
+	if event.event_type == "action_proposed":
+		_played_this_action_phase[event.payload.get("player", "")] = true
+	elif event.event_type == "phase_changed" and event.payload.get("new") == "action":
+		_played_this_action_phase[event.payload.get("player", "")] = false
 
 
-func _player_row(label_text: String, type_items: Array, type_default: int,
-		cat_default: int,
-		type_cb: Callable, cat_cb: Callable, deck_cb: Callable) -> HBoxContainer:
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 10)
+# ── What to play ──────────────────────────────────────────────────────────────
 
-	var lbl := Label.new()
-	lbl.text = label_text
-	lbl.custom_minimum_size = Vector2(74, 0)
-	row.add_child(lbl)
-
-	var type_opt := OptionButton.new()
-	type_opt.custom_minimum_size = Vector2(145, 0)
-	for item in type_items:
-		type_opt.add_item(item)
-	type_opt.selected = type_default
-	row.add_child(type_opt)
-	type_cb.call(type_opt)
-
-	var cat_opt := OptionButton.new()
-	cat_opt.custom_minimum_size = Vector2(160, 0)
-	for item in CATEGORY_LABELS:
-		cat_opt.add_item(item)
-	cat_opt.selected = cat_default
-	row.add_child(cat_opt)
-	cat_cb.call(cat_opt)
-
-	var dlbl := Label.new()
-	dlbl.text = "Deck:"
-	row.add_child(dlbl)
-
-	var deck_opt := OptionButton.new()
-	deck_opt.custom_minimum_size = Vector2(185, 0)
-	row.add_child(deck_opt)
-	deck_cb.call(deck_opt)
-
-	return row
+# This scene plays the game it was opened for (Screens.table) and holds no menu:
+#   {"kind": "local", "types", "decks", "adjust", "ask_first", "draw_zones"}
+#   {"kind": "saved", "path"}
+#   {"kind": "online", "host", "client"}     host is null on the guest's side
+# Run on its own, it has nothing to play and goes home. A test starts its own game.
+func _take_request() -> void:
+	var request := Screens.request
+	Screens.request = {}
+	match request.get("kind", ""):
+		"local":
+			_draw_zones = request["draw_zones"]
+			_prompt_first_player = request["ask_first"]
+			_launch_game(request["types"][0], request["decks"][0], request["types"][1], request["decks"][1],
+					request["adjust"])
+		"saved":
+			_continue_saved(request["path"])
+		"online":
+			_start_online(request["host"], request["client"])
+		_:
+			if get_tree().current_scene == self:
+				_go_home()
 
 
-# Deck ids for one category dropdown value ("Random" sentinel not included).
-func _deck_ids_for_category(cat_index: int) -> Array[String]:
-	var index := DeckManager.get_available_decks()
-	if cat_index == CAT_BATTLE_READY:
-		return index.battle_ready.duplicate()
-	return index.all()
+func _go_home(why := "", page := "") -> void:
+	Screens.home(get_tree(), why, page)
 
 
-func _repopulate_deck_opt(player_key: String, cat_index: int) -> void:
-	var opt := _p1_deck_opt if player_key == "p1" else _p2_deck_opt
-	var stored: Array[String] = []
-	opt.clear()
-	# Sorted by the DISPLAY NAME, not the deck_id: the ids are filename stems
-	# ("horde_shaman_grennan_stormspeaker") while the dropdown shows the hero
-	# name, and DeckLibraryIndex.all() concatenates three per-category sorted
-	# lists — so without this the visible order looks arbitrary.
-	var entries: Array = []
-	for deck_id in _deck_ids_for_category(cat_index):
-		var deck_def := DeckManager.load_deck(deck_id)
-		if deck_def == null:
-			continue
-		entries.append({"id": deck_id, "name": deck_def.display_name})
-	entries.sort_custom(func(a, b) -> bool:
-		return String(a["name"]).naturalnocasecmp_to(String(b["name"])) < 0)
-	for entry in entries:
-		stored.append(String(entry["id"]))
-		opt.add_item(String(entry["name"]))
-	stored.append(DECK_RANDOM)
-	opt.add_item("Random")
-	opt.selected = stored.size() - 1   # default to Random
-	if player_key == "p1":
-		_p1_deck_ids = stored
+# ── The menu (Esc) ────────────────────────────────────────────────────────────
+
+func _open_pause_menu() -> void:
+	if _pause_menu:
+		return
+	var note := "Saved by itself as each turn begins."
+	if _is_online():
+		note = "The game goes on while this menu is open."
+	_pause_menu = PauseMenu.open(self, note, _cannot_save())
+	_refresh_card_input_shields()   # cards read the mouse by themselves
+	_pause_menu.resumed.connect(_close_pause_menu)
+	_pause_menu.settings_wanted.connect(func() -> void:
+		_close_pause_menu()
+		_back_to_pause = true
+		_set_window_open(_controls_window, true))
+	_pause_menu.save_wanted.connect(_save_now)
+	_pause_menu.home_wanted.connect(_leave_game.bind(_go_home))
+	_pause_menu.quit_wanted.connect(_leave_game.bind(func() -> void: Screens.quit(get_tree())))
+
+
+func _close_pause_menu() -> void:
+	if _pause_menu:
+		_pause_menu.queue_free()
+		_pause_menu = null
+		_refresh_card_input_shields()
+
+
+# Out of the settings, back where they were opened from.
+func _close_settings() -> void:
+	_set_window_open(_controls_window, false)
+	if _back_to_pause:
+		_back_to_pause = false
+		_open_pause_menu()
+
+
+# A local game can be continued; leaving an online one ends it for both.
+func _leave_game(action: Callable) -> void:
+	if _is_online():
+		MenuKit.ask(_pause_menu, "This ends the game for the other player too.", "Leave the game", action)
 	else:
-		_p2_deck_ids = stored
-	_update_strategy_label(player_key)
+		action.call()
 
 
-# A muted, wrapping one-line strategy blurb shown under a player's deck picker.
-func _make_strategy_label() -> Label:
-	var lbl := Label.new()
-	lbl.add_theme_font_size_override("font_size", 12)
-	lbl.add_theme_color_override("font_color", Color(0.7, 0.7, 0.75))
-	lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	lbl.custom_minimum_size = Vector2(520, 0)
-	return lbl
+# Why the game can't be saved now, "" when it can.
+func _cannot_save() -> String:
+	if _is_online():
+		return "An online game can't be saved."
+	if _session == null or not SavedGame.can_save(_session) or _choice_ui_open() or _client.busy:
+		return "To save, first finish what is under way (a choice, a combat, a card being played)."
+	return ""
 
 
-# Show the selected deck's strategy blurb (blank for Random / no strategy).
-func _update_strategy_label(player_key: String) -> void:
-	var opt := _p1_deck_opt if player_key == "p1" else _p2_deck_opt
-	var ids := _p1_deck_ids if player_key == "p1" else _p2_deck_ids
-	var lbl := _p1_strategy_label if player_key == "p1" else _p2_strategy_label
-	if lbl == null or opt.selected < 0 or opt.selected >= ids.size():
-		return
-	var deck_id := ids[opt.selected]
-	var text := ""
-	if deck_id != DECK_RANDOM:
-		var deck_def := DeckManager.load_deck(deck_id)
-		if deck_def != null:
-			text = deck_def.strategy
-	lbl.text = text
-
-
-# Resolve both deck picks, honoring "avoid mirror matches". Returns
-# [p1_deck_id, p2_deck_id], or [] if the matchup is a refused mirror.
-func _resolve_matchup(p1_pick: String, p1_pool: Array[String],
-		p2_pick: String, p2_pool: Array[String], avoid_mirror: bool) -> Array[String]:
-	if p1_pick != DECK_RANDOM and p2_pick != DECK_RANDOM:
-		if avoid_mirror and p1_pick == p2_pick:
-			return []
-		return [p1_pick, p2_pick]
-
-	var r1 := p1_pick
-	if r1 == DECK_RANDOM:
-		var pool := p1_pool.duplicate()
-		pool.erase(DECK_RANDOM)
-		if avoid_mirror and p2_pick != DECK_RANDOM:
-			pool.erase(p2_pick)
-		if pool.is_empty():
-			return []
-		r1 = pool.pick_random()
-
-	var r2 := p2_pick
-	if r2 == DECK_RANDOM:
-		var pool := p2_pool.duplicate()
-		pool.erase(DECK_RANDOM)
-		if avoid_mirror:
-			pool.erase(r1)
-		if pool.is_empty():
-			return []
-		r2 = pool.pick_random()
-
-	return [r1, r2]
-
-
-func _show_menu_error(msg: String) -> void:
-	_menu_error_label.text = msg
-	_menu_error_label.visible = true
-
-
-func _on_quick_start() -> void:
-	_menu_error_label.visible = false
-	var resolved := _resolve_matchup(
-		DECK_RANDOM, _deck_ids_for_category(CAT_ALL),
-		DECK_RANDOM, _deck_ids_for_category(CAT_BATTLE_READY),
-		_avoid_mirror_cb.button_pressed)
-	if resolved.is_empty():
-		_show_menu_error("No non-mirror matchup possible — uncheck 'Avoid mirror matches'.")
-		return
-	_prompt_first_player = false   # Quick Start autopicks random
-	_launch_game("human", resolved[0], "recommended", resolved[1])
+func _save_now() -> void:
+	var problem := _cannot_save()   # an AI may have moved since the menu opened
+	if problem == "" and not SavedGame.write(_session, _table_to_save(), SavedGame.new_path()):
+		problem = "The game could not be saved."
+	_pause_menu.note.text = problem if problem != "" else "Game saved."
+	_pause_menu.save_btn.disabled = true
 
 
 # ── Saved game ────────────────────────────────────────────────────────────────
@@ -1224,29 +1017,29 @@ func _on_quick_start() -> void:
 # Local games only: online, the match is the host's. A scene run by a test keeps
 # its hands off the player's save.
 func _save_turn() -> void:
-	if get_tree().current_scene != self and SavedGame.path == SavedGame.DEFAULT_PATH:
+	if get_tree().current_scene != self and SavedGame.folder == SavedGame.PLAYERS_FOLDER:
 		return
-	var written := SavedGame.write(_session, {
+	if not SavedGame.write(_session, _table_to_save(), SavedGame.auto_path()):
+		push_warning("The game could not be saved in %s" % SavedGame.folder)
+
+
+func _table_to_save() -> Dictionary:
+	return {
 		"title": "%s vs %s, turn %s" % [_p1_name, _p2_name, _turn_label(_session.state.turn_number)],
 		"types": [_p1_type, _p2_type], "decks": [_last_p1_deck_id, _last_p2_deck_id],
-		"as_played": [_p1_deck_def.to_dict(), _p2_deck_def.to_dict()]})
-	if not written:
-		push_warning("The game could not be saved in %s" % SavedGame.path)
+		"as_played": [_p1_deck_def.to_dict(), _p2_deck_def.to_dict()]}
 
 
-func _on_continue() -> void:
-	_menu_error_label.visible = false
-	if _db == null:
-		_db = CardDatabase.new()
-		_db.load_all()
+func _continue_saved(path: String) -> void:
+	_db = Screens.database()
 	var save := SavedGame.new()
-	var table: Dictionary = SavedGame.peek().get("table", {})
+	var table: Dictionary = SavedGame.peek(path).get("table", {})
 	var types: Array = table.get("types", ["", ""])
 	var decks: Array = table.get("decks", ["", ""])
 	var ais := {"p1": _make_ai(types[0], decks[0]), "p2": _make_ai(types[1], decks[1])}
-	var problem := save.open(_db, ais)
+	var problem := save.open(path, _db, ais)
 	if problem != "":
-		_show_menu_error(problem)
+		_go_home(problem)
 		return
 	_prepare_table()
 	_seat_players(types[0], decks[0], types[1], decks[1])
@@ -1273,25 +1066,16 @@ func _on_continue() -> void:
 			events.pop_front()
 	for e: GameEvent in save.events:
 		_stats.record_event(e)
+		_note_play(e)
 	_log_entry("[color=#888]── Game continued ──[/color]")
 	EventBus.emit_events(events)
-	_refresh_ui()
-	_schedule_next_turn()
-	_maybe_turbo_pass()
-
-
-func _on_start_game(adjust: bool) -> void:
-	_menu_error_label.visible = false
-	var resolved := _resolve_matchup(
-		_p1_deck_ids[_p1_deck_opt.selected], _p1_deck_ids,
-		_p2_deck_ids[_p2_deck_opt.selected], _p2_deck_ids,
-		_avoid_mirror_cb.button_pressed)
-	if resolved.is_empty():
-		_show_menu_error("Mirror match — pick different decks or uncheck 'Avoid mirror matches'.")
-		return
-	_prompt_first_player = true
-	_launch_game(_p1_ai_types[_p1_type_opt.selected], resolved[0],
-				 _p2_ai_types[_p2_type_opt.selected], resolved[1], adjust)
+	var go_on := func() -> void:
+		_refresh_ui()
+		_schedule_next_turn()
+		_maybe_turbo_pass()
+	if _hotseat and not _handoff_pending:   # saved during a turn: it doesn't begin now
+		_begin_handoff(_state.turn_player, "game continued", go_on)
+	go_on.call()
 
 
 # ── Online ────────────────────────────────────────────────────────────────────
@@ -1300,21 +1084,11 @@ func _on_start_game(adjust: bool) -> void:
 # it or makes it think: its moves come from the host, like an AI's.
 const REMOTE := "remote"
 
-func _on_play_online() -> void:
-	if _db == null:
-		_db = CardDatabase.new()
-		_db.load_all()
-	var screen := OnlineScreen.open(self, _db)
-	screen.cancelled.connect(screen.queue_free)
-	screen.started.connect(func(host: MatchHost, client: MatchClient) -> void:
-		screen.queue_free()
-		_start_online(host, client))
-
-
 func _start_online(host: MatchHost, client: MatchClient) -> void:
 	_host = host
 	_session = host.session if host else null
 	_client = client
+	_db = Screens.database()
 	_local_player = client.seats[0]
 	var mine := "ai" if client.is_ai(_local_player) else "human"
 	_p1_type = mine if _local_player == "p1" else REMOTE
@@ -1351,7 +1125,7 @@ func _on_other_player_left() -> void:
 	dialog.dialog_text = "The other player left, or the connection was lost."
 	dialog.ok_button_text = "Back to the menu"
 	for closed: Signal in [dialog.confirmed, dialog.canceled]:
-		closed.connect(func() -> void: get_tree().reload_current_scene())
+		closed.connect(func() -> void: _go_home())
 	add_child(dialog)
 	dialog.popup_centered()
 
@@ -1366,12 +1140,11 @@ func _launch_game(p1_type: String, p1_deck_id: String,
 	# instance authorizes the decks here and then runs the game (and any rematch,
 	# which calls _setup_game_state directly and skips this path entirely).
 	if _db == null:
-		_db = CardDatabase.new()
-		_db.load_all()
+		_db = Screens.database()
 	for pick in [["P1", p1_deck_id], ["P2", p2_deck_id]]:
 		var auth_errors := DeckManager.authorize_deck(pick[1], _db)
 		if not auth_errors.is_empty():
-			_show_menu_error("%s deck '%s' is not legal:\n%s"
+			_go_home("%s deck '%s' is not legal:\n%s"
 				% [pick[0], pick[1], "\n".join(auth_errors)])
 			return
 	# Zone outlines are a layout aid, not gameplay — the menu decides, and the
@@ -1386,7 +1159,7 @@ func _launch_game(p1_type: String, p1_deck_id: String,
 		[["p1", p1_type, p1_deck_id], ["p2", p2_type, p2_deck_id]],
 		func(p1_def: DeckDefinition, p2_def: DeckDefinition) -> void:
 			_start_match(p1_type, p1_deck_id, p2_type, p2_deck_id, p1_def, p2_def),
-		func() -> void: _menu_layer.visible = true,
+		func() -> void: _go_home("", "local"),
 		adjust)
 
 
@@ -1413,13 +1186,10 @@ func _seat_players(p1_type: String, p1_deck_id: String, p2_type: String, p2_deck
 
 
 func _prepare_table() -> void:
-	if _draw_zones_cb:
-		_draw_zones = _draw_zones_cb.button_pressed
 	_apply_zone_frame_visibility()
 	_log.clear()
 	_log_in_mulligan = false
 	_pending_exhaust.clear()
-	_menu_layer.visible = false
 
 
 # ── Side-deck swapping (between games) ────────────────────────────────────────
@@ -2466,6 +2236,8 @@ func _set_window_open(win: Panel, open: bool) -> void:
 # moves.
 func _refresh_card_input_shields() -> void:
 	var rects: Array[Rect2] = [PASS_BLOCK_RECT]
+	if _pause_menu:
+		rects.append(get_viewport_rect())
 	for win in [_turn_info_window, _controls_window, _chain_window]:
 		if win and is_instance_valid(win) and win.visible:
 			if win == _chain_window and _chain_shield_suspended():
@@ -2538,8 +2310,7 @@ func _setup_game_state(deck_p1: Deck, deck_p2: Deck) -> void:
 	# already loaded by _launch_game's deck authorization; the rematch path
 	# reuses that same instance and never reloads the CSVs.
 	if _db == null:
-		_db = CardDatabase.new()
-		_db.load_all()
+		_db = Screens.database()
 
 	# The session builds the full state: creates zones, places heroes, shuffles
 	# decks, draws 7-card starting hands.
@@ -3718,7 +3489,7 @@ func _input(event: InputEvent) -> void:
 		return
 	if event is InputEventMouseButton:
 		if event.pressed and event.button_index == MOUSE_BUTTON_RIGHT \
-				and not _handoff_pending and _right_click():
+				and not _handoff_pending and _pause_menu == null and _right_click():
 			get_viewport().set_input_as_handled()
 	elif event is InputEventKey and event.pressed and not event.echo:
 		if _press_key(_key_owner(), _key_name(event)):
@@ -3740,6 +3511,8 @@ func _key_name(event: InputEventKey) -> String:
 
 # The topmost thing that wants the keyboard.
 func _key_owner() -> String:
+	if _pause_menu:
+		return "menu"
 	if _handoff_pending:
 		return "handoff"
 	if not _inert_warn_nodes.is_empty():
@@ -3762,6 +3535,10 @@ func _key_owner() -> String:
 func _press_key(key_owner: String, key: String) -> bool:
 	var is_pass := key.ends_with("space") or key.ends_with("enter")
 	match key_owner:
+		"menu":
+			if key == "esc":
+				_close_pause_menu()
+			return true
 		"handoff":
 			if is_pass:
 				_confirm_handoff(_handoff_next_player, _handoff_on_confirm)
@@ -3810,7 +3587,10 @@ func _press_key(key_owner: String, key: String) -> bool:
 		"esc":
 			# One key, one function: cancelling a target is right-click, taking
 			# back a chain link is the Retract button.
-			_set_window_open(_controls_window, not _controls_window.visible)
+			if _controls_window.visible:
+				_close_settings()
+			else:
+				_open_pause_menu()
 		"t":
 			# Chaining several instants needs Tactical: Turbo auto-passes after
 			# each of the player's own links.
@@ -4475,7 +4255,7 @@ func _on_game_event(event: GameEvent, replay: bool = false) -> void:
 				_schedule_next_turn()
 				_maybe_turbo_pass()
 		"action_proposed":
-			_played_this_action_phase[event.payload.get("player", "")] = true
+			_note_play(event)
 			if event.payload.get("action_type", "") == "propose_combat":
 				_set_proposed_combat_highlight(
 					event.payload.get("attacker_id", ""), event.payload.get("defender_id", ""))
@@ -4598,7 +4378,7 @@ func _on_game_event(event: GameEvent, replay: bool = false) -> void:
 			_maybe_turbo_pass()
 		"phase_changed":
 			if event.payload.get("new") == "action":
-				_played_this_action_phase[event.payload.get("player", "")] = false
+				_note_play(event)
 				# Same self-heal as turn_changed: force a reconcile, ending any
 				# lingering pulse cue, so the active player starts their action
 				# phase with every card at its true ready/exhausted angle.
@@ -8584,6 +8364,7 @@ func _handle_game_over(payload: Dictionary) -> void:
 	if _game_over:
 		return   # already handled — game_over can fire twice if both heroes die simultaneously
 	_game_over = true
+	_close_pause_menu()
 	_end_playing_stage()
 	var is_draw: bool  = bool(payload.get("draw", false))
 	var winner: String = str(payload.get("winner", ""))
@@ -8650,18 +8431,18 @@ func _handle_game_over(payload: Dictionary) -> void:
 		_on_rematch(true))
 	btns.add_child(adjust_btn)
 	# Same round trip as the menu's Deck Editor button — the editor's own
-	# "◀ Back" returns to playtest.tscn, which boots the menu again.
+	# "◀ Back" returns to the home menu.
 	var editor_btn := Button.new()
 	editor_btn.text = "Deck Editor"
 	editor_btn.custom_minimum_size = Vector2(160, 40)
 	editor_btn.pressed.connect(func() -> void:
 		dialog.hide()
-		get_tree().change_scene_to_file("res://deck_editor.tscn"))
+		Screens.deck_editor(get_tree()))
 	btns.add_child(editor_btn)
 	var leave_btn := Button.new()
-	leave_btn.text = "Leave Game"
+	leave_btn.text = "Main Menu"
 	leave_btn.custom_minimum_size = Vector2(160, 40)
-	leave_btn.pressed.connect(func() -> void: get_tree().quit())
+	leave_btn.pressed.connect(func() -> void: _go_home())
 	btns.add_child(leave_btn)
 	if _is_online():   # to come (network plan A10-4)
 		rematch_btn.hide()
@@ -8683,8 +8464,8 @@ func _handle_game_over(payload: Dictionary) -> void:
 	if lose_art:
 		body.add_child(lose_art)
 	dialog.add_child(body)
-	# The titlebar close button still emits `canceled` — treat it as Leave Game.
-	dialog.canceled.connect(func() -> void: get_tree().quit())
+	# The titlebar close button still emits `canceled` — treat it as Main Menu.
+	dialog.canceled.connect(func() -> void: _go_home())
 	add_child(dialog)
 	# Wide enough for the six-column stat block below — the default size wraps it.
 	dialog.popup_centered(GAME_OVER_DIALOG_SIZE)
@@ -8816,7 +8597,7 @@ func _on_rematch(adjust: bool) -> void:
 			# Backing out of a rematch's swap screen returns to the menu. The
 			# rematch teardown already freed the menu layer along with the rest
 			# of the scene, so the honest way back is a fresh scene.
-			get_tree().reload_current_scene(),
+			_go_home(),
 		adjust)
 
 

@@ -166,12 +166,21 @@ func _test_lobby() -> void:
 # ── Two programs ──────────────────────────────────────────────────────────────
 
 func _open_menu() -> OnlineScreen:
-	_pt = load("res://playtest.tscn").instantiate()
-	add_child(_pt)
-	await get_tree().process_frame
+	Screens.stage = Node.new()
+	add_child(Screens.stage)
+	Screens.home(get_tree())
+	await _until(func() -> bool: return Screens.stage.get_child_count() == 1)
+	_pt = Screens.stage.get_child(0)   # the menu, then the table: see _follow()
 	await _shoot("menu")
-	_press("Play online")
-	return _pt.get_children().filter(func(c: Node) -> bool: return c is OnlineScreen).front()
+	_press("Online Game")
+	return _pt._page
+
+
+# The game started: the table took the menu's place.
+func _follow() -> void:
+	ok(await _until(func() -> bool: return Screens.stage.get_child_count() == 1 \
+			and "_client" in Screens.stage.get_child(0) and Screens.stage.get_child(0)._client != null, 15000), "the table opens")
+	_pt = Screens.stage.get_child(0)
 
 
 func _button(text: String) -> Button:
@@ -316,11 +325,12 @@ func _be_the_guest(port: int, leaves: bool) -> void:
 # The board opens by itself; answer the mulligan when our turn comes: the host
 # keeps, the guest draws again; the other way round when the guest leaves.
 func _reach_turn_one(me: String, redraws: bool) -> void:
+	await _follow()
 	ok(await _until(func() -> bool: return _pt._client != null and _pt._client.phase != "setup"), "the board opens")
 	await _shoot("board")
 	var other := "p2" if me == "p1" else "p1"
 	eq([_pt._local_player, _pt._client.seats, _pt._hotseat], [me, [me], false], "seated")
-	eq([_pt._host != null, _pt._menu_layer.visible], [me == "p1", false], "hosted at p1's")
+	eq(_pt._host != null, me == "p1", "hosted at p1's")
 	if me == _pt._client.state.next_player(_pt._state.first_player) and not _pt._mulligan_panel.visible:
 		ok(await _until(func() -> bool: return "your opponent to keep" in _pt._pass_btn.text), "told who decides first")
 	ok(await _until(func() -> bool: return _pt._mulligan_panel.visible, 15000), "asked about the mulligan")
@@ -343,6 +353,7 @@ func _reach_turn_one(me: String, redraws: bool) -> void:
 
 # A whole game between two people, one per program. It may be long; it may not stop.
 func _play_as_robot(me: String) -> void:
+	await _follow()
 	ok(await _until(func() -> bool: return _pt._client != null and _pt._client.phase != "setup", 15000), "the board opens")
 	GameTiming.animation_speed = 0.0
 	Engine.time_scale = 20.0
@@ -409,6 +420,7 @@ func _instant(me: String) -> PendingAction:
 # The AI's seats play by themselves; the human one keeps their hand, passes
 # and discards down to seven.
 func _play_with_ai(me: String) -> void:
+	await _follow()
 	var opened := await _until(func() -> bool: return _pt._client != null and _pt._client.phase != "setup", 15000)
 	ok(opened, "the board opens")
 	if not opened:

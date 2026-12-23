@@ -1,8 +1,9 @@
 extends Node
 
-# Saving as each turn begins, and "Continue". A robot plays a whole game in the
+# Saving as each turn begins or from the menu, "Continue" and "Load Game". A robot plays a whole game in the
 # real scene; every few turns the scene is closed and the game continued from its
-# file, and the board has to look the way it did.
+# file, and so it is in the middle of turns, saved by hand. The board has to look
+# the way it did.
 #
 #   -- --games=0:2 --mode=ai|hotseat
 
@@ -16,7 +17,9 @@ var _covered := {}   # what the compared boards had on them
 
 
 func _ready() -> void:
-	SavedGame.path = "user://test_save_%d.json" % OS.get_process_id()
+	SavedGame.folder = "user://test_saves_%d" % OS.get_process_id()
+	Screens.stage = Node.new()
+	add_child(Screens.stage)
 	add_child(_robot)
 	GameTiming.animation_speed = 0.0
 	Engine.time_scale = 20.0
@@ -34,7 +37,9 @@ func _ready() -> void:
 	for mode: String in modes:
 		for n: int in games:
 			await _play(mode, n)
-	DirAccess.remove_absolute(SavedGame.path)
+	for save: Dictionary in SavedGame.list():
+		SavedGame.delete(save["path"])
+	DirAccess.remove_absolute(SavedGame.folder)
 	print("compared: ", _covered)
 	print("\n=== Results: %d passed  %d failed ===" % [_pass, _fail])
 	get_tree().quit(0 if _fail == 0 else 1)
@@ -48,48 +53,69 @@ func ok(cond: bool, label: String) -> void:
 
 
 func _open() -> Node:
-	var pt: Node = load("res://playtest.tscn").instantiate()
-	add_child(pt)
-	for i in 3:
+	Screens.table(get_tree(), {})
+	return await _next_screen()
+
+
+# The screen that has just taken the place of the other.
+func _next_screen() -> Node:
+	for i in 4:
 		await get_tree().process_frame
-	return pt
+	return Screens.stage.get_child(0)
 
 
-func _close(pt: Node) -> void:
-	pt.queue_free()
-	await get_tree().process_frame
-	await get_tree().process_frame
-
-
-func _continue_button(pt: Node) -> Button:
-	for b: Button in pt._menu_layer.find_children("*", "Button", true, false):
-		if b.text == "Continue":
-			return b
-	return null
+func _go_home() -> HomeMenu:
+	Screens.home(get_tree())
+	return await _next_screen()
 
 
 func _put(text: String) -> void:
-	var f := FileAccess.open(SavedGame.path, FileAccess.WRITE)
+	DirAccess.make_dir_recursive_absolute(SavedGame.folder)
+	var f := FileAccess.open(SavedGame.auto_path(), FileAccess.WRITE)
 	f.store_string(text)
 
 
+func _buttons(node: Node, text: String) -> Array:
+	return node.find_children("*", "Button", true, false).filter(func(b: Button) -> bool: return b.text == text)
+
+
 func _test_refusals() -> void:
-	var pt := await _open()
-	ok(_continue_button(pt) == null, "nothing saved: no button")
-	await _close(pt)
+	var home := await _go_home()
+	ok(home._continue_btn.disabled, "nothing saved: nothing to continue")
+	for page in ["local", "load", "online"]:
+		home.open_page(page)
+		ok(home._page != null and not home._layer.visible, "%s: the page opens" % page)
+		await get_tree().process_frame
+		var panel: Control = home._page.find_children("*", "PanelContainer", true, false)[0]
+		ok(get_viewport().get_visible_rect().encloses(panel.get_global_rect()), "%s fits: %s" % [page, panel.get_global_rect()])
+		_buttons(home._page, "Back")[0].pressed.emit()
+		ok(home._page == null and home._layer.visible, "%s: and closes" % page)
 	for junk: String in ["", "{", "[]", "{\"version\": 3}"]:
 		_put(junk)
-		ok(SavedGame.peek().is_empty(), "an unreadable file is no save: %s" % junk)
+		ok(SavedGame.list().is_empty(), "an unreadable file is no save: %s" % junk)
 	_put(JSON.stringify({"version": {"protocol": 0}, "record": {}, "ais": {}, "table": {}}))
-	pt = await _open()
-	var panel: Control = pt._menu_layer.find_children("*", "PanelContainer", true, false)[0]
-	ok(get_viewport().get_visible_rect().encloses(panel.get_global_rect()), "the menu fits: %s" % panel.get_global_rect())
-	print("  menu ", panel.get_global_rect(), " screen ", get_viewport().get_visible_rect())
-	_continue_button(pt).pressed.emit()
-	ok(pt._menu_error_label.visible and "another version" in pt._menu_error_label.text \
-			and pt._menu_layer.visible, "another version: the menu says so")
-	await _close(pt)
-	DirAccess.remove_absolute(SavedGame.path)
+	home = await _go_home()
+	ok(home._continue_btn.disabled, "another version: not to be continued")
+	home.open_page("load")
+	ok(_buttons(home._page, "Load")[0].disabled, "another version: listed, but it can't be loaded")
+	home._load(SavedGame.auto_path())
+	await _next_screen()
+	home = await _next_screen()
+	ok(home is HomeMenu and home._message.visible and "another version" in home._message.text, "another version: back home, told why")
+	home.open_page("load")
+	_buttons(home._page, "Delete")[0].pressed.emit()
+	ok(FileAccess.file_exists(SavedGame.auto_path()), "deleting asks first")
+	var ask: ConfirmationDialog = home._page.find_children("*", "ConfirmationDialog", true, false)[0]
+	ask.confirmed.emit()
+	ok(SavedGame.list().is_empty(), "then deletes")
+	home = await _go_home()
+	home.open_page("local")
+	home._page.quick_start()
+	var pt := await _next_screen()
+	ok(pt._client != null and pt._p2_type == "recommended", "Quick Start opens the table")
+	pt._leave_game(pt._go_home)
+	ok(await _next_screen() is HomeMenu, "and the table goes back home")
+	SavedGame.delete(SavedGame.auto_path())
 
 
 # Turns that begin with a question or a power on the chain: it has to be there
@@ -121,7 +147,8 @@ func _test_busy_turn_starts() -> void:
 			var ais := s._ais.duplicate()
 			s._ais.clear()   # two people from here on
 			var def := DeckDefinition.new()
-			SavedGame.write(s, {"title": "", "types": ["human", "human"], "decks": ["", ""], "as_played": [def.to_dict(), def.to_dict()]})
+			SavedGame.write(s, {"title": "", "types": ["human", "human"], "decks": ["", ""], "as_played": [def.to_dict(), def.to_dict()]},
+					SavedGame.auto_path())
 			s._ais = ais
 			await _go_on_from(s, "turn %d begins with %s" % [s.state.turn_number, r.kind if r else "a chain"])
 	ok(asked > 0 and chained > 0, "busy turn starts: %d questions, %d chains" % [asked, chained])
@@ -129,8 +156,9 @@ func _test_busy_turn_starts() -> void:
 
 
 func _go_on_from(s: MatchSession, label: String) -> void:
-	var pt := await _open()
-	_continue_button(pt).pressed.emit()
+	var home := await _go_home()
+	home._continue_btn.pressed.emit()
+	var pt := await _next_screen()
 	await _settled(pt)
 	ok(pt._session != null and pt._session.command_log.size() >= s.command_log.size(), "%s: loaded" % label)
 	ok(pt._handoff_pending, "%s: the screen changes hands" % label)
@@ -147,7 +175,6 @@ func _go_on_from(s: MatchSession, label: String) -> void:
 	ok(stuck == "", "%s: and the game goes on %s" % [label, stuck])
 	while _robot.acting:
 		await get_tree().process_frame
-	await _close(pt)
 
 
 func _play(mode: String, n: int) -> void:
@@ -163,25 +190,57 @@ func _play(mode: String, n: int) -> void:
 	pt._launch_game(types[0], decks[n % decks.size()], types[1], decks[(n * 5 + 2) % decks.size()])
 	var loaded := 0
 	var next_load := 1
+	var by_hand := 0
 	var end := Time.get_ticks_msec() + MAX_MSEC
 	var stuck := ""
 	while not pt._game_over and stuck == "" and Time.get_ticks_msec() < end:
 		await get_tree().process_frame
 		stuck = _robot.stuck(pt)
-		if pt._state.turn_number >= next_load and FileAccess.file_exists(SavedGame.path) \
+		if pt._client != null and pt._client.phase == "playing" and not _robot.acting and not pt._client.busy \
+				and pt._state.phase == "action" and _robot.dice.randf() < 0.04:
+			var before := await _settled(pt)
+			if pt._game_over:
+				break
+			pt._open_pause_menu()
+			var allowed: bool = pt._cannot_save() == ""
+			ok(pt._pause_menu.save_btn.disabled != allowed, "%s: the button knows" % label)
+			if not allowed or before["handoff"]:
+				pt._close_pause_menu()
+				continue
+			var turn: int = pt._state.turn_number
+			pt._pause_menu.save_btn.pressed.emit()
+			ok(pt._pause_menu.note.text == "Game saved.", "%s: %s" % [label, pt._pause_menu.note.text])
+			var home := await _go_home()
+			home.open_page("load")
+			ok(not SavedGame.list()[0]["auto"], "%s: the newest comes first" % label)
+			_buttons(home._page, "Load")[0].pressed.emit()
+			pt = await _next_screen()
+			await _settled(pt)
+			if pt._handoff_pending:   # two people: the screen changes hands
+				_robot._press(KEY_SPACE)
+			var after := await _settled(pt)
+			_compare(before, after, "%s, during turn %d" % [label, turn])
+			for save: Dictionary in SavedGame.list():
+				if not save["auto"]:
+					SavedGame.delete(save["path"])
+			by_hand += 1
+			_robot.acting = false
+			_robot._last_moves = -1
+			continue
+		if pt._state.turn_number >= next_load and FileAccess.file_exists(SavedGame.auto_path()) \
 				and not _robot.acting and not pt._mulligan_panel.visible:
 			next_load = pt._state.turn_number + EVERY
 			var turn: int = pt._state.turn_number
 			var before := await _settled(pt)
-			var text := FileAccess.get_file_as_string(SavedGame.path)
-			await _close(pt)
-			pt = await _open()
-			var b := _continue_button(pt)
-			ok(b != null and "turn %s" % pt._turn_label(turn) in b.tooltip_text, "%s: the button names the game" % label)
-			b.pressed.emit()
+			var text := FileAccess.get_file_as_string(SavedGame.auto_path())
+			var label_of_turn: String = pt._turn_label(turn)
+			var home := await _go_home()
+			ok("turn " + label_of_turn in home._continue_note.text, "%s: the menu names the game" % label)
+			home._continue_btn.pressed.emit()
+			pt = await _next_screen()
 			var after := await _settled(pt)
 			_compare(before, after, "%s, turn %d" % [label, turn])
-			ok(FileAccess.get_file_as_string(SavedGame.path) == text, "%s: loading leaves the save alone" % label)
+			ok(FileAccess.get_file_as_string(SavedGame.auto_path()) == text, "%s: loading leaves the save alone" % label)
 			loaded += 1
 			_robot.acting = false
 			_robot._last_moves = -1
@@ -189,8 +248,7 @@ func _play(mode: String, n: int) -> void:
 		if not _robot.acting and not pt._client.busy:
 			_robot.act(pt)
 	ok(stuck == "" and loaded > 2, "%s: %s (loaded %d times)" % [label, stuck, loaded])
-	print("  %s: turn %d, over=%s, loaded %d times" % [label, pt._state.turn_number, pt._game_over, loaded])
-	await _close(pt)
+	print("  %s: turn %d, over=%s, loaded %d times, and %d saved by hand" % [label, pt._state.turn_number, pt._game_over, loaded, by_hand])
 
 
 # What is on screen once nothing moves any more and the match waits for a person.
@@ -234,7 +292,7 @@ func _picture(pt: Node) -> Dictionary:
 		stats[field] = pt._stats.get(field).duplicate()
 	return {"cards": cards, "bars": bars, "decks": pt._renderer._deck_counts.duplicate(), "stats": stats,
 			"match": JSON.stringify(pt._session.state.to_dict()).sha256_text(), "moves": pt._session.command_log.size(),
-			"button": pt._pass_btn.text, "asked": DecisionRequests.open_kind(pt._state), "handoff": pt._handoff_pending,
+			"button": pt._pass_btn.text, "played": pt._played_this_action_phase.get(pt._local_player, false), "asked": DecisionRequests.open_kind(pt._state), "handoff": pt._handoff_pending,
 			"seat": pt._local_player, "choice": pt._choice_ui_open()}
 
 

@@ -50,7 +50,7 @@
     },
     {
       "card_def_id": "azeroth_331",
-      "count": 1,
+      "count": 2,
       "_card_name": "Krol Blade"
     },
     {
@@ -65,12 +65,12 @@
     },
     {
       "card_def_id": "azeroth_43",
-      "count": 1,
+      "count": 2,
       "_card_name": "Rapid Fire"
     },
     {
       "card_def_id": "azeroth_40",
-      "count": 2,
+      "count": 1,
       "_card_name": "Master of the Hunt"
     },
     {
@@ -80,18 +80,13 @@
     },
     {
       "card_def_id": "azeroth_37",
-      "count": 2,
+      "count": 1,
       "_card_name": "Eagle Eye"
     },
     {
-      "card_def_id": "dark_portal_165",
-      "count": 1,
-      "_card_name": "Goldenmoon"
-    },
-    {
-      "card_def_id": "azeroth_42",
-      "count": 1,
-      "_card_name": "Old Bones"
+      "card_def_id": "azeroth_39",
+      "count": 2,
+      "_card_name": "Marked for Death"
     },
     {
       "card_def_id": "dark_portal_42",
@@ -109,14 +104,14 @@
       "_card_name": "Arcane Shot"
     },
     {
-      "card_def_id": "dark_portal_34",
-      "count": 4,
-      "_card_name": "Hootie"
-    },
-    {
       "card_def_id": "dark_portal_37",
       "count": 1,
       "_card_name": "Point Blank"
+    },
+    {
+      "card_def_id": "dark_portal_170",
+      "count": 4,
+      "_card_name": "Jeleane Nightbreeze"
     },
     {
       "card_def_id": "dark_portal_40",

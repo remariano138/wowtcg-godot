@@ -142,7 +142,7 @@ var local_player: String
 var _targeting_source:      String = ""   # instance_id of attacker / hero; "" = not targeting
 var _targeting_action_type: String = ""   # "propose_combat" or "activate_power"
 var _targeting_dmg_type:    String = ""   # damage type icon key (or "" for crosshair)
-# Weapon chosen via a weapon's "Attack" menu: auto-struck when the attacker's
+# Weapon chosen by clicking it, or via its "Attack" menu: auto-struck when the attacker's
 # strike point opens (rule 602.1), instead of prompting. "" = prompt as usual.
 var preferred_strike_weapon: String = ""
 var _in_discard_mode: bool = false        # true while player must choose cards to discard
@@ -403,7 +403,7 @@ func handle_card_click(instance_id: String) -> void:
 	if not card or card.controller != local_player:
 		return
 
-	# ── In-play ally / hero left-click → enter attack targeting ───────────────
+	# ── In-play ally / hero / weapon left-click → enter attack targeting ──────
 	if state.is_in_play(instance_id):
 		var zone := state.zones.get(card.zone_id) as Zone
 		if zone and zone.zone_type in ["ally_row", "hero_row"]:
@@ -418,6 +418,14 @@ func handle_card_click(instance_id: String) -> void:
 				var legal := StackResolver.get_legal_attackers(state, local_player, db)
 				if instance_id in legal:
 					start_attack_targeting(instance_id)
+					return
+				# A weapon: its wielder attacks and strikes with it. Only when the
+				# strike can be paid, as its green highlight says; the menu's
+				# "Attack" still sends the hero without it.
+				var wielder := _wielder_of(instance_id)
+				if wielder in legal and instance_id in StackResolver.get_strikeable_weapons(
+						state, local_player, wielder, db):
+					start_attack_targeting(wielder, instance_id)
 					return
 			# Left-click shortcut for the context menu's "Activate Power", on the
 			# powers whose whole use is a repeated count (Soul Link): answering
@@ -471,6 +479,18 @@ func handle_card_click(instance_id: String) -> void:
 	EventBus.emit_events(events)
 	await _pass_own_proposal(action)
 	refresh_highlights()
+
+
+# The hero who attacks with this card: the seated player's own, for a weapon in
+# their hero row (rule 303). "" for any other card.
+func _wielder_of(instance_id: String) -> String:
+	var card := state.get_card(instance_id)
+	var def := db.get_def(card.card_def_id) as CardDef if card and db else null
+	if not def or card.controller != local_player or card.zone_id != local_player + "_hero_row" \
+			or StackResolver._weapon_info(def).is_empty():
+		return ""
+	var ps := state.players.get(local_player) as PlayerState
+	return ps.hero_instance_id if ps else ""
 
 
 # Open the targeting flow for a count power (Soul Link) if this card has one and
@@ -1299,7 +1319,7 @@ func start_targeting(source_id: String, action_type: String,
 
 # Convenience wrapper: look up the attacker's dmg_type / ATK and enter combat targeting.
 # `weapon_id` is set when the player launched the attack off a specific weapon
-# ("Attack" on the weapon's context menu) — the strike is then a foregone
+# (a left-click on it, or "Attack" on its context menu) — the strike is then a foregone
 # conclusion, so the cursor previews the post-strike numbers instead of the bare
 # hero's.
 func start_attack_targeting(attacker_id: String, weapon_id: String = "") -> void:
@@ -3393,12 +3413,10 @@ func get_context_actions(instance_id: String) -> Array:
 			# character attacks as itself.
 			var attacker_id := instance_id
 			var preferred_weapon := ""
-			if zone.zone_type == "hero_row" and card.controller == local_player \
-					and not StackResolver._weapon_info(def).is_empty():
-				var ps_w := state.players.get(local_player) as PlayerState
-				if ps_w and ps_w.hero_instance_id != "":
-					attacker_id = ps_w.hero_instance_id
-					preferred_weapon = instance_id   # auto-strike with this weapon
+			var wielder := _wielder_of(instance_id)
+			if wielder != "":
+				attacker_id = wielder
+				preferred_weapon = instance_id   # auto-strike with this weapon
 
 			var legal_attackers := StackResolver.get_legal_attackers(state, local_player, db)
 			var can_attack := state.priority_player == local_player \

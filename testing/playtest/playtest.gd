@@ -7462,8 +7462,10 @@ func _handle_strike_point(payload: Dictionary) -> void:
 	if _ai_decides(striking_player):
 		return
 	if side == "attack" and _router.preferred_strike_weapon in weapon_ids:
-		# Human attacked via a specific weapon's "Attack" menu — auto-strike with
-		# it instead of prompting again (the weapon was already the player's pick).
+		# Human attacked via a specific weapon (left-click or "Attack" menu) —
+		# auto-strike with it instead of prompting again (it was already the
+		# player's pick). With Dual Wield the point re-opens for the other weapon,
+		# and that one does prompt.
 		var weapon_id: String = _router.preferred_strike_weapon
 		_router.preferred_strike_weapon = ""
 		var events := await _decide("choose_strike", weapon_id)

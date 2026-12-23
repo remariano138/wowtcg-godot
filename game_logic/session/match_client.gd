@@ -16,6 +16,8 @@ extends RefCounted
 # is about to show, never ahead of them. Several seats share a screen in hotseat,
 # and when two AIs play for an audience.
 
+# The connection to the host is gone. (Never for a host in this program.)
+signal lost_host()
 signal _arrived()
 
 var state := GameState.new()
@@ -55,7 +57,7 @@ static func open(p_transport: MatchTransport) -> MatchClient:
 
 # Both ends in this program: a screen for `seats`, already up to date.
 static func open_local(host: MatchHost, p_seats: Array) -> MatchClient:
-	var end := (host.transport as LoopbackTransport).join()
+	var end := host.local.join()
 	var c := open(end)
 	host.seat(end._id, p_seats)
 	c._take()
@@ -111,6 +113,8 @@ func request() -> DecisionRequest:
 
 
 func _on_message(_peer: int, message: Dictionary) -> void:
+	if message.get("type") not in ["update", "refused"]:
+		return   # the lobby's
 	_answered = maxi(_answered, message["answers"])
 	if message["answers"] > 0:
 		_refused = message["type"] == "refused"
@@ -124,6 +128,7 @@ func _on_left(_peer: int) -> void:
 	_answered = _sent
 	_refused = true
 	_arrived.emit()
+	lost_host.emit()
 
 
 func _take() -> Array[GameEvent]:

@@ -335,7 +335,7 @@ func to_command(data: Dictionary, state: GameState) -> MatchCommand:
 	var player: String = str(data.get("player_id", ""))
 	var cmd := MatchCommand.make(str(data.get("kind", "")), player if player in seats else viewer,
 			_unmask(data.get("value"), ids, state))
-	cmd.seq = int(data.get("seq", -1))
+	cmd.seq = data["seq"] if data.get("seq") is int else -1
 	return cmd
 
 

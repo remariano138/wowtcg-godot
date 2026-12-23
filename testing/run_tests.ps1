@@ -12,7 +12,7 @@ if (-not $godot) {
 }
 if (-not $godot -or -not (Test-Path $godot)) {
     Write-Host "Godot introuvable. Definir la variable GODOT, par ex. :"
-    Write-Host '  [Environment]::SetEnvironmentVariable("GODOT", "D:\Godot\Godot_v4.7.1-stable_win64.exe", "User")'
+    Write-Host '  [Environment]::SetEnvironmentVariable("GODOT", "D:\Godot\Godot_v4.7.2-stable_win64.exe", "User")'
     exit 2
 }
 

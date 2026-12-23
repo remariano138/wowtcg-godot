@@ -7,8 +7,8 @@ transport **ENet d'abord** (intégré à Godot, connexion par IP — LAN ou VPN 
 Objectif final : un exécutable Windows à partager entre amis. Les parties se
 jouent à **deux joueurs**, mais la structure doit **accepter N sièges**.
 
-> **Révision 2026-12-21.** Environnement réel : Windows, Godot **4.7.1**
-> (`D:\Godot\Godot_v4.7.1-stable_win64.exe`), runner `testing/run_tests.ps1`.
+> **Révision 2026-12-21.** Environnement réel : Windows, Godot **4.7.2**
+> (`D:\Godot\Godot_v4.7.2-stable_win64.exe`), runner `testing/run_tests.ps1`.
 > Ordre de travail : actions **A1–A11** (§ 4.1). Les questions d'images et de
 > VPN sont reportées à A11.
 
@@ -227,7 +227,7 @@ Le périmètre livré est « en ligne complet » ; les jalons ci-dessous sont le
 
 | Jalon | Contenu | Critère de sortie |
 |---|---|---|
-| **M0 — Remise en état** | ✅ Godot **4.7.1** (Windows) et runner `testing/run_tests.ps1` opérationnels ; scène principale `playtest.tscn` fonctionnelle. Ajouté : sièges génériques (A2, A3). Steam reporté après ENet | Une suite headless tourne en CI et échoue sur régression |
+| **M0 — Remise en état** | ✅ Godot **4.7.2** (Windows) et runner `testing/run_tests.ps1` opérationnels ; scène principale `playtest.tscn` fonctionnelle. Ajouté : sièges génériques (A2, A3). Steam reporté après ENet | Une suite headless tourne en CI et échoue sur régression |
 | **M1 — État sérialisable** | Sérialisation exhaustive de l'état et des événements + `schema_version` ; RNG dans l'état ; tests de round-trip | Round-trip champ par champ, échec si un champ n'est pas couvert |
 | **M2 — `MatchSession` headless** | `MatchSession`, `MatchCommand`, `MatchEvent` (audience), `DecisionRequest`, `MatchView` + redactor, `get_pending_decision`, extraction de la boucle de `playtest.gd`, IA côté hôte, `EventBus` sans pacing, `playtest.gd` branché sur la session en local | Parité locale hotseat/IA ; tests de redaction ; rejeu IA-vs-IA à graine fixe identique |
 | **M3 — Transport et protocole** | `MatchTransport`, `LoopbackTransport`, `SteamTransport`, `NetworkMatch`, messages et validation hôte, empreinte de contenu, hash d'état | Tests loopback : siège erroné, doublon, hors séquence et empreinte divergente refusés |
@@ -303,7 +303,7 @@ Chaque action est une PR testable ; le jeu solo fonctionne à chaque étape.
 
 ## 7. Prérequis et dépendances externes
 
-- **Godot installé** ✅ : **4.7.1 stable** sous Windows, runner headless
+- **Godot installé** ✅ : **4.7.2 stable** sous Windows, runner headless
   `testing/run_tests.ps1`. ENet est intégré au moteur : aucun prérequis pour
   le premier transport.
 - **GodotSteam et SteamMultiplayerPeer non installés** : l'installation de ces

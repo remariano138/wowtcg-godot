@@ -268,22 +268,31 @@ func setup(p_state: GameState, p_db, p_player: String) -> void:
 
 # ── Moves ─────────────────────────────────────────────────────────────────────
 # The three ways a click changes the game, all of them commands to the session.
-# A refused one returns no events; the caller emits the rest.
+# A refused one returns no events; the caller emits the rest. The answer may take
+# a moment to come from the host, hence the `await` in front of everything that
+# leads here; it is immediate when the host is this program.
+
+# Is a move still on its way? Until it lands the board is out of date, and clicks
+# are ignored.
+func _is_waiting() -> bool:
+	return session != null and session.get("busy") == true
+
+
 
 func _send(kind: String, player: String, value: Variant = null) -> Array[GameEvent]:
-	return session.apply(MatchCommand.make(kind, player, value))
+	return await session.apply(MatchCommand.make(kind, player, value))
 
 
 # The answer to an open decision, from whoever owes it.
 func _decide(kind: String, value: Variant = null) -> Array[GameEvent]:
-	return _send(kind, MatchCommands.owner_of(state, kind), value)
+	return await _send(kind, MatchCommands.owner_of(state, kind), value)
 
 
 func _submit(action: PendingAction) -> Array[GameEvent]:
 	var links := state.pending_actions.size()
 	var events: Array[GameEvent]
 	if action.action_type == "choose_enter_play_target":
-		events = _decide(action.action_type, action.params.get("target_id", ""))
+		events = await _decide(action.action_type, action.params.get("target_id", ""))
 	else:
 		# "_needs_target" and the like are the menus' notes to this router; the
 		# session takes no such parameter from a player.
@@ -291,7 +300,7 @@ func _submit(action: PendingAction) -> Array[GameEvent]:
 		for key: String in action.params:
 			if not key.begins_with("_"):
 				params[key] = action.params[key]
-		events = _send("submit_action", action.source_player,
+		events = await _send("submit_action", action.source_player,
 				{"action_type": action.action_type, "params": params})
 	_own_link = state.pending_actions.back() if state.pending_actions.size() > links else null
 	return events
@@ -309,7 +318,7 @@ func set_highlight_color(color: Color) -> void:
 
 # Called by BoardRenderer when a card visual is clicked.
 func handle_card_click(instance_id: String) -> void:
-	if not state:
+	if not state or _is_waiting():
 		return
 
 	# ── Modal mode choice open: clicking elsewhere abandons it, click proceeds ──
@@ -327,65 +336,65 @@ func handle_card_click(instance_id: String) -> void:
 
 	# ── Pet sacrifice mode: click sacrifices the chosen pet ──────────────────
 	if _in_pet_sacrifice_mode:
-		_handle_pet_sacrifice_click(instance_id)
+		await _handle_pet_sacrifice_click(instance_id)
 		return
 
 	# ── Equipment sacrifice mode: click destroys the chosen equipment ────────
 	if _in_equip_sacrifice_mode:
-		_handle_equip_sacrifice_click(instance_id)
+		await _handle_equip_sacrifice_click(instance_id)
 		return
 
 	# ── Unique sacrifice mode: click destroys the chosen Unique duplicate ────
 	if _in_unique_sacrifice_mode:
-		_handle_unique_sacrifice_click(instance_id)
+		await _handle_unique_sacrifice_click(instance_id)
 		return
 
 	# ── Form sacrifice mode: click destroys the chosen Form (shapeshift) ─────
 	if _in_form_sacrifice_mode:
-		_handle_form_sacrifice_click(instance_id)
+		await _handle_form_sacrifice_click(instance_id)
 		return
 
 	# ── Psychic Scream: click bounces the chosen own ally ────────────────────
 	if _in_scream_bounce_mode:
-		_handle_scream_bounce_click(instance_id)
+		await _handle_scream_bounce_click(instance_id)
 		return
 
 	# ── A New Plague: click destroys the chosen own ally ─────────────────────
 	if _in_plague_destroy_mode:
-		_handle_plague_destroy_click(instance_id)
+		await _handle_plague_destroy_click(instance_id)
 		return
 
 	# ── Kolkar: click turns the chosen own quest face down ───────────────────
 	if _in_quest_facedown_mode:
-		_handle_quest_facedown_click(instance_id)
+		await _handle_quest_facedown_click(instance_id)
 		return
 
 	# ── Discard mode: click discards the chosen hand card ─────────────────────
 	if _in_discard_mode:
-		_handle_discard_click(instance_id)
+		await _handle_discard_click(instance_id)
 		return
 
 	# ── Control-discard mode (Infernal): click a hand card to discard and keep
 	# control; declining goes through decline_control_discard() (pass button) ──
 	if _in_control_discard_mode:
-		_handle_control_discard_click(instance_id)
+		await _handle_control_discard_click(instance_id)
 		return
 
 	# ── Resource-place mode (Nightbloom): click a hand card to bury it as a
 	# face-down exhausted resource; declining goes through the pass button ──
 	if _in_resource_place_mode:
-		_handle_resource_place_click(instance_id)
+		await _handle_resource_place_click(instance_id)
 		return
 
 	# ── Hand-play mode (Seraph the Exalted): click an eligible ally card in
 	# hand to put it into play. MANDATORY — there is nothing to decline ───────
 	if _in_hand_play_mode:
-		_handle_hand_play_click(instance_id)
+		await _handle_hand_play_click(instance_id)
 		return
 
 	# ── Targeting mode: click selects the target ─────────────────────────────
 	if _targeting_source != "":
-		_handle_targeting_click(instance_id)
+		await _handle_targeting_click(instance_id)
 		return
 
 	if state.priority_player != local_player:
@@ -426,7 +435,7 @@ func handle_card_click(instance_id: String) -> void:
 						state, instance_id, local_player, db):
 				var needs_gy := not StackResolver.get_graveyard_search_requirement(qdef).is_empty()
 				if needs_gy:
-					start_graveyard_selection(instance_id)
+					await start_graveyard_selection(instance_id)
 					return
 				# "Exhaust N allies" completion cost (The Love Potion): pick the
 				# allies first. Nothing is paid until the popup confirms.
@@ -435,10 +444,10 @@ func handle_card_click(instance_id: String) -> void:
 					return
 				var quest_action := PendingAction.make("use_quest", local_player,
 					{"quest_id": instance_id})
-				var quest_events := _submit(quest_action)
+				var quest_events := await _submit(quest_action)
 				if not quest_events.is_empty():
 					EventBus.emit_events(quest_events)
-					_pass_own_proposal(quest_action)
+					await _pass_own_proposal(quest_action)
 					refresh_highlights()
 			return
 		# Any other in-play zone (e.g. an attachment in the "attached" zone) has
@@ -452,15 +461,15 @@ func handle_card_click(instance_id: String) -> void:
 		return
 	# A left-click is only a shortcut for the card's usual context-menu entry, so
 	# the pre-submission flows live in ONE place both paths call.
-	if _begin_play_from_hand(instance_id, action_type):
+	if await _begin_play_from_hand(instance_id, action_type):
 		return
 	var action := PendingAction.make(action_type, local_player,
 			_params_for(instance_id, action_type))
-	var events := _submit(action)
+	var events := await _submit(action)
 	if events.is_empty():
 		return
 	EventBus.emit_events(events)
-	_pass_own_proposal(action)
+	await _pass_own_proposal(action)
 	refresh_highlights()
 
 
@@ -518,7 +527,7 @@ func _begin_play_from_hand(instance_id: String, action_type: String) -> bool:
 	# cost." Ask only when it is a real decision — see _open_alt_cost_choice.
 	if _open_alt_cost_choice(instance_id):
 		return true
-	return _begin_play_flow(instance_id, action_type)
+	return await _begin_play_flow(instance_id, action_type)
 
 
 # Everything after the alternative-cost question. Split out so choose_alt_cost
@@ -558,7 +567,7 @@ func _begin_play_flow(instance_id: String, action_type: String) -> bool:
 	# _play_needs_target reads false for the card as a whole and would otherwise
 	# play it straight out of the hand with no prompts at all.
 	if action_type == "play_instant" and _is_multi_modal(instance_id):
-		_open_multi_modal(instance_id)
+		await _open_multi_modal(instance_id)
 		return true
 	if not needs_target:
 		return false
@@ -574,7 +583,7 @@ func _begin_play_flow(instance_id: String, action_type: String) -> bool:
 	# Crushing Blow: "choose one or both" — its own two-phase flow, since
 	# unlike every other sequential pick each half is independently skippable.
 	if _is_choose_destroy(instance_id):
-		_begin_choose_destroy(instance_id)
+		await _begin_choose_destroy(instance_id)
 		return true
 	# Skewer: the ally that will deal the damage is CHOSEN first (your party
 	# only), the ally it hits second.
@@ -616,7 +625,7 @@ func _handle_discard_click(instance_id: String) -> void:
 	var zone := state.zones.get(card.zone_id) as Zone
 	if not zone or zone.zone_type != "hand":
 		return
-	var events := _decide("choose_discard", instance_id)
+	var events := await _decide("choose_discard", instance_id)
 	if events.is_empty():
 		return
 	# Leave the mode before emitting: the last discard of a turn's wrap-up also
@@ -646,7 +655,7 @@ func _handle_control_discard_click(instance_id: String) -> void:
 	var zone := state.zones.get(card.zone_id) as Zone
 	if not zone or zone.zone_type != "hand":
 		return
-	var events := _decide("choose_control_discard", instance_id)
+	var events := await _decide("choose_control_discard", instance_id)
 	if events.is_empty():
 		return
 	EventBus.emit_events(events)
@@ -657,7 +666,7 @@ func _handle_control_discard_click(instance_id: String) -> void:
 func decline_control_discard() -> void:
 	if not _in_control_discard_mode:
 		return
-	var events := _decide("decline_control_discard")
+	var events := await _decide("decline_control_discard")
 	if events.is_empty():
 		return
 	EventBus.emit_events(events)
@@ -692,7 +701,7 @@ func _handle_resource_place_click(instance_id: String) -> void:
 	var zone := state.zones.get(card.zone_id) as Zone
 	if not zone or zone.zone_type != "hand":
 		return
-	var events := _decide("choose_hand_resource", instance_id)
+	var events := await _decide("choose_hand_resource", instance_id)
 	if events.is_empty():
 		return
 	EventBus.emit_events(events)
@@ -703,7 +712,7 @@ func _handle_resource_place_click(instance_id: String) -> void:
 func decline_hand_resource() -> void:
 	if not _in_resource_place_mode:
 		return
-	var events := _decide("decline_hand_resource")
+	var events := await _decide("decline_hand_resource")
 	if events.is_empty():
 		return
 	EventBus.emit_events(events)
@@ -734,7 +743,7 @@ func _handle_hand_play_click(instance_id: String) -> void:
 	var card := state.get_card(instance_id)
 	if not card or card.controller != local_player:
 		return
-	var events := _decide("choose_hand_play", instance_id)
+	var events := await _decide("choose_hand_play", instance_id)
 	if events.is_empty():
 		return
 	EventBus.emit_events(events)
@@ -766,10 +775,10 @@ func start_graveyard_selection(quest_id: String) -> void:
 	if candidates.is_empty() and int(req.get("min_count", 1)) == 0:
 		var complete := PendingAction.make("use_quest", local_player,
 				{"quest_id": quest_id})
-		var complete_events := _submit(complete)
+		var complete_events := await _submit(complete)
 		if not complete_events.is_empty():
 			EventBus.emit_events(complete_events)
-			_pass_own_proposal(complete)
+			await _pass_own_proposal(complete)
 			refresh_highlights()
 		return
 	if candidates.size() < int(req.get("min_count", 1)):
@@ -992,7 +1001,7 @@ func confirm_graveyard_selection(selected_ids: Array) -> void:
 		if _is_expose_targets(pc_id) and _play_cost_gy_ids.is_empty():
 			_targeting_source      = pc_id
 			_targeting_action_type = pc_action_type
-			_submit_expose()
+			await _submit_expose()
 			return
 		start_targeting(pc_id, pc_action_type,
 				_card_dmg_type(pc_id), _card_dmg_amount(pc_id))
@@ -1002,7 +1011,7 @@ func confirm_graveyard_selection(selected_ids: Array) -> void:
 		_gy_select_quest_id = ""
 		var action := PendingAction.make("use_quest", local_player,
 				{"quest_id": quest_id, "target_ids": selected_ids})
-		var events := _submit(action)
+		var events := await _submit(action)
 		if events.is_empty():
 			refresh_highlights()
 			return
@@ -1015,12 +1024,12 @@ func confirm_graveyard_selection(selected_ids: Array) -> void:
 		var target_id: String = selected_ids[0] if not selected_ids.is_empty() else ""
 		var action := PendingAction.make("activate_power", local_player,
 				{"hero_id": hero_id, "target_id": target_id})
-		var events := _submit(action)
+		var events := await _submit(action)
 		if events.is_empty():
 			refresh_highlights()
 			return
 		EventBus.emit_events(events)
-		_pass_own_proposal(action)
+		await _pass_own_proposal(action)
 		refresh_highlights()
 		return
 	if _gy_select_ability_id != "":
@@ -1042,12 +1051,12 @@ func confirm_graveyard_selection(selected_ids: Array) -> void:
 			rz_params["x_value"] = ability_x
 		var rz_action := PendingAction.make(_action_type_for(ability_id),
 				local_player, rz_params)
-		var rz_events := _submit(rz_action)
+		var rz_events := await _submit(rz_action)
 		if rz_events.is_empty():
 			refresh_highlights()
 			return
 		EventBus.emit_events(rz_events)
-		_pass_own_proposal(rz_action)
+		await _pass_own_proposal(rz_action)
 		refresh_highlights()
 		return
 	if _gy_select_ally_id != "":
@@ -1061,7 +1070,7 @@ func confirm_graveyard_selection(selected_ids: Array) -> void:
 					{"card_id": ally_id, "target_id": ap_target})
 			if not StackResolver.can_submit(state, ap_action, db):
 				break
-			var ap_events := _submit(ap_action)
+			var ap_events := await _submit(ap_action)
 			if ap_events.is_empty():
 				break
 			EventBus.emit_events(ap_events)
@@ -1116,12 +1125,12 @@ func confirm_ally_exhaust_selection(selected_ids: Array) -> void:
 	_ally_exhaust_quest_id = ""
 	var action := PendingAction.make("use_quest", local_player,
 			{"quest_id": quest_id, "ally_ids": selected_ids})
-	var events := _submit(action)
+	var events := await _submit(action)
 	if events.is_empty():
 		refresh_highlights()
 		return
 	EventBus.emit_events(events)
-	_pass_own_proposal(action)
+	await _pass_own_proposal(action)
 	refresh_highlights()
 
 
@@ -1145,7 +1154,7 @@ func start_pet_sacrifice_mode(candidate_ids: Array) -> void:
 func _handle_pet_sacrifice_click(instance_id: String) -> void:
 	if instance_id not in _pet_sacrifice_candidates:
 		return
-	var events := _decide("choose_pet_sacrifice", instance_id)
+	var events := await _decide("choose_pet_sacrifice", instance_id)
 	if events.is_empty():
 		return
 	EventBus.emit_events(events)
@@ -1176,7 +1185,7 @@ func start_equipment_sacrifice_mode(candidate_ids: Array) -> void:
 func _handle_equip_sacrifice_click(instance_id: String) -> void:
 	if instance_id not in _equip_sacrifice_candidates:
 		return
-	var events := _decide("choose_equipment_sacrifice", instance_id)
+	var events := await _decide("choose_equipment_sacrifice", instance_id)
 	if events.is_empty():
 		return
 	EventBus.emit_events(events)
@@ -1205,7 +1214,7 @@ func start_unique_sacrifice_mode(candidate_ids: Array) -> void:
 func _handle_unique_sacrifice_click(instance_id: String) -> void:
 	if instance_id not in _unique_sacrifice_candidates:
 		return
-	var events := _decide("choose_unique_sacrifice", instance_id)
+	var events := await _decide("choose_unique_sacrifice", instance_id)
 	if events.is_empty():
 		return
 	EventBus.emit_events(events)
@@ -1238,7 +1247,7 @@ func start_form_sacrifice_mode(candidate_ids: Array) -> void:
 func _handle_form_sacrifice_click(instance_id: String) -> void:
 	if instance_id not in _form_sacrifice_candidates:
 		return
-	var events := _decide("choose_form_sacrifice", instance_id)
+	var events := await _decide("choose_form_sacrifice", instance_id)
 	if events.is_empty():
 		return
 	EventBus.emit_events(events)
@@ -1385,7 +1394,7 @@ func start_scream_bounce_mode(candidate_ids: Array) -> void:
 func _handle_scream_bounce_click(instance_id: String) -> void:
 	if instance_id not in _scream_bounce_candidates:
 		return
-	var events := _decide("choose_scream_bounce", instance_id)
+	var events := await _decide("choose_scream_bounce", instance_id)
 	if events.is_empty():
 		return
 	_in_scream_bounce_mode = false
@@ -1399,7 +1408,7 @@ func _handle_scream_bounce_click(instance_id: String) -> void:
 func _handle_plague_destroy_click(instance_id: String) -> void:
 	if instance_id not in _plague_destroy_candidates:
 		return
-	var events := _decide("choose_plague_destroy", instance_id)
+	var events := await _decide("choose_plague_destroy", instance_id)
 	if events.is_empty():
 		return
 	_in_plague_destroy_mode = false
@@ -1426,7 +1435,7 @@ func start_quest_facedown_mode(candidate_ids: Array) -> void:
 func _handle_quest_facedown_click(instance_id: String) -> void:
 	if instance_id not in _quest_facedown_candidates:
 		return
-	var events := _decide("choose_quest_facedown", instance_id)
+	var events := await _decide("choose_quest_facedown", instance_id)
 	if events.is_empty():
 		return
 	_in_quest_facedown_mode = false
@@ -1471,7 +1480,7 @@ func targeting_is_mandatory() -> bool:
 func abort_targeting() -> void:
 	_reset_multi_modal()
 	multi_modal_prompt_closed.emit()
-	cancel_targeting()
+	await cancel_targeting()
 
 
 # Abort targeting — called by Escape key or scene logic.
@@ -1494,7 +1503,7 @@ func cancel_targeting() -> void:
 		# SELECTED_TARGET_COLOR by get_selected_target_ids().
 		_mm_target              = ""
 		targeting_cancelled.emit()
-		_advance_multi_modal()
+		await _advance_multi_modal()
 		return
 	_targeting_source       = ""
 	_targeting_action_type  = ""
@@ -1566,18 +1575,18 @@ func choose_alt_cost(shield_id: String) -> void:
 		return
 	_alt_cost_id = shield_id
 	var action_type := _action_type_for(card_id)
-	if _begin_play_flow(card_id, action_type):
+	if await _begin_play_flow(card_id, action_type):
 		return
 	# Nothing else to ask (a future targetless card on this cost): submit here,
 	# mirroring handle_card_click's fallback.
 	var action := PendingAction.make(action_type, local_player,
 			_params_for(card_id, action_type))
 	_alt_cost_id = ""
-	var events := _submit(action)
+	var events := await _submit(action)
 	if events.is_empty():
 		return
 	EventBus.emit_events(events)
-	_pass_own_proposal(action)
+	await _pass_own_proposal(action)
 	refresh_highlights()
 
 
@@ -1639,11 +1648,11 @@ func choose_modal_mode(mode_index: int) -> void:
 		var act := PendingAction.make(_action_type_for(card_id), local_player,
 			{"card_id": card_id, "mode": mode_index})
 		_targeting_mode = -1
-		var events := _submit(act)
+		var events := await _submit(act)
 		if events.is_empty():
 			return
 		EventBus.emit_events(events)
-		_pass_own_proposal(act)
+		await _pass_own_proposal(act)
 		refresh_highlights()
 		return
 	var parts := (modes[mode_index] as String).split(":")
@@ -1692,7 +1701,7 @@ func _open_multi_modal(card_id: String) -> void:
 	if _mm_queue.is_empty():
 		_reset_multi_modal()
 		return
-	_advance_multi_modal()
+	await _advance_multi_modal()
 
 
 # Ask about the next available mode, or submit once the queue is drained.
@@ -1700,7 +1709,7 @@ func _advance_multi_modal() -> void:
 	if _mm_card == "":
 		return
 	if _mm_queue.is_empty():
-		_submit_multi_modal()
+		await _submit_multi_modal()
 		return
 	var def := db.get_def(state.get_card(_mm_card).card_def_id) as CardDef
 	var modes := StackResolver.totem_modes(def)
@@ -1728,7 +1737,7 @@ func answer_multi_modal(yes: bool) -> void:
 	if yes:
 		_mm_chosen.append(_mm_current)
 	_mm_current = -1
-	_advance_multi_modal()
+	await _advance_multi_modal()
 
 
 func _submit_multi_modal() -> void:
@@ -1747,11 +1756,11 @@ func _submit_multi_modal() -> void:
 	if not StackResolver.can_submit(state, action, db):
 		refresh_highlights()
 		return
-	var events := _submit(action)
+	var events := await _submit(action)
 	if events.is_empty():
 		return
 	EventBus.emit_events(events)
-	_pass_own_proposal(action)
+	await _pass_own_proposal(action)
 	refresh_highlights()
 
 
@@ -1844,7 +1853,7 @@ func _handle_targeting_click(instance_id: String) -> void:
 	if _is_choose_destroy(_targeting_source) and _cd_phase >= 0:
 		if instance_id == _targeting_source:
 			if _cd_has_pick():
-				_finish_choose_destroy()
+				await _finish_choose_destroy()
 			return
 		var cd_key := _cd_slot_for(instance_id)
 		if cd_key == "":
@@ -1856,7 +1865,7 @@ func _handle_targeting_click(instance_id: String) -> void:
 		if not StackResolver.can_submit(state, cd_probe, db):
 			return
 		_cd_picks[cd_key] = instance_id
-		_advance_choose_destroy(0)
+		await _advance_choose_destroy(0)
 		return
 	# Expose Armor: X armor clicks, X already fixed by the additional cost.
 	# Handled AHEAD of the match for the same reason as Crushing Blow above -
@@ -1864,21 +1873,21 @@ func _handle_targeting_click(instance_id: String) -> void:
 	# _handle_ability_targeting_click and a branch inside the INSTANT handler
 	# would simply never be reached.
 	if _is_expose_targets(_targeting_source):
-		_handle_expose_click(instance_id)
+		await _handle_expose_click(instance_id)
 		return
 	match _targeting_action_type:
-		"propose_combat":            _handle_combat_targeting_click(instance_id)
-		"activate_power":            _handle_power_targeting_click(instance_id)
-		"activate_power_x":          _handle_x_power_targeting_click(instance_id)
-		"choose_enter_play_target":  _handle_enter_play_targeting_click(instance_id)
-		"choose_trigger_target":       _handle_trigger_targeting_click(instance_id)
-		"choose_death_target":       _handle_death_target_targeting_click(instance_id)
-		"choose_quest_ally_grant":     _handle_quest_ally_grant_targeting_click(instance_id)
-		"choose_quest_ready":        _handle_quest_ready_targeting_click(instance_id)
-		"choose_weapon_ready":       _handle_weapon_ready_targeting_click(instance_id)
-		"play_instant":              _handle_instant_targeting_click(instance_id)
-		"play_ability":              _handle_ability_targeting_click(instance_id)
-		"use_ally_power":            _handle_ally_power_targeting_click(instance_id)
+		"propose_combat":            await _handle_combat_targeting_click(instance_id)
+		"activate_power":            await _handle_power_targeting_click(instance_id)
+		"activate_power_x":          await _handle_x_power_targeting_click(instance_id)
+		"choose_enter_play_target":  await _handle_enter_play_targeting_click(instance_id)
+		"choose_trigger_target":       await _handle_trigger_targeting_click(instance_id)
+		"choose_death_target":       await _handle_death_target_targeting_click(instance_id)
+		"choose_quest_ally_grant":     await _handle_quest_ally_grant_targeting_click(instance_id)
+		"choose_quest_ready":        await _handle_quest_ready_targeting_click(instance_id)
+		"choose_weapon_ready":       await _handle_weapon_ready_targeting_click(instance_id)
+		"play_instant":              await _handle_instant_targeting_click(instance_id)
+		"play_ability":              await _handle_ability_targeting_click(instance_id)
+		"use_ally_power":            await _handle_ally_power_targeting_click(instance_id)
 
 
 func _handle_combat_targeting_click(instance_id: String) -> void:
@@ -1889,14 +1898,14 @@ func _handle_combat_targeting_click(instance_id: String) -> void:
 		})
 		_targeting_source = ""
 		targeting_cancelled.emit()
-		var events := _submit(action)
+		var events := await _submit(action)
 		if events.is_empty():
 			return
 		EventBus.emit_events(events)
-		_pass_own_proposal(action)
+		await _pass_own_proposal(action)
 		refresh_highlights()
 	elif instance_id == _targeting_source:
-		cancel_targeting()
+		await cancel_targeting()
 
 
 func _handle_enter_play_targeting_click(instance_id: String) -> void:
@@ -1904,15 +1913,15 @@ func _handle_enter_play_targeting_click(instance_id: String) -> void:
 		"source_card_id": _targeting_source, "target_id": instance_id,
 	})
 	if StackResolver.can_submit(state, action, db):
-		var events := _submit(action)
+		var events := await _submit(action)
 		EventBus.emit_events(events)
 		# cancel_targeting fires targeting_cancelled; playtest._on_targeting_cancelled
 		# checks pending_actions for an existing choose_enter_play_target before restarting.
-		cancel_targeting()
-		_pass_own_proposal(action)
+		await cancel_targeting()
+		await _pass_own_proposal(action)
 		refresh_highlights()
 	elif instance_id == _targeting_source:
-		cancel_targeting()
+		await cancel_targeting()
 
 
 func _handle_trigger_targeting_click(instance_id: String) -> void:
@@ -1921,8 +1930,8 @@ func _handle_trigger_targeting_click(instance_id: String) -> void:
 	# chain and opens a priority window (the emitted action_proposed drives the
 	# scene's _drain_passes) before the damage resolves (rule 501.1a / 410).
 	if instance_id in StackResolver.get_active_trigger_targets(state, db):
-		var events := _decide("choose_trigger_target", instance_id)
-		cancel_targeting()
+		var events := await _decide("choose_trigger_target", instance_id)
+		await cancel_targeting()
 		EventBus.emit_events(events)
 		# The scene resumes driving the turn (and handles any next queued totem).
 		trigger_target_resolved.emit()
@@ -1932,8 +1941,8 @@ func _handle_death_target_targeting_click(instance_id: String) -> void:
 	# Boneshanks death trigger. Mandatory, direct-call resolution (no chain) —
 	# like the totem choice. Resolving may open the next queued death trigger.
 	if instance_id in StackResolver.get_active_death_target_targets(state, db):
-		var events := _decide("choose_death_target", instance_id)
-		cancel_targeting()
+		var events := await _decide("choose_death_target", instance_id)
+		await cancel_targeting()
 		EventBus.emit_events(events)
 		death_target_resolved.emit()
 
@@ -1941,8 +1950,8 @@ func _handle_death_target_targeting_click(instance_id: String) -> void:
 func _handle_quest_ally_grant_targeting_click(instance_id: String) -> void:
 	# Hidden Enemies reward pick. Mandatory, direct-call resolution (no chain).
 	if instance_id in StackResolver.get_quest_ally_grant_targets(state, db):
-		var events := _decide("choose_quest_ally_grant_target", instance_id)
-		cancel_targeting()
+		var events := await _decide("choose_quest_ally_grant_target", instance_id)
+		await cancel_targeting()
 		EventBus.emit_events(events)
 		quest_flow_resolved.emit()
 
@@ -1952,8 +1961,8 @@ func _handle_quest_ready_targeting_click(instance_id: String) -> void:
 	# resolution (no chain). The pool depends on which reward opened the point,
 	# so ask the active-pool reader rather than naming a flavour here.
 	if instance_id in StackResolver.get_active_quest_ready_candidates(state, db):
-		var events := _decide("choose_quest_ready_target", instance_id)
-		cancel_targeting()
+		var events := await _decide("choose_quest_ready_target", instance_id)
+		await cancel_targeting()
 		EventBus.emit_events(events)
 		quest_flow_resolved.emit()
 
@@ -1963,8 +1972,8 @@ func _handle_weapon_ready_targeting_click(instance_id: String) -> void:
 	# chain) — the power's resolution is already done, this is the last half.
 	if instance_id in StackResolver.get_weapon_ready_candidates(
 			state, state.pending_weapon_ready_player, db):
-		var events := _decide("choose_weapon_ready", instance_id)
-		cancel_targeting()
+		var events := await _decide("choose_weapon_ready", instance_id)
+		await cancel_targeting()
 		EventBus.emit_events(events)
 		quest_flow_resolved.emit()
 
@@ -1973,11 +1982,11 @@ func _handle_ability_targeting_click(instance_id: String) -> void:
 	# Chain Lightning: up to 3 targets, one click per wave — see
 	# _handle_chain_lightning_click / _submit_chain_lightning below.
 	if _is_multi_target(_targeting_source):
-		_handle_chain_lightning_click(instance_id)
+		await _handle_chain_lightning_click(instance_id)
 		return
 	# Lightning Storm: one click per point of X (see _handle_divided_click).
 	if _is_divided_damage(_targeting_source):
-		_handle_divided_click(instance_id)
+		await _handle_divided_click(instance_id)
 		return
 	var action := PendingAction.make("play_ability", local_player,
 		_instant_params(_targeting_source, instance_id))
@@ -1985,13 +1994,13 @@ func _handle_ability_targeting_click(instance_id: String) -> void:
 		_targeting_source = ""
 		_targeting_x_value = 0
 		targeting_cancelled.emit()
-		var events := _submit(action)
+		var events := await _submit(action)
 		if not events.is_empty():
 			EventBus.emit_events(events)
-			_pass_own_proposal(action)
+			await _pass_own_proposal(action)
 		refresh_highlights()
 	elif instance_id == _targeting_source:
-		cancel_targeting()
+		await cancel_targeting()
 
 
 # ── Chain Lightning (azeroth_106) — up to 3 announced targets ─────────────────
@@ -2046,11 +2055,11 @@ func _chain_lightning_params(extra_target_id: String = "") -> Dictionary:
 func _handle_chain_lightning_click(instance_id: String) -> void:
 	if instance_id == _targeting_source:
 		if _chain_lightning_picked.is_empty():
-			cancel_targeting()
+			await cancel_targeting()
 		else:
 			# Clicking the source again after the mandatory 1st target skips
 			# any remaining optional targets, same as pressing Space.
-			_submit_chain_lightning()
+			await _submit_chain_lightning()
 		return
 	var max_n := _multi_target_max(_targeting_source)
 	if _chain_lightning_picked.size() >= max_n or instance_id in _chain_lightning_picked:
@@ -2061,7 +2070,7 @@ func _handle_chain_lightning_click(instance_id: String) -> void:
 		return
 	_chain_lightning_picked.append(instance_id)
 	if _chain_lightning_picked.size() >= max_n:
-		_submit_chain_lightning()
+		await _submit_chain_lightning()
 	else:
 		# Re-emit to refresh the cursor/status text and re-highlight remaining targets.
 		# Chain Lightning's amount steps down per target (3/2/1) — show the next one.
@@ -2076,11 +2085,11 @@ func _submit_chain_lightning() -> void:
 	_targeting_source       = ""
 	_chain_lightning_picked = []
 	targeting_cancelled.emit()
-	var events := _submit(action)
+	var events := await _submit(action)
 	if events.is_empty():
 		return
 	EventBus.emit_events(events)
-	_pass_own_proposal(action)
+	await _pass_own_proposal(action)
 	refresh_highlights()
 
 
@@ -2127,7 +2136,7 @@ func _divided_params(extra_target_id: String = "", probe := false) -> Dictionary
 
 func _handle_divided_click(instance_id: String) -> void:
 	if instance_id == _targeting_source:
-		cancel_targeting()
+		await cancel_targeting()
 		return
 	if _divided_picked.size() >= _targeting_x_value:
 		return
@@ -2137,7 +2146,7 @@ func _handle_divided_click(instance_id: String) -> void:
 		return
 	_divided_picked.append(instance_id)
 	if _divided_picked.size() >= _targeting_x_value:
-		_submit_divided()
+		await _submit_divided()
 		return
 	# Re-emit to refresh the "N / X target" prompt and the cursor's remaining
 	# point count; every legal ally stays legal (repeats are allowed).
@@ -2153,11 +2162,11 @@ func _submit_divided() -> void:
 	_divided_picked    = []
 	_targeting_x_value = 0
 	targeting_cancelled.emit()
-	var events := _submit(action)
+	var events := await _submit(action)
 	if events.is_empty():
 		return
 	EventBus.emit_events(events)
-	_pass_own_proposal(action)
+	await _pass_own_proposal(action)
 	refresh_highlights()
 
 
@@ -2212,7 +2221,7 @@ func _expose_params(extra_target_id: String = "", probe := false) -> Dictionary:
 
 func _handle_expose_click(instance_id: String) -> void:
 	if instance_id == _targeting_source:
-		cancel_targeting()
+		await cancel_targeting()
 		return
 	var want := _play_cost_gy_ids.size()
 	if _expose_picked.size() >= want or instance_id in _expose_picked:
@@ -2223,7 +2232,7 @@ func _handle_expose_click(instance_id: String) -> void:
 		return
 	_expose_picked.append(instance_id)
 	if _expose_picked.size() >= want:
-		_submit_expose()
+		await _submit_expose()
 		return
 	# Re-emit to refresh the "N / X target" prompt and drop the armor just picked
 	# out of the highlighted pool - unlike Lightning Storm, it can't be re-picked.
@@ -2240,11 +2249,11 @@ func _submit_expose() -> void:
 	_play_cost_gy_source = ""
 	_play_cost_gy_ids    = []
 	targeting_cancelled.emit()
-	var events := _submit(action)
+	var events := await _submit(action)
 	if events.is_empty():
 		return
 	EventBus.emit_events(events)
-	_pass_own_proposal(action)
+	await _pass_own_proposal(action)
 	refresh_highlights()
 
 
@@ -2288,18 +2297,18 @@ func _handle_instant_targeting_click(instance_id: String) -> void:
 		_targeting_action_type = ""
 		_targeting_dmg_type    = ""
 		targeting_cancelled.emit()
-		_advance_multi_modal()
+		await _advance_multi_modal()
 		return
 	if _is_multi_target(_targeting_source):
-		_handle_chain_lightning_click(instance_id)
+		await _handle_chain_lightning_click(instance_id)
 		return
 	if _is_divided_damage(_targeting_source):
-		_handle_divided_click(instance_id)
+		await _handle_divided_click(instance_id)
 		return
 	# Ravenous Bite: phase 1 picks the +ATK ally, phase 2 the -ATK ally.
 	if _is_atk_swing(_targeting_source) and _targeting_first_target == "":
 		if instance_id == _targeting_source:
-			cancel_targeting()
+			await cancel_targeting()
 			return
 		var probe := PendingAction.make("play_instant", local_player,
 			_instant_params(_targeting_source, instance_id))
@@ -2317,7 +2326,7 @@ func _handle_instant_targeting_click(instance_id: String) -> void:
 	# the damage it will deal (read again at resolution).
 	if _is_ally_atk_damage(_targeting_source) and _targeting_first_target == "":
 		if instance_id == _targeting_source:
-			cancel_targeting()
+			await cancel_targeting()
 			return
 		var sk_probe := PendingAction.make(_action_type_for(_targeting_source),
 			local_player, _instant_params(_targeting_source, instance_id))
@@ -2332,7 +2341,7 @@ func _handle_instant_targeting_click(instance_id: String) -> void:
 	# (own party only), phase 2 the destroy target.
 	if _is_play_cost_sacrifice(_targeting_source) and _targeting_first_target == "":
 		if instance_id == _targeting_source:
-			cancel_targeting()
+			await cancel_targeting()
 			return
 		var sac_probe := PendingAction.make(_action_type_for(_targeting_source),
 			local_player, _instant_params(_targeting_source, instance_id))
@@ -2347,7 +2356,7 @@ func _handle_instant_targeting_click(instance_id: String) -> void:
 	# Shock and Soothe: phase 1 picks the damage target, phase 2 the heal target.
 	if _is_instant_damage_and_heal(_targeting_source) and _targeting_first_target == "":
 		if instance_id == _targeting_source:
-			cancel_targeting()
+			await cancel_targeting()
 			return
 		var dh_probe := PendingAction.make("play_instant", local_player,
 			_instant_params(_targeting_source, instance_id))
@@ -2367,7 +2376,7 @@ func _handle_instant_targeting_click(instance_id: String) -> void:
 		_targeting_x_value = 0
 		_targeting_first_target = ""
 		targeting_cancelled.emit()
-		_submit_play_or_warn(action)
+		await _submit_play_or_warn(action)
 	elif instance_id == _targeting_source:
 		# Ravenous Bite phase 2: clicking the spell again steps back to the
 		# +ATK pick instead of cancelling the whole cast.
@@ -2398,7 +2407,7 @@ func _handle_instant_targeting_click(instance_id: String) -> void:
 				_card_dmg_type(_targeting_source), _card_dmg_amount(_targeting_source))
 			refresh_highlights()
 			return
-		cancel_targeting()
+		await cancel_targeting()
 
 
 func _handle_power_targeting_click(instance_id: String) -> void:
@@ -2414,7 +2423,7 @@ func _handle_power_targeting_click(instance_id: String) -> void:
 				targeting_started.emit(_targeting_source, "shadow", 0)   # re-emit: now in phase 2, shadow damage
 				refresh_highlights()
 			elif instance_id == _targeting_source:
-				cancel_targeting()
+				await cancel_targeting()
 		else:
 			# Phase 2: instance_id is the damage target.
 			var pet_card := state.get_card(_targeting_first_target)
@@ -2430,11 +2439,11 @@ func _handle_power_targeting_click(instance_id: String) -> void:
 				_targeting_source       = ""
 				_targeting_first_target = ""
 				targeting_cancelled.emit()
-				var events := _submit(action)
+				var events := await _submit(action)
 				if events.is_empty():
 					return
 				EventBus.emit_events(events)
-				_pass_own_proposal(action)
+				await _pass_own_proposal(action)
 				refresh_highlights()
 			elif instance_id == _targeting_first_target:
 				# Clicked the Pet again — go back to phase 1.
@@ -2453,7 +2462,7 @@ func _handle_power_targeting_click(instance_id: String) -> void:
 				targeting_started.emit(_targeting_source, "heal", 0)   # re-emit to update status
 				refresh_highlights()
 			elif instance_id == _targeting_source:
-				cancel_targeting()
+				await cancel_targeting()
 			return
 		else:
 			# Phase 2: instance_id is the heal target.
@@ -2466,11 +2475,11 @@ func _handle_power_targeting_click(instance_id: String) -> void:
 				_targeting_source       = ""
 				_targeting_first_target = ""
 				targeting_cancelled.emit()
-				var events := _submit(action)
+				var events := await _submit(action)
 				if events.is_empty():
 					return
 				EventBus.emit_events(events)
-				_pass_own_proposal(action)
+				await _pass_own_proposal(action)
 				refresh_highlights()
 			elif instance_id == _targeting_first_target:
 				# Clicked the damage target again — go back to phase 1.
@@ -2485,21 +2494,21 @@ func _handle_power_targeting_click(instance_id: String) -> void:
 	if StackResolver.can_submit(state, action, db):
 		_targeting_source = ""
 		targeting_cancelled.emit()
-		var events := _submit(action)
+		var events := await _submit(action)
 		if events.is_empty():
 			return
 		EventBus.emit_events(events)
-		_pass_own_proposal(action)
+		await _pass_own_proposal(action)
 		refresh_highlights()
 	elif instance_id == _targeting_source:
-		cancel_targeting()
+		await cancel_targeting()
 
 
 # The Retract button.
 func retract_last_action() -> void:
 	if not state or not StackResolver.can_retract(state, local_player):
 		return
-	var events := _send("retract", local_player)
+	var events := await _send("retract", local_player)
 	EventBus.emit_events(events)
 	refresh_highlights()
 
@@ -2545,7 +2554,7 @@ func confirm_repeat_count(n: int, then_pass: bool = false) -> void:
 			{"card_id": source, "target_id": target})
 		if not StackResolver.can_submit(state, action, db):
 			break
-		var events := _submit(action)
+		var events := await _submit(action)
 		if events.is_empty():
 			break
 		EventBus.emit_events(events)
@@ -2556,7 +2565,7 @@ func confirm_repeat_count(n: int, then_pass: bool = false) -> void:
 	# emit), and that version would then have passed for the wrong player, or
 	# silently done nothing.
 	if then_pass and state and state.priority_player == actor:
-		EventBus.emit_events(_send("pass_priority", actor))
+		EventBus.emit_events(await _send("pass_priority", actor))
 	refresh_highlights()
 
 
@@ -2580,7 +2589,7 @@ func _pass_own_proposal(action: PendingAction) -> void:
 		return
 	if state.pending_actions.is_empty() or state.pending_actions.back() != _own_link:
 		return
-	var pass_events := _send("pass_priority", local_player)
+	var pass_events := await _send("pass_priority", local_player)
 	EventBus.emit_events(pass_events)
 
 
@@ -2596,9 +2605,9 @@ func pass_priority_action() -> void:
 	# targets), instead of passing priority. Only meaningful once at least the
 	# mandatory 1st target has been chosen.
 	if _targeting_source != "" and not _chain_lightning_picked.is_empty():
-		_submit_chain_lightning()
+		await _submit_chain_lightning()
 		return
-	var events := _send("pass_priority", local_player)
+	var events := await _send("pass_priority", local_player)
 	EventBus.emit_events(events)
 	refresh_highlights()
 
@@ -3568,7 +3577,7 @@ func handle_context_action(action: PendingAction) -> void:
 			# Same pre-submission flows as a left-click (X dialog, modal choice,
 			# graveyard browser, one- or two-phase targeting) — the menu entry and
 			# the click shortcut must play the card the same way.
-			if _begin_play_from_hand(action.params.get("card_id", ""), action.action_type):
+			if await _begin_play_from_hand(action.params.get("card_id", ""), action.action_type):
 				return
 		"play_from_graveyard":
 			var gy_play := get_graveyard_playable_ids()
@@ -3584,7 +3593,7 @@ func handle_context_action(action: PendingAction) -> void:
 			return
 		"use_quest":
 			if action.params.get("_needs_gy_targets", false):
-				start_graveyard_selection(action.params.get("quest_id", ""))
+				await start_graveyard_selection(action.params.get("quest_id", ""))
 				return
 			# "Exhaust N allies" completion cost (The Love Potion): the context-menu
 			# entry opens the ally picker, same as a left-click. Nothing is paid
@@ -3676,16 +3685,16 @@ func handle_context_action(action: PendingAction) -> void:
 				_pending_timing_action = act
 				timing_warning_requested.emit(hero_id, warn)
 				return
-			var direct_power_events := _submit(act)
+			var direct_power_events := await _submit(act)
 			if direct_power_events.is_empty():
 				return
 			EventBus.emit_events(direct_power_events)
-			_pass_own_proposal(act)
+			await _pass_own_proposal(act)
 			refresh_highlights()
 			return
 	if state.priority_player != local_player:
 		return
-	var events := _submit(action)
+	var events := await _submit(action)
 	if events.is_empty():
 		return
 	EventBus.emit_events(events)
@@ -4265,7 +4274,7 @@ func _is_choose_destroy(card_id: String) -> bool:
 func _begin_choose_destroy(card_id: String) -> void:
 	_cd_source = card_id
 	_cd_picks  = {"target_id": "", "target_id_2": ""}
-	_advance_choose_destroy(0)
+	await _advance_choose_destroy(0)
 
 
 # Re-opens the pick with whichever kinds are still UNCHOSEN and still have a
@@ -4274,7 +4283,7 @@ func _begin_choose_destroy(card_id: String) -> void:
 func _advance_choose_destroy(_phase: int = 0) -> void:
 	var kinds := _cd_open_kinds()
 	if kinds.is_empty():
-		_finish_choose_destroy()
+		await _finish_choose_destroy()
 		return
 	_cd_phase = 0
 	_targeting_source      = _cd_source
@@ -4336,12 +4345,12 @@ func _finish_choose_destroy() -> void:
 	if not StackResolver.can_submit(state, action, db):
 		refresh_highlights()
 		return
-	var events := _submit(action)
+	var events := await _submit(action)
 	if events.is_empty():
 		refresh_highlights()
 		return
 	EventBus.emit_events(events)
-	_pass_own_proposal(action)
+	await _pass_own_proposal(action)
 	refresh_highlights()
 
 
@@ -4879,10 +4888,10 @@ func confirm_x_value(x_value: int) -> void:
 			var x_params := _params_for(x_card, x_type)
 			x_params["x_value"] = x_value
 			var x_action := PendingAction.make(x_type, local_player, x_params)
-			var x_events := _submit(x_action)
+			var x_events := await _submit(x_action)
 			if not x_events.is_empty():
 				EventBus.emit_events(x_events)
-				_pass_own_proposal(x_action)
+				await _pass_own_proposal(x_action)
 			refresh_highlights()
 			return
 		var x_dmg_type := _card_dmg_type(_targeting_source)
@@ -4956,13 +4965,13 @@ func _handle_x_power_targeting_click(instance_id: String) -> void:
 	_targeting_source  = ""
 	_targeting_x_value = 0
 	targeting_cancelled.emit()
-	var events := _submit(action)
+	var events := await _submit(action)
 	if events.is_empty():
 		# Restore targeting in case can_submit failed.
 		_targeting_source = src
 		return
 	EventBus.emit_events(events)
-	_pass_own_proposal(action)
+	await _pass_own_proposal(action)
 	refresh_highlights()
 
 
@@ -5004,7 +5013,7 @@ func _handle_ally_power_targeting_click(instance_id: String) -> void:
 				targeting_started.emit(_targeting_source, "heal", 0)
 				refresh_highlights()
 			elif instance_id == _targeting_source:
-				cancel_targeting()
+				await cancel_targeting()
 			return
 		else:
 			# Phase 2: instance_id is the heal target.
@@ -5024,7 +5033,7 @@ func _handle_ally_power_targeting_click(instance_id: String) -> void:
 			_targeting_source       = ""
 			_targeting_first_target = ""
 			targeting_cancelled.emit()
-			var events := _submit(action)
+			var events := await _submit(action)
 			if events.is_empty():
 				return
 			EventBus.emit_events(events)
@@ -5060,7 +5069,7 @@ func _handle_ally_power_targeting_click(instance_id: String) -> void:
 		_targeting_source       = ""
 		_targeting_first_target = ""
 		targeting_cancelled.emit()
-		var sd_events := _submit(sd_action)
+		var sd_events := await _submit(sd_action)
 		if sd_events.is_empty():
 			return
 		EventBus.emit_events(sd_events)
@@ -5093,7 +5102,7 @@ func _handle_ally_power_targeting_click(instance_id: String) -> void:
 	_targeting_source = ""
 	_targeting_x_value = 0
 	targeting_cancelled.emit()
-	var events := _submit(action)
+	var events := await _submit(action)
 	if events.is_empty():
 		return
 	EventBus.emit_events(events)
@@ -5135,16 +5144,16 @@ func _submit_play_or_warn(action: PendingAction) -> void:
 		_inert_pending = action
 		inert_play_confirm_requested.emit(card_id, msg)
 		return
-	_submit_play_now(action)
+	await _submit_play_now(action)
 
 
 func _submit_play_now(action: PendingAction) -> void:
-	var events := _submit(action)
+	var events := await _submit(action)
 	if events.is_empty():
 		refresh_highlights()
 		return
 	EventBus.emit_events(events)
-	_pass_own_proposal(action)
+	await _pass_own_proposal(action)
 	refresh_highlights()
 
 
@@ -5152,7 +5161,7 @@ func confirm_inert_play() -> void:
 	var action := _inert_pending
 	_inert_pending = null
 	if action:
-		_submit_play_now(action)
+		await _submit_play_now(action)
 
 
 func cancel_inert_play() -> void:
@@ -5184,12 +5193,12 @@ func play_from_graveyard(card_id: String) -> void:
 	if card_id == "" or not state:
 		return
 	var action := PendingAction.make("play_ally", local_player, {"card_id": card_id})
-	var events := _submit(action)
+	var events := await _submit(action)
 	if events.is_empty():
 		refresh_highlights()
 		return
 	EventBus.emit_events(events)
-	_pass_own_proposal(action)
+	await _pass_own_proposal(action)
 	refresh_highlights()
 
 
@@ -5248,11 +5257,11 @@ func confirm_timing_warning() -> void:
 	_pending_timing_action = null
 	if act == null or state.priority_player != local_player:
 		return
-	var events := _submit(act)
+	var events := await _submit(act)
 	if events.is_empty():
 		return
 	EventBus.emit_events(events)
-	_pass_own_proposal(act)
+	await _pass_own_proposal(act)
 	refresh_highlights()
 
 

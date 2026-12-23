@@ -104,7 +104,8 @@ func _setup_specific_scenario() -> void:
 	_state.consecutive_passes   = 1   # P2 (turn player) already passed in this window
 
 	_session = MatchSession.adopt(_state, _db, {"p2": _p2_ai})
-	_client = MatchClient.open(_session, ["p1"])
+	_host = MatchHost.open(_session, LoopbackTransport.new())
+	_client = MatchClient.open_local(_host, ["p1"])
 	_state = _client.state
 	_router.session = _client
 	_renderer.set_state_context(_state, _db)

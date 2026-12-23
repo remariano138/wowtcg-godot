@@ -40,7 +40,7 @@ func _ready() -> void:
 	_test_answers()
 	_test_deck_search()
 	_test_granted_menu()
-	_test_client()
+	await _test_client()
 	for g in range(first, first + count):
 		_dice.seed = g
 		_play(g)
@@ -273,45 +273,88 @@ func _test_deck_search() -> void:
 			return e.event_type == "card_revealed_from_deck").size(), 2, "deck search: then both are revealed")
 
 
-# MatchClient: one screen's copy of the match, for one seat or for two.
+func _known(st: GameState, zone: String) -> int:
+	return st.cards_in_zone(zone).filter(
+			func(c: CardInstance) -> bool: return c.card_def_id != "").size()
+
+
+# MatchHost and MatchClient: two screens, one match, nothing but messages between.
 func _test_client() -> void:
 	var s := _session(7)
-	var solo := MatchClient.open(s, ["p1"])
-	var state := solo.state
-	var named := func(st: GameState, zone: String) -> int:
-		return st.cards_in_zone(zone).filter(
-				func(c: CardInstance) -> bool: return c.card_def_id != "").size()
-	eq([named.call(state, "p1_hand"), named.call(state, "p2_hand")], [7, 0], "client: its own hand only")
-	solo.start("p1")
-	solo.apply(MatchCommand.make("mulligan", "p1", false))
-	s.apply(MatchCommand.make("mulligan", "p2", false))
+	var host := MatchHost.open(s, LoopbackTransport.new())
+	var a := MatchClient.open_local(host, ["p1"])
+	var b := MatchClient.open_local(host, ["p2"])
+	var state := a.state
+	eq([_known(state, "p1_hand"), _known(state, "p2_hand")], [7, 0], "client: its own hand only")
+	eq([_known(b.state, "p1_hand"), _known(b.state, "p2_hand")], [0, 7], "client: the other way round")
+	host.start("p1")
+	ok(not (await a.next()).is_empty() and not (await b.next()).is_empty(), "client: both are told of the start")
+	eq([a.phase, a.waiting_for(), a.is_elsewhere("p1"), b.is_elsewhere("p1")],
+		["mulligan", "p1", false, true], "client: who has to move, and where they are")
+	var screens := {"p1": a, "p2": b}
 	while s.state.phase != "action":
-		if s.waiting_for() == "p1":
-			ok(not solo.apply(MatchCommand.make("pass_priority", "p1")).is_empty(), "client: a move brings events")
-		else:
-			s.apply(MatchCommand.make("pass_priority", "p2"))
-	solo._collect()
-	ok(solo.state == state and state.phase == "action", "client: the same state object, up to date")
-	# It can't move for the other seat, whatever it writes.
+		var pid := s.waiting_for()
+		var kind := "mulligan" if s.phase == "mulligan" else "pass_priority"
+		var other: MatchClient = screens[s.state.next_player(pid)]
+		ok(not (await screens[pid].apply(MatchCommand.make(kind, pid, false if kind == "mulligan" else null))).is_empty(),
+			"client: a move brings events")
+		ok(not (await other.next()).is_empty(), "client: and the other screen hears of it")
+	ok(a.state == state and state.phase == "action", "client: the same state object, up to date")
+
+	# Refused: nothing changes, nobody else hears of it, no reason with card ids.
 	var moves := s.command_log.size()
-	solo.apply(MatchCommand.make("pass_priority", "p2"))
-	ok(s.command_log.back().player_id == "p1" and s.command_log.size() == moves + 1,
-		"client: speaks for its own seat")
+	eq([await b.apply(MatchCommand.make("pass_priority", "p2")), b.last_error], [[], "refused"], "host: not their turn")
+	await b.apply(MatchCommand.make("pass_priority", "p1"))
+	eq([b.last_error, s.command_log.size()], ["refused", moves], "host: nobody moves for another seat")
+	ok(a._inbox.is_empty(), "host: a refusal stays between the two")
+	# Straight down the wire, as a modified client could.
+	var pass_cmd := MatchCommand.make("pass_priority", "p1")
+	pass_cmd.seq = moves - 1
+	for bad: Dictionary in [{}, {"type": "start"}, {"type": "command"}, {"type": "command", "n": "1", "command": {}},
+			{"type": "command", "n": 9, "command": 3}, {"type": "command", "n": 9, "command": {}},
+			{"type": "command", "n": 9, "command": pass_cmd.to_dict()}]:
+		a.transport.send(MatchTransport.HOST, bad)
+	eq(s.command_log.size(), moves, "host: malformed or late, a message does nothing")
+	a._answered = a._sent
+	var stranger := (host.transport as LoopbackTransport).join()
+	pass_cmd.seq = moves
+	stranger.send(MatchTransport.HOST, {"type": "command", "n": 1, "command": pass_cmd.to_dict()})
+	eq(s.command_log.size(), moves, "host: a connection without a seat can't play")
+
+	# A distant host: the answer comes later, and a second click meanwhile is lost.
+	host.transport.set("delay", 2)
+	var got := []
+	var play := func() -> void: got.append(await a.apply(MatchCommand.make("pass_priority", "p1")))
+	play.call()
+	ok(got.is_empty() and a.busy and state.priority_player == "p1", "delay: the screen waits, unchanged")
+	play.call()
+	eq([got, a.last_error], [[[]], "busy"], "delay: one move at a time")
+	for _i in 4:
+		host.poll()
+		a.poll()
+		b.poll()
+	ok(got.size() == 2 and not got[1].is_empty() and not a.busy, "delay: then its events arrive")
+	eq(s.command_log.size(), moves + 1, "delay: played once")
+	host.transport.set("delay", 0)
+	await b.next()
+
 	# A card seen, then gone into the other hand: still known by its old name.
 	var hand: Zone = s.state.zones["p2_hand"]
 	var ally: String = hand.card_ids[0]
-	GameLogic.move_card(s.state, ally, "p2_ally_row")
-	s.state.priority_player = "p1"
-	solo.apply(MatchCommand.make("pass_priority", "p1"))
-	var name: String = solo.view._names[ally]
+	s._show(GameLogic.move_card(s.state, ally, "p2_ally_row"))
+	host._update_all()
+	await a.next()
+	var name: String = host._views[a.transport._id]._names[ally]
 	var def_id := s.state.get_card(ally).card_def_id
 	s._show(GameLogic.move_card(s.state, ally, "p2_hand"))
-	solo._collect()
+	host._update_all()
+	eq(state.get_card(name).zone_id, "p2_ally_row", "client: the state doesn't run ahead of the events taken")
+	await a.next()
 	eq(state.get_card(name).card_def_id, def_id, "client: remembers a card that left")
-	ok(state.cards_in_zone("p2_hand").all(func(c: CardInstance) -> bool: return c.card_def_id == ""),
-		"client: but not which one it is in that hand")
-	var both := MatchClient.open(_session(7), ["p1", "p2"])
-	eq([named.call(both.state, "p1_hand"), named.call(both.state, "p2_hand"), named.call(both.state, "p1_deck")],
+	eq(_known(state, "p2_hand"), 0, "client: but not which one it is in that hand")
+
+	var both := MatchClient.open_local(MatchHost.open(_session(7), LoopbackTransport.new()), ["p1", "p2"])
+	eq([_known(both.state, "p1_hand"), _known(both.state, "p2_hand"), _known(both.state, "p1_deck")],
 		[7, 7, 0], "client: a shared screen has both hands, no deck")
 
 

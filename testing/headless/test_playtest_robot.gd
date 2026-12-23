@@ -18,15 +18,13 @@ const MAX_SECONDS := 75
 
 var _pass := 0
 var _fail := 0
-var _dice := RandomNumberGenerator.new()
-var _brain := GenericAI.new()
+var _robot := RobotPlayer.new()
 var _checks := 0
 var _delay := 0
-var _acting := false   # a gesture is waiting for the host's answer
-var _seen := {}   # decision kinds a human answered through the UI
 
 
 func _ready() -> void:
+	add_child(_robot)
 	GameTiming.animation_speed = 0.0
 	Engine.time_scale = 20.0
 	var games := [0]
@@ -40,7 +38,7 @@ func _ready() -> void:
 	for mode: String in modes:
 		for n: int in games:
 			await _play(mode, n)
-	print("answered through the UI: ", _seen, ", boards checked: ", _checks)
+	print("answered through the UI: ", _robot.seen, ", boards checked: ", _checks)
 	print("\n=== Results: %d passed  %d failed ===" % [_pass, _fail])
 	get_tree().quit(0 if _fail == 0 else 1)
 
@@ -55,7 +53,7 @@ func _play(p_mode: String, n: int) -> void:
 	var mode := p_mode.trim_suffix("_far")
 	_delay = FAR_DELAY if mode != p_mode else 0
 	seed(n + 1)
-	_dice.seed = n + 1
+	_robot.dice.seed = n + 1
 	var pt: Node = load("res://playtest.tscn").instantiate()
 	add_child(pt)
 	await get_tree().process_frame
@@ -82,7 +80,9 @@ func _play(p_mode: String, n: int) -> void:
 
 func _finish_game(pt: Node, mode: String, label: String) -> void:
 	var last := ""
-	_acting = false
+	_robot.acting = false
+	_robot.start_watching()
+	var quiet := ""
 	var still := 0
 	var faulty := 0
 	var last_fault := ""
@@ -99,17 +99,19 @@ func _finish_game(pt: Node, mode: String, label: String) -> void:
 				pt._mulligan_awaiting_ack]
 		still = still + 1 if now == last else 0
 		last = now
+		if quiet == "" and _robot.stuck(pt).begins_with("no damage"):
+			quiet = _robot.stuck(pt)
 		var fault := _board_fault(pt)
 		faulty = faulty + 1 if fault != "" and fault == last_fault else 0
 		last_fault = fault
 		if faulty == FAULT_FRAMES:   # animations are over by then
 			ok(false, "%s: %s" % [label, fault])
-		if mode != "watch" and not _acting and not pt._client.busy:
-			_acting = true
-			_act_and_wait(pt)
+		if mode != "watch" and not _robot.acting and not pt._client.busy:
+			_robot.act(pt)
 	var s: GameState = pt._state
 	ok(still < STALL_FRAMES, "%s never stalls (turn %d)%s" % [label, s.turn_number,
 			"" if still < STALL_FRAMES else "\n" + _describe(pt)])
+	ok(quiet == "", "%s: somebody gets hurt %s" % [label, quiet])
 	ok(not pt._session.stalled, "%s: every AI had a legal answer" % label)
 	if pt._game_over:
 		ok(pt._session.phase == "game_over", "%s: the session is over too" % label)
@@ -148,120 +150,3 @@ func _describe(pt: Node) -> String:
 			pt._choice_ui_open(), pt._draining, pt._in_ambush_mode, pt._session.last_error,
 			pt._key_owner(), pt._pass_state(), pt._router._modal_pending_card, pt._modal_nodes.size(),
 			pt._session.command_log.back().to_dict()]
-
-
-# A real key press, through the viewport like the player's.
-func _press(keycode: Key, ctrl: bool = false) -> void:
-	var event := InputEventKey.new()
-	event.keycode = keycode
-	event.ctrl_pressed = ctrl
-	event.pressed = true
-	get_viewport().push_input(event)
-
-
-func _act_and_wait(pt: Node) -> void:
-	await _act(pt)
-	_acting = false
-
-
-# One gesture, if there is one to make.
-func _act(pt: Node) -> void:
-	if pt._handoff_pending:
-		_press(KEY_SPACE)
-		return
-	if pt._mulligan_panel.visible:
-		var redraw: bool = pt._mulligan_btn.visible and _dice.randf() < 0.5
-		(pt._mulligan_btn if redraw else pt._mulligan_ready_btn).pressed.emit()
-		return
-	if pt._session.phase != "playing" or pt._draining:
-		return
-	var r: DecisionRequest = pt._client.request()
-	if pt._session.request():
-		if r and pt._type_of(r.player_id) == "human" and await _answer(pt, r):
-			_seen[r.kind] = int(_seen.get(r.kind, 0)) + 1
-		return
-	match pt._key_owner():
-		"board":
-			pass
-		"popup":
-			var buttons: Array = pt._modal_nodes[0].find_children("*", "Button", true, false)
-			buttons[_dice.randi() % buttons.size()].pressed.emit()
-			return
-		_:
-			_press(KEY_ENTER if _dice.randf() < 0.5 else KEY_ESCAPE)
-			return
-	var pid: String = pt._state.priority_player
-	if pt._type_of(pid) != "human" or pt._router.local_player != pid:
-		return
-	if _dice.randf() < 0.3 and await _click_a_card(pt, pid):
-		return
-	var action := _brain.decide_action(pt._state, pt._db, pid)
-	if action:
-		var events: Array[GameEvent] = await pt._router._submit(action)
-		if not events.is_empty():
-			EventBus.emit_events(events)
-			await pt._router._pass_own_proposal(action)
-			pt._router.refresh_highlights()
-			return
-	if pt._in_ambush_mode:
-		pt._on_skip_pressed()
-	else:
-		# The key on the button must be the one that works.
-		var ctrl: bool = pt._pass_state().key == "Ctrl+Space"
-		if not ctrl and pt._pass_state().key != "Space":
-			return   # nothing to pass: a stall, unless an attack comes next
-		_press(KEY_SPACE, ctrl)
-
-
-# Answer an open decision with whatever is on screen for it. False: nothing is.
-func _answer(pt: Node, r: DecisionRequest) -> bool:
-	if pt._in_protect_mode:
-		var picks: Array = pt._protect_protectors + [""]
-		pt._resolve_protection(picks[_dice.randi() % picks.size()])
-		return true
-	var buttons: Array = []
-	for list: Array in pt.CHOICE_MODES.values().map(func(m: Array) -> Array: return pt.get(m[1])) \
-			+ [pt._quest_choice_nodes, pt._modal_nodes]:
-		for node: Node in list:
-			if is_instance_valid(node) and not node.is_queued_for_deletion():
-				buttons.append_array(node.find_children("*", "Button", true, false))
-	if not buttons.is_empty():
-		buttons[_dice.randi() % buttons.size()].pressed.emit()
-		return true
-	if pt._gy_dialog.visible:
-		var cards: Array = pt._gy_body.find_children("*", "Button", true, false).filter(
-				func(b: Button) -> bool: return b.toggle_mode and not b.disabled)
-		for b: Button in cards:
-			if pt._gy_selected.size() < pt._gy_max and not b.button_pressed:
-				b.button_pressed = true
-		_press(KEY_C)
-		return true
-	if pt._router.local_player != r.player_id or r.options.is_empty():
-		return false
-	var before: int = pt._session.command_log.size()
-	await pt._router.handle_card_click(str(r.options[_dice.randi() % r.options.size()]))
-	return pt._session.command_log.size() > before
-
-
-# A left click on something of ours, then on targets if it asks for one.
-func _click_a_card(pt: Node, pid: String) -> bool:
-	var s: GameState = pt._state
-	var ids: Array = []
-	for suffix in ["_hand", "_ally_row", "_hero_row"]:
-		ids.append_array(s.zones[pid + suffix].card_ids)
-	if ids.is_empty():
-		return false
-	var before: int = pt._session.command_log.size()
-	await pt._router.handle_card_click(ids[_dice.randi() % ids.size()])
-	if pt._router._targeting_source != "" and pt._client.request() == null:
-		var targets: Array = []
-		for zone in s.zones:
-			if zone.ends_with("_ally_row") or zone.ends_with("_hero_row"):
-				targets.append_array(s.zones[zone].card_ids)
-		for id: String in targets:
-			if pt._router._targeting_source == "":
-				break
-			await pt._router.handle_card_click(id)
-		if pt._router._targeting_source != "" and pt._client.request() == null:
-			await pt._router.cancel_targeting()
-	return pt._session.command_log.size() > before or pt._key_owner() != "board"

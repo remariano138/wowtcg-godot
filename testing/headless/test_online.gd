@@ -7,6 +7,7 @@ extends Node
 #   -- --guest_leaves   the same, but the guest leaves
 #   -- --ai=guest       the guest's seat is an AI's, the host passes for two turns
 #   -- --ai=both        an AI on each side, to the end of the game
+#   -- --robots=N       a RobotPlayer on each side, to the end of game N (its decks)
 #   -- --shots=DIR      and pictures of every step (not with --headless)
 #   -- --guest=PORT     the second program (started by this one)
 
@@ -20,6 +21,7 @@ var _fail := 0
 var _db: CardDatabase
 var _lobbies: Array = []
 var _shots := ""
+var _robots := -1   # the game two robots play
 var _ai := ""   # whose seat is an AI's: "guest", "both" or nobody's
 var _who := "host"
 var _pt: Node
@@ -39,6 +41,8 @@ func _ready() -> void:
 			_shots = arg.get_slice("=", 1)
 		elif arg.begins_with("--ai="):
 			_ai = arg.get_slice("=", 1)
+		elif arg.begins_with("--robots="):
+			_robots = int(arg.get_slice("=", 1))
 		elif arg.begins_with("--turns="):
 			_rounds = int(arg.get_slice("=", 1))
 		elif arg == "--guest_leaves":
@@ -187,6 +191,8 @@ func _press(text: String) -> void:
 func _pick_deck(screen: OnlineScreen, n: int) -> void:
 	if _ai == "guest":   # two hunters: cheap instants on both sides
 		n = screen._deck_ids.find("horde_hunter_senzir_beastwalker" if _who == "host" else "alliance_hunter_elendril")
+	if _robots >= 0:
+		n = (_robots if _who == "host" else _robots * 5 + 2) % screen._deck_ids.size()
 	screen._deck_opt.selected = n
 	screen._deck_opt.item_selected.emit(n)
 
@@ -244,13 +250,17 @@ func _be_the_host(guest_leaves: bool) -> void:
 		args.append("--guest_leaves")
 	if _ai != "":
 		args.append_array(["--ai=" + _ai, "--turns=%d" % _rounds])
+	if _robots >= 0:
+		args.append("--robots=%d" % _robots)
 	if _ai == "both":
 		_pick_ai(screen, 2)
 	var pid := OS.create_process(OS.get_executable_path(), args)
 	ok(await _until(func() -> bool: return screen.lobby.players["p2"]["ready"], 30000), "the guest is ready")
 	await _shoot("guest_ready")
 	await _say_ready(screen)
-	if _ai == "":
+	if _robots >= 0:
+		await _play_as_robot("p1")
+	elif _ai == "":
 		await _reach_turn_one("p1", guest_leaves)
 	else:
 		await _play_with_ai("p1")
@@ -284,6 +294,10 @@ func _be_the_guest(port: int, leaves: bool) -> void:
 			return seats["p2"]["ai"] == "ai_generic" and (seats["p1"]["ai"] != "") == (_ai == "both")
 		ok(await _until(known), "the host knows who plays")
 	await _say_ready(screen)
+	if _robots >= 0:
+		await _play_as_robot("p2")
+		_pt.queue_free()
+		return
 	if _ai == "":
 		await _reach_turn_one("p2", not leaves)
 	else:
@@ -307,6 +321,8 @@ func _reach_turn_one(me: String, redraws: bool) -> void:
 	var other := "p2" if me == "p1" else "p1"
 	eq([_pt._local_player, _pt._client.seats, _pt._hotseat], [me, [me], false], "seated")
 	eq([_pt._host != null, _pt._menu_layer.visible], [me == "p1", false], "hosted at p1's")
+	if me == _pt._client.state.next_player(_pt._state.first_player) and not _pt._mulligan_panel.visible:
+		ok(await _until(func() -> bool: return "your opponent to keep" in _pt._pass_btn.text), "told who decides first")
 	ok(await _until(func() -> bool: return _pt._mulligan_panel.visible, 15000), "asked about the mulligan")
 	await _shoot("mulligan")
 	(_pt._mulligan_btn if redraws else _pt._mulligan_ready_btn).pressed.emit()
@@ -323,6 +339,34 @@ func _reach_turn_one(me: String, redraws: bool) -> void:
 		var faces: int = hand.filter(func(id: String) -> bool: return _pt._renderer.card_nodes[id].has_face()).size()
 		eq([hand.size(), faces, _pt._renderer._zone_cards[pid + "_hand"].size()], [7, 7 if pid == me else 0, 7],
 				"the hand of %s: held, face up, drawn" % pid)
+
+
+# A whole game between two people, one per program. It may be long; it may not stop.
+func _play_as_robot(me: String) -> void:
+	ok(await _until(func() -> bool: return _pt._client != null and _pt._client.phase != "setup", 15000), "the board opens")
+	GameTiming.animation_speed = 0.0
+	Engine.time_scale = 20.0
+	var robot := RobotPlayer.new()
+	robot.dice.seed = _robots * 2 + int(_who == "guest")
+	add_child(robot)
+	robot.start_watching()
+	var other := "p2" if me == "p1" else "p1"
+	var why := ""
+	while not _pt._game_over and not _pt._client.lost and why == "":
+		await get_tree().process_frame
+		why = robot.stuck(_pt)
+		if not robot.acting and not _pt._client.busy:
+			robot.act(_pt)
+		if not _pt._state.zones[other + "_hand"].card_ids.all(func(id: String) -> bool: return MatchView.is_unnamed(id)):
+			why = "the other hand is shown"
+	var c: MatchClient = _pt._client
+	ok(_pt._game_over, "robots: to the end (turn %d, %d moves)" % [_pt._state.turn_number, c._look["moves"]])
+	if not _pt._game_over:
+		print("  %s: %s, lost=%s, waiting for %s, open=%s, phase=%s, button=%s, keys=%s, choice=%s, protect=%s, drain=%s, ambush=%s, acting=%s, busy=%s, expecting=%s, inbox=%d, error=%s, ready=%s" % [
+				_who, why, c.lost, c.waiting_for(), DecisionRequests.open_kind(_pt._state), _pt._state.phase, _pt._pass_state(), _pt._key_owner(),
+				_pt._choice_ui_open(), _pt._in_protect_mode, _pt._draining, _pt._in_ambush_mode, robot.acting, c.busy, c.expecting,
+				c._inbox.size(), c.last_error, _pt._host._ready if _pt._host else ""])
+	print("  %s: turn %d, %d moves, answered %s" % [_who, _pt._state.turn_number, c._look["moves"], robot.seen])
 
 
 # What a human does with priority: an instant in every combat window if there is

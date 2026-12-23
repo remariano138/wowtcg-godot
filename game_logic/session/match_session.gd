@@ -17,6 +17,8 @@ extends RefCounted
 #   mulligan        bool — true to redraw
 #   submit_action   {"action_type", "params"} — a PendingAction, minus its player
 #   pass_priority   null
+#   search_deck     the id of a card that searches its owner's deck: the cards it
+#                   can find are shown from here on, so there is no way back
 #   retract         null — take back the last link (while still possible)
 #   any DecisionRequest answer (MatchCommands.DECISIONS)
 #
@@ -53,6 +55,8 @@ var command_log: Array[MatchCommand] = []
 var last_error := ""
 # An AI seat could not move: the loop stops instead of spinning.
 var stalled := false
+# player_id → the card whose deck search they have started, until it is announced.
+var searching: Dictionary = {}
 # player_id (or a spectator's name) → MatchView. Each is told of every event.
 var views: Dictionary = {}
 
@@ -122,6 +126,7 @@ func open_view(viewer: String) -> MatchView:
 
 func _show(events: Array[GameEvent]) -> void:
 	for viewer in views:
+		views[viewer].searching = searching
 		(views[viewer] as MatchView).show(events, state, db)
 
 
@@ -157,7 +162,7 @@ func is_ai(player_id: String) -> bool:
 func validate(cmd: MatchCommand) -> String:
 	if phase != "mulligan" and phase != "playing":
 		return "the match is not running"
-	if cmd.seq >= 0 and cmd.seq != command_log.size():
+	if cmd.seq >= 0 and cmd.seq != command_log.size() and not _crossed(cmd):
 		return "out of date: written for move %d, now at %d" % [cmd.seq, command_log.size()]
 	# With several questions open at once, each owner may answer any of theirs.
 	var asked := DecisionRequests.answered_by(state, cmd.kind, db) if phase == "playing" else null
@@ -173,15 +178,53 @@ func validate(cmd: MatchCommand) -> String:
 	var r := request()
 	if r:
 		return "'%s' must be answered first" % r.kind
+	if searching.has(cmd.player_id) and searching[cmd.player_id] != _announced_card(cmd):
+		return "the deck search must be finished first"
 	match cmd.kind:
 		"submit_action":
 			return _validate_action(cmd)
+		"search_deck":
+			return "" if cmd.value is String and _can_search(cmd.player_id, cmd.value) \
+					else "no deck search to start"
 		"pass_priority":
 			return ""
 		"retract":
 			return "" if StackResolver.can_retract(state, cmd.player_id) \
+					and not _searches_deck(_card_of(state.pending_actions.back().params)) \
 					else "nothing to take back"
 	return "'%s' is not open" % cmd.kind
+
+
+# An answer sent before the other seats' last moves arrived: their question was
+# theirs alone to answer, so it is still the same one.
+func _crossed(cmd: MatchCommand) -> bool:
+	return cmd.seq < command_log.size() and MatchCommands.DECISIONS.has(cmd.kind) \
+			and MatchCommands.owner_of(state, cmd.kind) == cmd.player_id \
+			and command_log.slice(cmd.seq).all(
+				func(c: MatchCommand) -> bool: return c.player_id != cmd.player_id)
+
+
+# The card a play or a quest completion is about.
+static func _card_of(params: Dictionary) -> String:
+	return str(params.get("card_id", params.get("quest_id", "")))
+
+
+static func _announced_card(cmd: MatchCommand) -> String:
+	if cmd.kind != "submit_action" or not cmd.value is Dictionary or not cmd.value.get("params") is Dictionary:
+		return ""
+	return _card_of(cmd.value["params"])
+
+
+func _searches_deck(card_id: String) -> bool:
+	var card := state.get_card(card_id)
+	return card != null and StackResolver.get_graveyard_search_requirement(
+			db.get_def(card.card_def_id)).get("source", "") == "deck"
+
+
+func _can_search(player_id: String, card_id: String) -> bool:
+	return _searches_deck(card_id) \
+			and (StackResolver.can_play_ability_no_target_check(state, card_id, player_id, db) \
+			or StackResolver.can_use_quest_no_target_check(state, card_id, player_id, db))
 
 
 func _validate_answer(r: DecisionRequest, cmd: MatchCommand) -> String:
@@ -231,7 +274,11 @@ func apply(cmd: MatchCommand) -> Array[GameEvent]:
 			if state.phase != "mulligan":
 				phase = "playing"
 		"submit_action":
+			searching.erase(cmd.player_id)
 			events = StackResolver.submit_action(state, _to_action(cmd), db)
+		"search_deck":
+			searching[cmd.player_id] = cmd.value
+			events = [GameEvent.deck_search_started(cmd.player_id, cmd.value)]
 		"pass_priority":
 			events = StackResolver.pass_priority(state, db)
 			if events.is_empty():

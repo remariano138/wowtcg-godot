@@ -644,6 +644,11 @@ static func circle_put_into_play(player_id: String, card_id: String,
 		"player": player_id, "card_id": card_id, "card_name": card_name,
 	})
 
+# `player_id` looks through their deck for `card_id` (rule 413.1), and will
+# announce it with what they find.
+static func deck_search_started(player_id: String, card_id: String) -> GameEvent:
+	return make("deck_search_started", {"player": player_id, "card": card_id})
+
 static func deck_shuffled(player_id: String) -> GameEvent:
 	return make("deck_shuffled", {"player": player_id})
 

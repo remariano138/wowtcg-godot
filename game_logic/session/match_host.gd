@@ -99,8 +99,10 @@ func _on_left(peer: int) -> void:
 func _play(peer: int, n: int, data: Dictionary) -> void:
 	var accepted := false
 	if _is_plain(data):
-		session.apply((_views[peer] as MatchView).to_command(data, session.state))
-		accepted = session.last_error == ""
+		var cmd := (_views[peer] as MatchView).to_command(data, session.state)
+		if not session.is_ai(cmd.player_id):   # nobody plays in an AI's place
+			session.apply(cmd)
+			accepted = session.last_error == ""
 	if accepted:
 		_update_all(peer, n)
 	else:

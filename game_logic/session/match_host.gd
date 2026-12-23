@@ -7,6 +7,7 @@ extends RefCounted
 #
 #   var host := MatchHost.open(session, transport)
 #   host.seat(peer, ["p1"])     who plays behind that connection
+#   MatchClient.open_local(host, ["p2"])   and at this computer
 #   host.start(first_player)
 #
 # MESSAGES, as plain data
@@ -22,10 +23,12 @@ extends RefCounted
 # AI seats play here, one move at a time, once every screen is ready for it: the
 # game never runs ahead of what the players have seen.
 
+const FIRST_LOCAL := 1 << 30   # numbers no distant screen will reach
 const MAX_DEPTH := 5   # command → value → params → target_ids → an id
 
 var session: MatchSession
-var transport: MatchTransport
+var transport: MatchTransport   # to the other computers
+var local: LoopbackTransport    # to the screens of this one
 
 var _views: Dictionary = {}   # peer → MatchView
 var _ready: Dictionary = {}   # peer → true, since the last update
@@ -35,8 +38,13 @@ static func open(p_session: MatchSession, p_transport: MatchTransport) -> MatchH
 	var h := MatchHost.new()
 	h.session = p_session
 	h.transport = p_transport
-	h.transport.received.connect(h._on_message)
-	h.transport.left.connect(h._on_left)
+	h.local = p_transport as LoopbackTransport
+	if h.local == null:
+		h.local = LoopbackTransport.new()
+		h.local.first_screen = FIRST_LOCAL
+	for t: MatchTransport in ([h.transport] if h.local == h.transport else [h.transport, h.local]):
+		t.received.connect(h._on_message)
+		t.left.connect(h._on_left)
 	return h
 
 
@@ -55,6 +63,16 @@ func start(first_player: String = "") -> void:
 
 func poll() -> void:
 	transport.poll()
+	if local != transport:
+		local.poll()
+
+
+func close() -> void:
+	transport.close()
+
+
+func _send(peer: int, message: Dictionary) -> void:
+	(local if local.has_screen(peer) else transport).send(peer, message)
 
 
 func _on_message(peer: int, message: Dictionary) -> void:
@@ -87,7 +105,7 @@ func _play(peer: int, n: int, data: Dictionary) -> void:
 		_update_all(peer, n)
 	else:
 		# Not why: last_error speaks of real card ids.
-		transport.send(peer, {"type": "refused", "answers": n})
+		_send(peer, {"type": "refused", "answers": n})
 
 
 func _play_ai() -> void:
@@ -108,7 +126,7 @@ func _update(peer: int, n: int = 0) -> void:
 	var view: MatchView = _views[peer]
 	var events: Array = view.outbox.map(StateCodec.encode)
 	view.outbox.clear()
-	transport.send(peer, {"type": "update", "answers": n, "events": events,
+	_send(peer, {"type": "update", "answers": n, "events": events,
 			"look": StateCodec.encode(view.look(session))})
 
 

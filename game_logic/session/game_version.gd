@@ -7,7 +7,7 @@ extends RefCounted
 
 # Raise it when the messages (MatchHost) or the rules change in a way the two
 # others don't show.
-const PROTOCOL := 1
+const PROTOCOL := 2
 
 const SAME := ""
 const OTHER_GAME := "other_version"

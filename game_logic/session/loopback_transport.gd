@@ -14,6 +14,8 @@ var delay: int:
 	get: return _wire["delay"]
 	set(value): _wire["delay"] = value
 
+var first_screen := HOST + 1   # the number the first one gets
+
 var _wire := {"delay": 0}   # shared by every end
 var _id := HOST
 var _host: WeakRef = null   # weak: the host's end holds the screens' ends
@@ -25,10 +27,14 @@ var _mail: Array = []   # [polls left, sender, bytes], oldest first
 func join() -> LoopbackTransport:
 	var end := LoopbackTransport.new()
 	end._wire = _wire
-	end._id = HOST + _screens.size() + 1
+	end._id = first_screen + _screens.size()
 	end._host = weakref(self)
 	_screens[end._id] = end
 	return end
+
+
+func has_screen(peer: int) -> bool:
+	return _screens.has(peer)
 
 
 func send(peer: int, message: Dictionary) -> void:

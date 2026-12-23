@@ -41,7 +41,7 @@ var _db:     CardDatabase
 # The match itself: every move goes through it, it advances the phases and plays
 # the AI seats. _state is its state, read here for display only.
 var _session: MatchSession   # the match itself: created here, then the host's
-var _host: MatchHost
+var _host: MatchHost         # null when the match is hosted on another computer
 var _client: MatchClient     # what this screen may know and do; _state is its state
 var _renderer: BoardRenderer
 var _router: InputRouter
@@ -948,11 +948,11 @@ func _build_menu() -> void:
 
 	var panel := PanelContainer.new()
 	panel.set_anchors_preset(Control.PRESET_CENTER)
-	# Wide enough for the four-button row below ("Adjust decks and start" is the
+	# Wide enough for the five-button row below ("Adjust decks and start" is the
 	# long one) — the panel grows to fit its content, but `position` is the
 	# hardcoded top-left of a CENTER preset, so it must be half the width.
-	panel.position = Vector2(-360, -170)
-	panel.custom_minimum_size = Vector2(720, 340)
+	panel.position = Vector2(-420, -170)
+	panel.custom_minimum_size = Vector2(840, 340)
 	_menu_layer.add_child(panel)
 
 	var vbox := VBoxContainer.new()
@@ -1044,6 +1044,12 @@ func _build_menu() -> void:
 	adjust_btn.custom_minimum_size = Vector2(190, 40)
 	adjust_btn.pressed.connect(func(): _on_start_game(true))
 	btn_box.add_child(adjust_btn)
+
+	var online_btn := Button.new()
+	online_btn.text = "Play online"
+	online_btn.custom_minimum_size = Vector2(140, 40)
+	online_btn.pressed.connect(_on_play_online)
+	btn_box.add_child(online_btn)
 
 	var editor_btn := Button.new()
 	editor_btn.text = "Deck Editor"
@@ -1224,6 +1230,67 @@ func _on_start_game(adjust: bool) -> void:
 				 _p2_ai_types[_p2_type_opt.selected], resolved[1], adjust)
 
 
+# ── Online ────────────────────────────────────────────────────────────────────
+
+# The type of a seat played on another computer. Nothing here opens a choice for
+# it or makes it think: its moves come from the host, like an AI's.
+const REMOTE := "remote"
+
+func _on_play_online() -> void:
+	if _db == null:
+		_db = CardDatabase.new()
+		_db.load_all()
+	var screen := OnlineScreen.open(self, _db)
+	screen.cancelled.connect(screen.queue_free)
+	screen.started.connect(func(host: MatchHost, client: MatchClient) -> void:
+		screen.queue_free()
+		_start_online(host, client))
+
+
+func _start_online(host: MatchHost, client: MatchClient) -> void:
+	_host = host
+	_session = host.session if host else null
+	_client = client
+	_local_player = client.seats[0]
+	_p1_type = "human" if _local_player == "p1" else REMOTE
+	_p2_type = "human" if _local_player == "p2" else REMOTE
+	_hotseat = false
+	_prompt_first_player = false   # drawn at random, as in a Quick Start
+	client.lost_host.connect(_on_other_player_left)
+	if host:
+		host.transport.left.connect(func(_peer: int) -> void: _on_other_player_left())
+	_prepare_table()
+	_open_board()
+
+
+func _is_online() -> bool:
+	return REMOTE in [_p1_type, _p2_type]
+
+
+func _leave_online() -> void:
+	if _is_online() and _client:
+		_client.transport.close()
+		if _host:
+			_host.close()
+
+
+func _exit_tree() -> void:
+	_leave_online()
+
+
+func _on_other_player_left() -> void:
+	if _game_over:
+		return
+	var dialog := AcceptDialog.new()
+	dialog.title = "Game interrupted"
+	dialog.dialog_text = "The other player left, or the connection was lost."
+	dialog.ok_button_text = "Back to the menu"
+	for closed: Signal in [dialog.confirmed, dialog.canceled]:
+		closed.connect(func() -> void: get_tree().reload_current_scene())
+	add_child(dialog)
+	dialog.popup_centered()
+
+
 func _launch_game(p1_type: String, p1_deck_id: String,
 		p2_type: String, p2_deck_id: String, adjust: bool = false) -> void:
 	# Deck authorization (rule 100 legality against the card database) — the
@@ -1261,13 +1328,7 @@ func _launch_game(p1_type: String, p1_deck_id: String,
 # The rest of _launch_game, resumed once both decks are locked in.
 func _start_match(p1_type: String, p1_deck_id: String, p2_type: String, p2_deck_id: String,
 		p1_def: DeckDefinition, p2_def: DeckDefinition) -> void:
-	if _draw_zones_cb:
-		_draw_zones = _draw_zones_cb.button_pressed
-	_apply_zone_frame_visibility()
-	_log.clear()
-	_log_in_mulligan = false
-	_pending_exhaust.clear()
-	_menu_layer.visible = false
+	_prepare_table()
 	_p1_type = p1_type
 	_p2_type = p2_type
 	_hotseat = p1_type == "human" and p2_type == "human"
@@ -1280,6 +1341,16 @@ func _start_match(p1_type: String, p1_deck_id: String, p2_type: String, p2_deck_
 	_p2_deck_def = p2_def
 	_setup_game_state(DeckManager.get_runtime_deck_from_def(p1_def),
 					  DeckManager.get_runtime_deck_from_def(p2_def))
+
+
+func _prepare_table() -> void:
+	if _draw_zones_cb:
+		_draw_zones = _draw_zones_cb.button_pressed
+	_apply_zone_frame_visibility()
+	_log.clear()
+	_log_in_mulligan = false
+	_pending_exhaust.clear()
+	_menu_layer.visible = false
 
 
 # ── Side-deck swapping (between games) ────────────────────────────────────────
@@ -2394,16 +2465,6 @@ func _drag_tool_window() -> void:
 # ── Game state setup ───────────────────────────────────────────────────────────
 
 func _setup_game_state(deck_p1: Deck, deck_p2: Deck) -> void:
-	_stats.reset()   # fresh match stats before any card_moved/card_played fires
-	_deferred_choice_events.clear()
-
-	# Hotseat: hide BOTH hands from the start — the first handoff overlay (mulligan)
-	# reveals the right one. Must run before any card node is placed.
-	# Against an AI, the lone human's seat hides the AI's hand; with two AIs there
-	# is nobody to hide anything from ("" shows both).
-	var all_ai := _p1_type != "human" and _p2_type != "human"
-	_renderer.set_perspective("__handoff__" if _hotseat else ("" if all_ai else _local_player))
-
 	# Real database — only engine_status=implemented cards are loaded. Normally
 	# already loaded by _launch_game's deck authorization; the rematch path
 	# reuses that same instance and never reloads the CSVs.
@@ -2419,9 +2480,25 @@ func _setup_game_state(deck_p1: Deck, deck_p2: Deck) -> void:
 	])
 	# This screen sees what its human sees. Two seats share it in hotseat, and an
 	# all-AI match hides nothing from its audience.
+	var all_ai := _p1_type != "human" and _p2_type != "human"
 	_host = MatchHost.open(_session, LoopbackTransport.new())
 	_client = MatchClient.open_local(_host, [_local_player] if not _hotseat and not all_ai
 			else ["p1", "p2"])
+	_open_board()
+
+
+# Draw the match _client has just joined, wherever it is hosted, and begin.
+func _open_board() -> void:
+	_stats.reset()   # fresh match stats before any card_moved/card_played fires
+	_deferred_choice_events.clear()
+
+	# Hotseat: hide BOTH hands from the start — the first handoff overlay (mulligan)
+	# reveals the right one. Must run before any card node is placed.
+	# Against an AI, the lone human's seat hides the AI's hand; with two AIs there
+	# is nobody to hide anything from ("" shows both).
+	var all_ai := _p1_type != "human" and _p2_type != "human"
+	_renderer.set_perspective("__handoff__" if _hotseat else ("" if all_ai else _local_player))
+
 	_state = _client.state
 	_router.session = _client
 	# Resource stacking reads pose/name straight from the state (pure rendering).
@@ -2548,7 +2625,8 @@ func _on_first_player_chosen(choice: String) -> void:
 
 # Start the game — fires phase_changed (ready) which sets up the first window.
 func _begin_game(first_player: String) -> void:
-	_host.start(first_player)
+	if _host:   # a distant host starts it on their side
+		_host.start(first_player)
 	var events := await _client.next()
 	EventBus.emit_events(events)
 	_refresh_ui()
@@ -3528,6 +3606,7 @@ func _centre_in_pass_block(btn: Button) -> void:
 func _process(_delta: float) -> void:
 	if _host:
 		_host.poll()
+	if _client:
 		_client.poll()
 	if _dragging_window:
 		_drag_tool_window()
@@ -4713,7 +4792,7 @@ func _handle_mulligan_started(payload: Dictionary) -> void:
 # Seats decide in turn order: AIs at once, a human through the panel (behind a
 # hand-off in hotseat). Once everybody has, the first turn begins.
 func _next_mulligan() -> void:
-	while _client.phase == "mulligan" and not _client.stalled:
+	while _client.phase == "mulligan" and not _client.stalled and not _client.lost:
 		var pid := _client.waiting_for()
 		if _client.is_elsewhere(pid):
 			_emit_mulligan_events(await _client.next())
@@ -8485,6 +8564,9 @@ func _handle_game_over(payload: Dictionary) -> void:
 	leave_btn.custom_minimum_size = Vector2(160, 40)
 	leave_btn.pressed.connect(func() -> void: get_tree().quit())
 	btns.add_child(leave_btn)
+	if _is_online():   # to come (network plan A10-4)
+		rematch_btn.hide()
+		adjust_btn.hide()
 	body.add_child(btns)
 	var sep := HSeparator.new()
 	body.add_child(sep)
@@ -8642,7 +8724,7 @@ func _on_rematch(adjust: bool) -> void:
 func _schedule_next_turn() -> void:
 	if _draining or _game_over or _on_hold() or _in_ambush_mode or _is_waiting():
 		return
-	if _client == null or _client.phase != "playing" or _choice_ui_open():
+	if _client == null or _client.lost or _client.phase != "playing" or _choice_ui_open():
 		return
 	var pid := _client.waiting_for()
 	# Auto-drive AI players AND, in hotseat, the off-screen human (auto-pass). A

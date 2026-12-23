@@ -21,7 +21,8 @@ const ENDGAME := 14            # desaturate-and-dim pass over the finished board
                                # (above the HUD so it greys out too)
 const INSPECTOR := 15          # Alt+hover magnified card — above the HUD and the
                                # endgame pass, below the menu
-const MENU := 20               # main menu
+const MENU := 20               # home menu and its pages
+const PAUSE := 22              # Esc during a game
 const HANDOFF := 25            # hotseat "pass the screen" curtain
 const FIRST_PLAYER := HANDOFF  # who-goes-first pick, same rung (never together)
 const SIDE_DECK_SWAPPER := 28  # between-games side deck swap — above the

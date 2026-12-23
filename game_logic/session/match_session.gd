@@ -25,6 +25,9 @@ extends RefCounted
 # Accepted commands are logged in order, so record() — seed, decks, first player
 # and commands — is a complete replay of the match.
 
+# A turn has just begun, and this is the whole of it: nothing is under way.
+signal turn_began()
+
 const RECORD_VERSION := 1
 # The match itself is rebuilt from these: see snapshot().
 const NOT_SAVED := ["state", "db", "_ais", "last_error"]
@@ -291,6 +294,8 @@ func apply(cmd: MatchCommand) -> Array[GameEvent]:
 	command_log.append(logged)
 	_settle(events)
 	_show(events)
+	if phase == "playing" and events.any(func(e: GameEvent) -> bool: return e.event_type == "turn_changed"):
+		turn_began.emit()
 	return events
 
 
@@ -412,17 +417,18 @@ func record() -> Dictionary:
 
 
 # Play a record again. The commands are enough: nobody thinks this time.
-# last_error says where it diverged, if it did (cards changed since).
-static func replay(p_db: CardDatabase, rec: Dictionary) -> MatchSession:
+# last_error says where it diverged, if it did (cards changed since). `seen`
+# receives every event on the way.
+static func replay(p_db: CardDatabase, rec: Dictionary, seen: Array = []) -> MatchSession:
 	var seats: Array = []
 	for seat: Dictionary in rec.get("seats", []):
 		var cards: Array[String] = []
 		cards.assign(seat["cards"])
 		seats.append({"id": str(seat["id"]), "deck": Deck.make(str(seat["hero"]), cards)})
 	var s := create(p_db, seats, int(rec["game_seed"]))
-	s.start(str(rec["first_player"]))
+	seen.append_array(s.start(str(rec["first_player"])))
 	for d: Dictionary in rec.get("commands", []):
-		s.apply(MatchCommand.from_dict(d))
+		seen.append_array(s.apply(MatchCommand.from_dict(d)))
 		if s.last_error != "":
 			s.last_error = "move %d: %s" % [s.command_log.size(), s.last_error]
 			break

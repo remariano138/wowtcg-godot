@@ -87,6 +87,7 @@ func _test_wrap_up_burst_ends_with_the_turn(pt: Node) -> void:
 	ok(s.turn_number == 2 and s.priority_player == "p1", "the game waits for the player again")
 	_check_pass_button(pt)
 	_check_keys(pt)
+	await _check_protect_label(pt)
 	Engine.time_scale = 1.0
 	GameTiming.animation_speed = speed
 
@@ -180,6 +181,32 @@ func _check_keys(pt: Node) -> void:
 	ok(pt._session.command_log.size() == moves, "and none since")
 
 
+# Passing the attack window opens the protect point: the button must follow at
+# once, with no other redraw to help it.
+func _check_protect_label(pt: Node) -> void:
+	print("-- Protect point: the button says so")
+	for st: GameState in [pt._session.state, pt._state]:
+		st.cards["prot"] = CardInstance.create("prot", "azeroth_180", "p1", "p1_ally_row")   # Crazy Igvand
+		st.zones["p1_ally_row"].card_ids.append("prot")
+		st.turn_player = "p2"
+		st.phase = "action"
+		st.combat_attacker = st.players["p2"].hero_instance_id
+		st.combat_defender = st.players["p1"].hero_instance_id
+		st.combat_attack_window = true
+		st.priority_player = "p1"
+		st.consecutive_passes = 1
+	ok("Pass to Protect" in _label(pt), "attack window: %s" % _label(pt))
+	_press(KEY_SPACE)
+	for _i in 5:
+		await get_tree().process_frame
+	ok(pt._in_protect_mode and pt._pass_btn.text == "Choose a Protector or Pass  [Space]",
+		"protect point: %s" % pt._pass_btn.text)
+	_press(KEY_SPACE)
+	for _i in 5:
+		await get_tree().process_frame
+	ok(not pt._in_protect_mode and not pt._state.in_protect_point, "Space protects with nobody")
+
+
 func _label(pt: Node) -> String:
 	pt._update_pass_btn()
 	return pt._pass_btn.text
@@ -194,8 +221,8 @@ func _press(keycode: Key, ctrl: bool = false) -> void:
 	get_viewport().push_input(event)
 
 
-# The label names the key that works: Ctrl+Space ends the player's own turn,
-# plain Space passes everywhere else — the opponent's end phase included.
+# The label names the key that works: Ctrl+Space ends the player's own turn and
+# leaves the opponent's end phase, plain Space passes everywhere else.
 func _check_pass_button(pt: Node) -> void:
 	print("-- Pass button: the label matches the key")
 	var s: GameState = pt._state
@@ -207,10 +234,15 @@ func _check_pass_button(pt: Node) -> void:
 			s.phase = phase
 			pt._update_pass_btn()
 			var ends_turn: bool = turn == "p1" and phase in ["action", "end"]
+			var takes_turn: bool = turn == "p2" and phase == "end"
 			var text: String = pt._pass_btn.text
-			ok(text.ends_with("[Ctrl+Space]" if ends_turn else "[Space]")
+			ok(text.ends_with("[Ctrl+Space]" if ends_turn or takes_turn else "[Space]")
+					and takes_turn == ("Pass to take turn" in text)
 					and ends_turn == pt._is_wrap_up_pass() and not pt._pass_btn.disabled,
 				"%s's %s phase: %s" % [turn, phase, text])
+	var moves: int = pt._session.command_log.size()   # still p2's end phase
+	_press(KEY_SPACE)
+	ok(pt._session.command_log.size() == moves, "plain Space does not pass it")
 	s.priority_player = "p2"
 	pt._update_pass_btn()
 	ok(pt._pass_btn.disabled and pt._pass_btn.text.begins_with("Waiting for"),

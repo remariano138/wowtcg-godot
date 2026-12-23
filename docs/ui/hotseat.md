@@ -39,7 +39,7 @@ human can also sit in the p2 seat vs an AI).
   cleared on their pass or the next phase change. If the outgoing player is over max
   hand size (wrap-up discard needs THEIR hand, rule 503.2a), the end-phase handoff is
   skipped and the `turn_changed` handoff below covers the switch instead. Ctrl+Enter
-  is an alias for Ctrl+Space (wrap up / end turn).
+  is an alias for Ctrl+Space (wrap up / end turn / take turn).
 - **Handoff:** on `turn_changed` to the other human, `_begin_handoff` hides BOTH hands
   (perspective sentinel `"__handoff__"` matches neither hand zone), sets `_handoff_pending`
   (blocks `_schedule_next_turn`, `_drain_passes`, `_maybe_turbo_pass`,

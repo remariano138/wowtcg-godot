@@ -840,7 +840,7 @@ func _build_scene() -> void:
 
 	# Control indications: docked at the window's far right, past the speed slider.
 	_mulligan_hint_label = _add_label(
-		"Left-click = play/place\nRight-click = options / cancel targeting\nEsc = menu\nCtrl+Space/Enter = wrap up / end turn\nF = auto-pass combat windows\nL = game log",
+		"Left-click = play/place\nRight-click = options / cancel targeting\nEsc = menu\nCtrl+Space/Enter = wrap up / end turn / take turn\nF = auto-pass combat windows\nL = game log",
 		Vector2(468, 3), 10, Color(0.38, 0.38, 0.38), true, ctl_body)
 	_mulligan_hint_label.size = Vector2(128, 128)
 	_mulligan_hint_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -3369,8 +3369,10 @@ func _pass_state() -> Dictionary:
 		return _pass_info("", "Waiting for %s to keep or redraw" % _waited_name(_client.waiting_for()),
 				Palette.PASS_INERT)
 	if _in_protect_mode:
-		# The Combat window has the buttons; Space is its "Don't protect".
-		var info := _pass_info("skip_protect", "Choose", Palette.ATTENTION, "Space")
+		# The Combat window has the buttons; Space is its "Skip". The button stays
+		# a status light, which hides its key, so the text names it.
+		var info := _pass_info("skip_protect", "Choose a Protector or Pass  [Space]",
+				Palette.ATTENTION, "Space")
 		info.clickable = false
 		return info
 	var decider := _inline_choice_decider()
@@ -3428,6 +3430,9 @@ func _priority_state() -> Dictionary:
 	if _is_wrap_up_pass():
 		info = _pass_info("wrap_up", "Wrap Up" if _state.phase == "action" else "End Turn",
 				Palette.PASS_QUIET, "Ctrl+Space", "Press Ctrl+Space to wrap up / end your turn")
+	elif _is_take_turn_pass():
+		info = _pass_info("pass", "Pass to take turn", Palette.PASS_QUIET, "Ctrl+Space",
+				"Press Ctrl+Space to pass and take your turn")
 	elif proposal or (in_combat and not has_plays):
 		# Inside a combat a pass only advances to the next step (602.2 / 602.3 /
 		# 603). Say which.
@@ -3683,6 +3688,9 @@ func _do_pass(action: String) -> void:
 func _pass_priority() -> void:
 	_stop_for_end_window = false   # the held wrap-up window is used up by a pass
 	await _router.pass_priority_action()
+	# The pass may have opened a choice point (protect, strike...), and its event
+	# redraws nothing: without this the button keeps the label of the old window.
+	_refresh_ui()
 	_blink_pass_btn()
 	# The pass may have resolved a chained action (quest, hero/ally power…)
 	# whose resolution events don't include "priority_passed" or a
@@ -6961,9 +6969,10 @@ func _show_protect_inline(protectors: Array, attacker_id: String, defender_id: S
 	_set_board_block(true, protectors)
 	# The pass button STAYS — as at every inline choice point, it is a fixed part
 	# of the block and hiding it left a hole where the seated player's status
-	# light belongs. _update_pass_btn turns it into a disabled "Choose" readout
-	# instead; the decision is made from the Combat window's buttons or by
-	# clicking a protector on the board. See _inline_choice_decider.
+	# light belongs. _update_pass_btn turns it into a disabled "Choose a Protector
+	# or Pass" readout instead; the decision is made from the Combat window's
+	# buttons, by clicking a protector on the board, or with Space (nobody).
+	# See _inline_choice_decider.
 	_cancel_btn.visible = false
 
 	# Resolve display names for attacker and defender.
@@ -8979,6 +8988,15 @@ func _is_wrap_up_pass() -> bool:
 	if _state.combat_attack_window or _state.combat_defend_window or _state.in_protect_point:
 		return false
 	return _state.phase == "action" or _state.phase == "end"
+
+
+# The opponent's end phase, nothing on the chain: the last chance to spend ready
+# resources (a quest, an instant) before our own turn starts. Tapping Space
+# through their turn must not skip it, so it takes Ctrl+Space too.
+func _is_take_turn_pass() -> bool:
+	return _state.phase == "end" and _state.turn_player != _local_player \
+			and _state.priority_player == _local_player \
+			and _state.pending_actions.is_empty()
 
 
 # True when the human currently holds priority in one of their own combat

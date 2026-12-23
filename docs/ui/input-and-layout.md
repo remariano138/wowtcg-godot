@@ -205,7 +205,9 @@ engine. Session-level, both hotseat seats, cleared on a new game.
   "what does passing do right now": action, label, key, hint. The button shows it,
   `_press_pass_key` obeys it, `_do_pass` runs it — add a case there, never a test in
   a key handler. An owed decision names itself (`OWED_TEXT`: "Sacrifice a pet") and
-  offers no key unless it can be declined from the button.
+  offers no key unless it can be declined from the button. Both end-of-turn passes
+  take Ctrl+Space, so tapping Space can't skip them: our own ("Wrap Up" / "End Turn")
+  and the opponent's end phase with an empty chain ("Pass to take turn").
 - **Who gets a key**: `_key_owner()` names the topmost window (hand-off, dialogs,
   card browser, choice popup, else the board) and `_press_key` is what each does with
   it. A pass key never reaches the board from under a window. `InputRouter` handles

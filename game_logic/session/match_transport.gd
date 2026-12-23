@@ -11,6 +11,10 @@ extends RefCounted
 const HOST := 1
 
 signal received(peer: int, message: Dictionary)
+# Somebody can be reached, or no longer can. Not for a loopback, whose ends are
+# there from the start.
+signal joined(peer: int)
+signal left(peer: int)
 
 
 func send(_peer: int, _message: Dictionary) -> void:
@@ -19,4 +23,8 @@ func send(_peer: int, _message: Dictionary) -> void:
 
 # To be called every frame, for a transport whose messages take time.
 func poll() -> void:
+	pass
+
+
+func close() -> void:
 	pass

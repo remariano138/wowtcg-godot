@@ -10,7 +10,8 @@ extends RefCounted
 #   host.start(first_player)
 #
 # MESSAGES, as plain data
-#   screen → host   {"type": "command", "n", "command"}   a move; n numbers them
+#   screen → host   {"type": "command", "n", "command"}   a move, as {"kind",
+#                       "player_id", "value", "seq"}; n numbers them
 #                   {"type": "ready"}   everything so far has been shown
 #   host → screen   {"type": "update", "answers", "events", "look"}   what just
 #                       happened and the match as it stands (MatchView.look);
@@ -20,6 +21,8 @@ extends RefCounted
 #
 # AI seats play here, one move at a time, once every screen is ready for it: the
 # game never runs ahead of what the players have seen.
+
+const MAX_DEPTH := 5   # command → value → params → target_ids → an id
 
 var session: MatchSession
 var transport: MatchTransport
@@ -33,6 +36,7 @@ static func open(p_session: MatchSession, p_transport: MatchTransport) -> MatchH
 	h.session = p_session
 	h.transport = p_transport
 	h.transport.received.connect(h._on_message)
+	h.transport.left.connect(h._on_left)
 	return h
 
 
@@ -65,11 +69,21 @@ func _on_message(peer: int, message: Dictionary) -> void:
 			_play_ai()
 
 
+# A screen is gone: its seats keep their place, but nobody waits for it to have
+# seen what happens.
+func _on_left(peer: int) -> void:
+	_views.erase(peer)
+	_ready.erase(peer)
+	if not _views.is_empty():
+		_play_ai()
+
+
 func _play(peer: int, n: int, data: Dictionary) -> void:
-	var cmd := MatchCommand.from_dict(data)
-	session.apply((_views[peer] as MatchView).to_command({"kind": cmd.kind,
-			"player_id": cmd.player_id, "value": cmd.value, "seq": cmd.seq}, session.state))
-	if session.last_error == "":
+	var accepted := false
+	if _is_plain(data):
+		session.apply((_views[peer] as MatchView).to_command(data, session.state))
+		accepted = session.last_error == ""
+	if accepted:
 		_update_all(peer, n)
 	else:
 		# Not why: last_error speaks of real card ids.
@@ -96,3 +110,18 @@ func _update(peer: int, n: int = 0) -> void:
 	view.outbox.clear()
 	transport.send(peer, {"type": "update", "answers": n, "events": events,
 			"look": StateCodec.encode(view.look(session))})
+
+
+# Made of nothing but what a move is made of? What it means is the session's
+# business; this is so that reading it can't go wrong.
+static func _is_plain(value: Variant, depth: int = 0) -> bool:
+	match typeof(value):
+		TYPE_NIL, TYPE_BOOL, TYPE_INT, TYPE_STRING:
+			return true
+		TYPE_ARRAY:
+			return depth < MAX_DEPTH and value.all(
+					func(item: Variant) -> bool: return _is_plain(item, depth + 1))
+		TYPE_DICTIONARY:
+			return depth < MAX_DEPTH and value.keys().all(func(key: Variant) -> bool:
+				return key is String and _is_plain(value[key], depth + 1))
+	return false

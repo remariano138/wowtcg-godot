@@ -29,6 +29,9 @@ var stalled: bool:
 # A move is on its way to the host and back; the next one has to wait.
 var busy := false
 
+# The host is gone: no answer will come any more.
+var lost := false
+
 var _look: Dictionary = {}   # the last update taken: MatchView.look()
 var _asked: DecisionRequest = null
 var _inbox: Array[Dictionary] = []   # updates not taken yet, oldest first
@@ -46,6 +49,7 @@ static func open(p_transport: MatchTransport) -> MatchClient:
 	var c := MatchClient.new()
 	c.transport = p_transport
 	c.transport.received.connect(c._on_message)
+	c.transport.left.connect(c._on_left)
 	return c
 
 
@@ -64,13 +68,13 @@ func poll() -> void:
 
 # [] when the move is refused, or when one is already under way.
 func apply(cmd: MatchCommand) -> Array[GameEvent]:
-	last_error = "busy" if busy or not _inbox.is_empty() else ""
+	last_error = "lost" if lost else ("busy" if busy or not _inbox.is_empty() else "")
 	if last_error != "":
 		return []
 	busy = true
 	_sent += 1
-	cmd.seq = _look["moves"]
-	transport.send(MatchTransport.HOST, {"type": "command", "n": _sent, "command": cmd.to_dict()})
+	transport.send(MatchTransport.HOST, {"type": "command", "n": _sent, "command": {
+			"kind": cmd.kind, "player_id": cmd.player_id, "value": cmd.value, "seq": _look["moves"]}})
 	while _answered < _sent:
 		await _arrived
 	busy = false
@@ -87,7 +91,7 @@ func next() -> Array[GameEvent]:
 		return []
 	if _inbox.is_empty():
 		transport.send(MatchTransport.HOST, {"type": "ready"})
-	while _inbox.is_empty():
+	while _inbox.is_empty() and not lost:
 		await _arrived
 	return _take()
 
@@ -112,6 +116,13 @@ func _on_message(_peer: int, message: Dictionary) -> void:
 		_refused = message["type"] == "refused"
 	if message["type"] == "update":
 		_inbox.append(message)
+	_arrived.emit()
+
+
+func _on_left(_peer: int) -> void:
+	lost = true
+	_answered = _sent
+	_refused = true
 	_arrived.emit()
 
 

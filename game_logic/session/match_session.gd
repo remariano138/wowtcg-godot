@@ -26,6 +26,20 @@ extends RefCounted
 const RECORD_VERSION := 1
 # The match itself is rebuilt from these: see snapshot().
 const NOT_SAVED := ["state", "db", "_ais", "last_error"]
+# What an announcement may say, and as what. Anything else in a PendingAction is
+# the engine's own ("_from_zone", a trigger's "args"…): sent by a client it would
+# bypass a check or fake a refund.
+const ACTION_PARAMS := {
+	"card_id": TYPE_STRING, "target_id": TYPE_STRING, "target_id_2": TYPE_STRING,
+	"target_id_3": TYPE_STRING, "quest_id": TYPE_STRING,
+	"hero_id": TYPE_STRING, "attacker_id": TYPE_STRING, "defender_id": TYPE_STRING,
+	"pet_id": TYPE_STRING, "sacrifice_id": TYPE_STRING, "heal_target_id": TYPE_STRING,
+	"alt_cost_id": TYPE_STRING, "source_card_id": TYPE_STRING, "source_id": TYPE_STRING,
+	"granted_by": TYPE_STRING, "preferred_weapon_id": TYPE_STRING,
+	"x_value": TYPE_INT, "mode": TYPE_INT, "face_up": TYPE_BOOL,
+	"target_ids": TYPE_ARRAY, "cost_ids": TYPE_ARRAY, "ally_ids": TYPE_ARRAY,
+	"modes": TYPE_ARRAY,
+}
 const MAX_AI_COMMANDS := 20000   # a real game is around a thousand
 
 var state: GameState
@@ -186,11 +200,18 @@ func _validate_action(cmd: MatchCommand) -> String:
 			or typeof(cmd.value.get("action_type")) != TYPE_STRING \
 			or typeof(cmd.value.get("params", {})) != TYPE_DICTIONARY:
 		return "'submit_action' expects {action_type, params}"
-	for key in cmd.value.get("params", {}):
-		# The engine's own notes ("_from_zone", "_skip_target_check"…): sent by a
-		# client they would bypass a check or fake a refund.
-		if str(key).begins_with("_"):
+	var params: Dictionary = cmd.value.get("params", {})
+	for key in params:
+		if not ACTION_PARAMS.has(key):
 			return "reserved parameter '%s'" % key
+		if typeof(params[key]) != ACTION_PARAMS[key]:
+			return "'%s' expects a %s" % [key, type_string(ACTION_PARAMS[key])]
+	if params.get("x_value", 0) < 0:
+		return "X can't be negative"
+	for key in ["target_ids", "cost_ids", "ally_ids", "modes"]:
+		if params.get(key, []).any(func(v: Variant) -> bool:
+				return typeof(v) != (TYPE_INT if key == "modes" else TYPE_STRING)):
+			return "'%s' holds something else than it should" % key
 	return "" if StackResolver.can_submit(state, _to_action(cmd), db) \
 			else "'%s' is not legal now" % cmd.value["action_type"]
 
